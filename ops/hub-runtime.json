@@ -1,0 +1,9 @@
+{
+  "origin": "https://hub.hooshix-agent.ir",
+  "realm": "hooshix-hub",
+  "deviceClientId": "hooshix-device",
+  "browserApprovalClientId": "hooshix-browser-approval",
+  "devicePort": 45894,
+  "mcpPort": 45895,
+  "relayPort": 45897
+}

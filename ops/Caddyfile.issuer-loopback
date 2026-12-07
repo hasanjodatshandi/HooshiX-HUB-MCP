@@ -1,0 +1,18 @@
+{
+	admin off
+	auto_https off
+}
+http://:45897 {
+	bind 127.0.0.1
+	route {
+		@wrong not host hub.hooshix-agent.ir
+		respond @wrong 421
+		reverse_proxy {$HOOSHIX_PILOT_ISSUER_UPSTREAM} {
+			header_up Host hub.hooshix-agent.ir
+			header_up X-Forwarded-Host hub.hooshix-agent.ir
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-Port 443
+			header_up -Forwarded
+		}
+	}
+}

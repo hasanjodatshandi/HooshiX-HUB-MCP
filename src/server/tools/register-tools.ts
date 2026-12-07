@@ -1,0 +1,33 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { createHub } from "../hub.js";
+import { toolPolicy, type ToolAudience } from "../tool-policy.js";
+import { deviceStatusTool } from "./device-status.js";
+import { readFileTool } from "./files/read-file.js";
+import { backgroundJobsToolset } from "./background-jobs.js";
+
+export type ToolServices = {
+  hub?: Pick<ReturnType<typeof createHub>, "localOrigin" | "statusCredential" | "readDeviceFile" | "submitBackgroundJob" | "backgroundJobResult" | "readyBackgroundJobs">;
+};
+
+export type ToolContext = {
+  subject: string;
+  scopes?: readonly string[];
+  services: ToolServices;
+};
+
+export type McpTool = {
+  audience: ToolAudience;
+  scope?: string;
+  register(server: McpServer, context: ToolContext): void;
+};
+
+// Only tools explicitly listed here can be registered.
+const tools: readonly McpTool[] = [deviceStatusTool, readFileTool, backgroundJobsToolset];
+
+export function registerMcpTools(server: McpServer, context: ToolContext) {
+  for (const tool of tools) {
+    if ((!tool.scope || context.scopes?.includes(tool.scope)) && toolPolicy(tool.audience, context).kind === "allow") {
+      tool.register(server, context);
+    }
+  }
+}

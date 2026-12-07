@@ -1,0 +1,25 @@
+# Local tools and generated output
+/.brud/
+/node_modules/
+/out/
+/coverage/
+*.vsix
+*.tsbuildinfo
+*.log
+
+# Credentials, private keys, and runtime state
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.luks
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+/backups/
+/runtime/
+/secrets/

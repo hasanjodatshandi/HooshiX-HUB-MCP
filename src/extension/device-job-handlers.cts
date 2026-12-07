@@ -1,0 +1,43 @@
+/**
+ * Registry for jobs the VS Code extension can run on this device.
+ * The job loop passes requests here; this module selects an enabled handler
+ * by operation name. To add a job, implement its handler in its own file,
+ * import it here, and add it to the handlers array. Do not edit the job loop.
+ */
+import { readFileDeviceJob } from "./file-reader.cjs";
+
+export type DeviceJob = {
+  id: string;
+  operation: { name: string; input: unknown };
+};
+export type DeviceJobContext = {
+  workFolder: string | undefined;
+  log(line: string): void;
+};
+export type DeviceJobExecution = {
+  result: Record<string, unknown>;
+  delivery(stage: "sent" | "not_sent" | "unconfirmed"): void;
+};
+export type DeviceJobHandler = {
+  name: string;
+  enabled(context: DeviceJobContext): boolean;
+  run(
+    job: DeviceJob,
+    context: DeviceJobContext,
+  ): Promise<DeviceJobExecution | undefined>;
+};
+
+// Register each supported operation explicitly; a hub message cannot invoke arbitrary code.
+const handlers: readonly DeviceJobHandler[] = [readFileDeviceJob];
+
+export function hasEnabledDeviceJobHandler(context: DeviceJobContext) {
+  return handlers.some((handler) => handler.enabled(context));
+}
+
+export async function executeDeviceJob(
+  job: DeviceJob,
+  context: DeviceJobContext,
+) {
+  const handler = handlers.find(({ name }) => name === job.operation.name);
+  return handler?.enabled(context) ? handler.run(job, context) : undefined;
+}

@@ -1,0 +1,98 @@
+import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+
+export class DeviceRequestError extends Error {
+  constructor(readonly status: number, readonly retryAfterMs = 0) {
+    super("Preview request rejected: " + status);
+  }
+}
+
+export function createDeviceClient(origin: string, identityIssuer: string) {
+  const url = new URL(origin);
+  if (
+    url.protocol !== "https:" ||
+    url.origin !== origin ||
+    new URL(identityIssuer).origin !== origin
+  )
+    throw new Error("Unexpected hub origin");
+
+  async function send(
+    path: string,
+    token: string,
+    body?: object,
+    abort?: AbortSignal,
+  ) {
+    const response = await fetch(origin + path, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + token,
+        ...(body ? { "content-type": "application/json" } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      redirect: "error",
+      signal: AbortSignal.any([
+        AbortSignal.timeout(path === "/jobs/next" ? 17_000 : path === "/pair/oauth" ? 12_000 : 4_000),
+        ...(abort ? [abort] : []),
+      ]),
+    });
+    if (!response.ok) {
+      // The hub sends Retry-After as a number of seconds.
+      const retryAfter = response.headers.get("retry-after")?.trim() ?? "";
+      const retryAfterMs = response.status === 429 && /^\d+$/.test(retryAfter)
+        ? Math.min(Number(retryAfter) * 1_000, 2_147_483_647)
+        : 0;
+      throw new DeviceRequestError(response.status, retryAfterMs);
+    }
+    return (await response.json()) as {
+      deviceToken?: unknown;
+      job?: unknown;
+    };
+  }
+
+  return {
+    async pairOAuth(token: string) {
+      const deviceKey = randomBytes(32).toString("base64url");
+      try {
+        const { deviceToken } = await send("/pair/oauth", token, { deviceKey });
+        if (deviceToken !== deviceKey)
+          throw new Error("Device registration response did not match.");
+        return deviceKey;
+      } catch (error) {
+        // Do not replay the one-time token; just check whether enrollment succeeded.
+        if (
+          !(error instanceof Error && error.name === "TimeoutError") &&
+          !(error instanceof TypeError)
+        )
+          throw error;
+        for (const ms of [350, 750, 1500]) {
+          await delay(ms);
+          try {
+            await send("/poll", deviceKey);
+            return deviceKey;
+          } catch {
+            /* Enrollment cannot be confirmed yet. */
+          }
+        }
+        throw error;
+      }
+    },
+    async poll(token: string) {
+      await send("/poll", token);
+    },
+    async nextDeviceJob(token: string, signal: AbortSignal) {
+      const { job } = await send("/jobs/next", token, undefined, signal);
+      if (!job || typeof job !== "object" || !("id" in job) ||
+        typeof job.id !== "string" || !("operation" in job)) return undefined;
+      const operation = job.operation;
+      if (!operation || typeof operation !== "object" || !("name" in operation) ||
+        typeof operation.name !== "string" || !("input" in operation)) return undefined;
+      return { id: job.id, operation: { name: operation.name, input: operation.input } };
+    },
+    finishDeviceJob(token: string, id: string, result: Record<string, unknown>, signal: AbortSignal) {
+      return send("/jobs/result", token, { ...result, id }, signal);
+    },
+    disconnect(token: string) {
+      return send("/disconnect", token);
+    },
+  };
+}

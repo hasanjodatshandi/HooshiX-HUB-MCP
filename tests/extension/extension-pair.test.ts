@@ -1,0 +1,239 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { createRequire } from "node:module";
+import { setTimeout as sleep } from "node:timers/promises";
+import test from "node:test";
+import { createHub } from "../../out/server/hub.js";
+
+test("فرمان‌های افزونهٔ کامپایل‌شده با ورود مرورگری وصل و جدا می‌شوند", async () => {
+  const credential = randomBytes(32).toString("base64url");
+  const loginToken = randomBytes(32).toString("base64url");
+  let verifiedLogins = 0;
+  const hub = createHub(
+    { fixture: credential },
+    {
+      verifyPairToken: async (token) => {
+        assert.equal(token, loginToken);
+        verifiedLogins++;
+        return "fixture";
+      },
+    },
+  );
+  const url = await hub.listen();
+  const { origin, issuer } = requireConfig();
+  const nativeFetch = globalThis.fetch;
+  const commands = new Map<string, () => Promise<void>>();
+  const saved = new Map<string, string>();
+  function runCommand(name: string) {
+    const action = commands.get(name);
+    assert.ok(action, "Expected a registered command: " + name);
+    return action();
+  }
+  const context = {
+    subscriptions: [],
+    secrets: {
+      async get(key: string) {
+        return saved.get(key);
+      },
+      async store(key: string, value: string) {
+        saved.set(key, value);
+      },
+      async delete(key: string) {
+        saved.delete(key);
+      },
+    },
+  };
+  type Sidebar = { getChildren(): { label: string; command?: { command: string } }[] };
+  let provider: Sidebar | undefined;
+  let refreshes = 0,
+    pollAttempts = 0;
+  const pollDelays: number[] = [];
+  const notices: string[] = [];
+  const secretKey = "hooshix.hub.device.v2:" + new URL(origin).host;
+  const sidebar = () => {
+    assert.ok(provider, "Expected the sidebar provider to be registered");
+    return provider;
+  };
+  const label = () => sidebar().getChildren()[0]?.label;
+  const waitForLabel = async (expected: string) => {
+    for (let i = 0; i < 100 && label() !== expected; i++) await sleep(40);
+    assert.equal(label(), expected);
+  };
+  const api = {
+    EventEmitter: class {
+      event() {}
+      fire() {
+        refreshes++;
+      }
+      dispose() {}
+    },
+    TreeItem: class {
+      readonly label: string;
+      constructor(label: string) {
+        this.label = label;
+      }
+    },
+    ThemeIcon: class {
+      readonly id: string;
+      constructor(id: string) {
+        this.id = id;
+      }
+    },
+    env: {
+      async openExternal() {
+        return true;
+      },
+    },
+    Uri: {
+      parse(value: string) {
+        return value;
+      },
+    },
+    workspace: { isTrusted: true },
+    commands: {
+      registerCommand(name: string, action: () => Promise<void>) {
+        commands.set(name, action);
+      },
+    },
+    window: {
+      createOutputChannel() {
+        return { appendLine() {}, show() {} };
+      },
+      registerTreeDataProvider(_id: string, view: Sidebar) {
+        provider = view;
+      },
+      async showInformationMessage(message: string, options?: { modal?: boolean }, action?: string) {
+        notices.push(message);
+        if (!options?.modal) return;
+        assert.equal(
+          message,
+          "Approve HooshiX sign-in only if the browser shows this code: TEST-CODE",
+        );
+        assert.equal(action, "Open sign-in page");
+        return action;
+      },
+      showErrorMessage() {
+        throw new Error("Unexpected pairing error");
+      },
+    },
+  };
+  const require = createRequire(import.meta.url);
+  const Module = require("node:module");
+  const load = Module._load;
+  function requireConfig(): { origin: string; issuer: string } {
+    return createRequire(import.meta.url)("../../out/connection-config.json");
+  }
+  let extension: { activate(fixture: typeof context): Promise<void>; deactivate(): void } | undefined;
+  const status = async () =>
+    fetch(url + "/status", {
+      method: "POST",
+      headers: { authorization: "Bearer " + credential },
+    }).then((r) => r.json());
+  try {
+    globalThis.fetch = async (target, options) => {
+      if (typeof target === "string" && target.startsWith(origin + "/")) {
+        assert.notEqual(new URL(target).pathname, "/pair");
+        if (target === origin + "/poll") {
+          pollAttempts++;
+          if (pollAttempts === 1 || pollAttempts === 4)
+            throw new TypeError("fixture temporary interruption");
+          if (pollAttempts === 2)
+            return new Response(null, {
+              status: 429,
+              headers: { "Retry-After": "110" },
+            });
+        }
+        return nativeFetch(url + target.slice(origin.length), options);
+      }
+      return nativeFetch(target, options);
+    };
+    try {
+      Module._load = function (id: string, ...args: unknown[]) {
+        if (id === "vscode") return api;
+        if (id === "node:timers")
+          return {
+            clearTimeout,
+            setTimeout(callback: () => void, ms: number) {
+              pollDelays.push(ms);
+              return setTimeout(callback, 80);
+            },
+          };
+        if (id === "./extension/device-login.cjs")
+          return {
+            createDeviceLogin: (config: { issuer: string }) => {
+              assert.equal(config.issuer, issuer);
+              return {
+                async start() {
+                  return { userCode: "TEST-CODE", verificationUrl: issuer };
+                },
+                async finish() {
+                  return loginToken;
+                },
+              };
+            },
+          };
+        return load.call(this, id, ...args);
+      };
+      extension = require("../../out/extension.cjs");
+    } finally {
+      Module._load = load;
+    }
+    assert.ok(extension);
+    await extension.activate(context);
+    assert.equal(label(), "Status: Disconnected");
+    assert.deepEqual(
+      sidebar()
+        .getChildren()
+        .slice(1)
+        .map((item) => item.command?.command),
+      ["hooshixHub.connect", "hooshixHub.disconnect"],
+    );
+    assert.deepEqual(await status(), { state: "offline" });
+    await runCommand("hooshixHub.connect");
+    assert.equal(verifiedLogins, 1);
+    const savedKey = saved.get(secretKey);
+    assert.ok(savedKey);
+    assert.match(savedKey, /^[A-Za-z0-9_-]{43}$/);
+    assert.notEqual(saved.get(secretKey), loginToken);
+    await waitForLabel("Status: Connection interrupted. Retrying…");
+    await waitForLabel("Status: Connected");
+    assert.ok(refreshes >= 4);
+    for (let i = 0; i < 50 && pollDelays.length < 4; i++) await sleep(20);
+    const [first, throttled, normal, reset] = pollDelays;
+    assert.ok(first !== undefined && throttled !== undefined && normal !== undefined && reset !== undefined);
+    assert.ok(first >= 40_000 && first <= 45_000);
+    assert.ok(throttled >= 110_000 && throttled <= 115_000);
+    assert.ok(normal >= 27_000 && normal <= 33_000);
+    assert.ok(reset >= 40_000 && reset <= 45_000);
+    extension.deactivate();
+    assert.ok(saved.has(secretKey));
+    await extension.activate(context);
+    await waitForLabel("Status: Connected");
+    assert.equal(verifiedLogins, 1);
+    let reply;
+    for (let i = 0; i < 10; i++) {
+      reply = await status();
+      if (reply.state === "ready") break;
+      await sleep(30);
+    }
+    assert.deepEqual(reply, { state: "ready" });
+    await runCommand("hooshixHub.disconnect");
+    assert.equal(label(), "Status: Disconnected");
+    assert.equal(saved.has(secretKey), false);
+    assert.ok(notices.includes("Disconnected from HooshiX."));
+    assert.deepEqual(await status(), { state: "offline" });
+    saved.set(secretKey, randomBytes(32).toString("base64url"));
+    extension.deactivate();
+    await extension.activate(context);
+    await waitForLabel("Status: Disconnected");
+    assert.equal(saved.has(secretKey), false);
+    assert.equal(verifiedLogins, 1);
+  } finally {
+    try {
+      await extension?.deactivate();
+    } finally {
+      globalThis.fetch = nativeFetch;
+      await hub.close();
+    }
+  }
+});

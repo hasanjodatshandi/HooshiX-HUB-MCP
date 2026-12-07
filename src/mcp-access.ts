@@ -1,0 +1,105 @@
+import { jwtVerify, type JWTVerifyGetKey } from "jose";
+
+export interface McpAccessOptions {
+  issuer: string; // Expected URL of the token issuer.
+  resource: string; // MCP service URL expected in the token's audience.
+  isAccountActive?: (id: string) => boolean; // Checks whether the account can access MCP.
+  allowedSubject?: string; // Single allowed account ID if no callback or list is set.
+  allowedSubjects?: readonly string[]; // Allowed account IDs if no callback is set.
+  resolveKey: JWTVerifyGetKey;
+  enableFileReads?: boolean; // Provides the public key for verifying the token signature.
+}
+export const MCP_STATUS_SCOPE = "mcp:status:read";
+export const MCP_FILES_READ_SCOPE = "mcp:files:read";
+/**
+ * Requires a valid HTTPS URL with no username, password, query, or fragment.
+ * Returns the original string unchanged and does not send a request.
+ */
+function httpsUrl(value: string) {
+  const url = new URL(value);
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(
+      "Configured issuer and resource must be canonical HTTPS URLs.",
+    );
+  }
+  return value;
+}
+/**
+ * Sets up access checks for requests to the hub's MCP endpoint.
+ * The metadata tells clients which authorization server and scope to use.
+ * The check function verifies each request's token, account access, and required scope.
+ */
+export function createMcpAccess(options: McpAccessOptions) {
+  const issuer = httpsUrl(options.issuer);
+  const resource = httpsUrl(options.resource);
+  const { resolveKey } = options;
+  const subjects = new Set(
+    options.allowedSubjects ?? [options.allowedSubject ?? ""],
+  );
+  if (
+    !options.isAccountActive &&
+    (!subjects.size || [...subjects].some((value) => !value.trim()))
+  )
+    throw new Error("Configured user is required.");
+  const metadataUrl = new URL(
+    "/.well-known/oauth-protected-resource" + new URL(resource).pathname,
+    resource,
+  ).href;
+  const metadata = Object.freeze({
+    resource,
+    authorization_servers: Object.freeze([issuer]),
+    scopes_supported: Object.freeze([MCP_STATUS_SCOPE, ...(options.enableFileReads ? [MCP_FILES_READ_SCOPE] : [])]),
+  });
+  const challenge = (
+    error: "invalid_token" | "insufficient_scope" | undefined,
+  ) =>
+    'Bearer resource_metadata="' +
+    metadataUrl +
+    '"' +
+    (error ? ', error="' + error + '"' : "") +
+    (error === "insufficient_scope"
+      ? ', scope="' + MCP_STATUS_SCOPE + '"'
+      : "");
+  async function check(authorization: string | undefined) {
+    const m =
+      typeof authorization === "string" && authorization.length < 8192
+        ? /^Bearer ([A-Za-z0-9._~-]+)$/i.exec(authorization)
+        : null;
+    if (!m?.[1])
+      return { status: 401 as const, challenge: challenge(undefined) };
+    try {
+      const { payload } = await jwtVerify(m[1], resolveKey, {
+        issuer,
+        audience: resource,
+        typ: "at+jwt",
+        algorithms: ["ES256"],
+        requiredClaims: ["iss", "aud", "sub", "iat", "exp"],
+        maxTokenAge: "5m",
+        clockTolerance: 5,
+      });
+      if (
+        typeof payload.sub !== "string" ||
+        !(options.isAccountActive ?? ((id: string) => subjects.has(id)))(
+          payload.sub,
+        ) ||
+        typeof payload.scope !== "string" ||
+        !payload.scope.split(" ").includes(MCP_STATUS_SCOPE)
+      ) {
+        return {
+          status: 403 as const,
+          challenge: challenge("insufficient_scope"),
+        };
+      }
+      return { status: 200 as const, subject: payload.sub, scopes: payload.scope.split(" ") };
+    } catch {
+      return { status: 401 as const, challenge: challenge("invalid_token") };
+    }
+  }
+  return { metadata, check };
+}

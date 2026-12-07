@@ -1,0 +1,177 @@
+import { readFileOperation } from "./tools/files/file-device-operation.js";
+import { backgroundOperations } from "./job-operations.js";
+export type DeviceState = "offline" | "ready" | "unreachable";
+export type Device = {
+  account: string;
+  keyHash: string;
+  lastSeen: number | undefined;
+};
+type HubOptions = {
+  now?: () => number;
+  enableFileReads?: boolean;
+  jobStore?: DeviceJobStore;
+  heartbeatTtl?: number;
+  freshStatusMs?: number;
+  verifyPairToken?: (token: string) => Promise<string | null>;
+  deviceStore?: DeviceStore;
+  isAccountActive?: (id: string) => boolean;
+};
+
+import { randomBytes } from "node:crypto";
+import type { DeviceJobStore } from "./device-job-store.js";
+import { createDeviceJobs, type DeviceOperation } from "./device-jobs.js";
+import { createServer } from "node:http";
+import { createDeviceRequestHandler } from "./device-routes.js";
+import { digest, type DeviceStore } from "./device-store.js";
+import type { AddressInfo } from "node:net";
+
+const newToken = () => randomBytes(32).toString("base64url");
+
+const initialCounters = {
+  enrolled: 0,
+  polls: 0,
+  statusCalls: 0,
+  heartbeatReady: 0,
+  staleHeartbeats: 0,
+  offlineReplies: 0,
+  unauthorizedPolls: 0,
+};
+export type HubCounters = typeof initialCounters;
+
+export function createHub(
+  accounts: Record<string, string>,
+  {
+    now = Date.now,
+    enableFileReads = false,
+    jobStore,
+    heartbeatTtl = 18000,
+    freshStatusMs = 6500,
+    verifyPairToken,
+    deviceStore,
+    isAccountActive,
+  }: HubOptions = {},
+) {
+  const members = new Map(
+    Object.entries(accounts).map(([id, token]) => [token, id]),
+  );
+  const ownerIds = new Set(members.values());
+  const canAccess = isAccountActive ?? ((id: string) => ownerIds.has(id));
+  const statusTokens = new Map(Object.entries(accounts));
+  const devices = new Map<string, Device>();
+  const byToken = new Map<string, Device>();
+  // Restore registered devices, but wait for a fresh heartbeat after restart.
+  for (const [account, keyHash] of deviceStore?.entries() ?? []) {
+    if (
+      (!isAccountActive && !ownerIds.has(account)) ||
+      devices.has(account) ||
+      byToken.has(keyHash)
+    )
+      throw new Error("Invalid saved device");
+    const device = { account, keyHash, lastSeen: undefined };
+    devices.set(account, device);
+    byToken.set(keyHash, device);
+  }
+  const counts = { ...initialCounters };
+  const jobs = enableFileReads ? createDeviceJobs(now, jobStore) : undefined;
+  function activeDevice(account: string) {
+    const device = devices.get(account);
+    return canAccess(account) && device && device.lastSeen !== undefined &&
+      device.lastSeen + heartbeatTtl > now() ? device : undefined;
+  }
+
+  function remove(device: Device) {
+    jobs?.cancel(device.keyHash);
+    devices.delete(device.account);
+    byToken.delete(device.keyHash);
+  }
+
+  // Store the new key fingerprint, replace any existing device for this account, and return the key to the extension.
+  function enroll(account: string, requestedKey?: string) {
+    const token = requestedKey ?? newToken();
+    const keyHash = digest(token);
+    const old = devices.get(account);
+    deviceStore?.set(account, keyHash);
+    if (old) remove(old);
+    const device = { account, keyHash, lastSeen: undefined };
+    devices.set(account, device);
+    byToken.set(keyHash, device);
+    counts.enrolled++;
+    return { deviceToken: token };
+  }
+
+  const server = createServer(createDeviceRequestHandler({
+    now,
+    heartbeatTtl,
+    freshStatusMs,
+    jobs,
+    verifyPairToken,
+    canAccess,
+    members,
+    devices,
+    byToken,
+    counts,
+    enroll,
+    disconnect(device) {
+      deviceStore?.set(device.account, null);
+      remove(device);
+    },
+  }));
+  server.headersTimeout = 10_000;
+  server.requestTimeout = 15_000;
+  return {
+    localOrigin() {
+      const address = server.address();
+      return address && typeof address !== "string"
+        ? "http://127.0.0.1:" + address.port
+        : undefined;
+    },
+    statusCredential(account: string) {
+      if (!canAccess(account)) return undefined;
+      let token = statusTokens.get(account);
+      if (!token) {
+        token = newToken();
+        members.set(token, account);
+        statusTokens.set(account, token);
+      }
+      return token;
+    },
+    ...(jobs ? { async readDeviceFile(account: string, path: string, offset: number, chunkBytes: number) {
+      const device = activeDevice(account);
+      if (!device) return { error: "device_unavailable" } as const;
+      const result = await jobs.run(device.keyHash, readFileOperation(path, offset, chunkBytes), account);
+      if (!canAccess(account) || devices.get(account) !== device)
+        return { error: "device_unavailable" } as const;
+      return result;
+    },
+    submitBackgroundJob(account: string, operation: DeviceOperation) {
+      if (!backgroundOperations.has(operation.name)) return undefined;
+      const device = activeDevice(account);
+      return device ? jobs.submit(account, device.keyHash, operation) : undefined;
+    },
+    backgroundJobResult(account: string, jobId: string) {
+      return canAccess(account) ? jobs.result(account, jobId) : undefined;
+    },
+    readyBackgroundJobs(account: string) {
+      return canAccess(account) ? jobs.ready(account) : [];
+    } } : {}),
+    diagnostics: () => ({
+      ...counts,
+      connected: [...devices.values()].filter(
+        (d) => d.lastSeen !== undefined && d.lastSeen + heartbeatTtl > now(),
+      ).length,
+    }),
+    listen: (port = 0) =>
+      new Promise<string>((resolve) => {
+        // Listen on loopback only; do not expose this port to the internet.
+        server.listen(port, "127.0.0.1", () =>
+          resolve("http://127.0.0.1:" + (server.address() as AddressInfo).port),
+        );
+      }),
+    close: () => {
+      jobs?.close();
+      return new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    },
+  };
+}
