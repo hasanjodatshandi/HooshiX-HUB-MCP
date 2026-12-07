@@ -5,6 +5,7 @@
  * import it here, and add it to the handlers array. Do not edit the job loop.
  */
 import { readFileDeviceJob } from "./file-reader.cjs";
+import { writeFileDeviceJob, writeTransferredFileDeviceJob } from "./file-writer.cjs";
 
 export type DeviceJob = {
   id: string;
@@ -13,6 +14,7 @@ export type DeviceJob = {
 export type DeviceJobContext = {
   workFolder: string | undefined;
   log(line: string): void;
+  canWrite?: () => boolean;
 };
 export type DeviceJobExecution = {
   result: Record<string, unknown>;
@@ -28,7 +30,11 @@ export type DeviceJobHandler = {
 };
 
 // Register each supported operation explicitly; a hub message cannot invoke arbitrary code.
-const handlers: readonly DeviceJobHandler[] = [readFileDeviceJob];
+const handlers: readonly DeviceJobHandler[] = [
+  readFileDeviceJob,
+  writeFileDeviceJob,
+  writeTransferredFileDeviceJob,
+];
 
 export function hasEnabledDeviceJobHandler(context: DeviceJobContext) {
   return handlers.some((handler) => handler.enabled(context));

@@ -9,6 +9,7 @@ export type DeviceOperation<Result extends DeviceJobResult = DeviceJobResult> =
   {
     name: string;
     input: Record<string, unknown>;
+    journalInput?: Record<string, unknown>; // Safe substitute for sensitive request data on disk.
     parseResult(payload: unknown): Result | undefined;
   };
 type Job = { id: string; operation: Pick<DeviceOperation, "name" | "input"> };
@@ -73,7 +74,10 @@ export function createDeviceJobs(
     receive: (result: Result | DeviceUnavailable) => void,
   ) {
     const perDevice = jobs.get(key) ?? new Map<string, Pending>();
-    if (perDevice.size >= deviceJobConfig.maxConcurrentDeviceJobs || activeCount >= capacity)
+    if (
+      perDevice.size >= deviceJobConfig.maxConcurrentDeviceJobs ||
+      activeCount >= capacity
+    )
       return false;
     try {
       if (store && !store.add(id, account, operation, isBackground, timeoutMs))
@@ -147,12 +151,13 @@ export function createDeviceJobs(
   return {
     /**
      * Queues a job and returns a promise for the device's result, not a job ID.
-     * Returns device_unavailable if the queue rejects it or no result arrives within 60 seconds.
+     * Returns device_unavailable if the queue rejects it or the result deadline expires (60 seconds by default).
      */
     run<Result extends DeviceJobResult>(
       key: string,
       operation: DeviceOperation<Result>,
       account = "",
+      timeoutMs = 60_000,
     ): Promise<Result | DeviceUnavailable> {
       return new Promise((resolve) => {
         if (
@@ -162,7 +167,7 @@ export function createDeviceJobs(
             account,
             false,
             operation,
-            60_000,
+            timeoutMs,
             resolve,
           )
         )

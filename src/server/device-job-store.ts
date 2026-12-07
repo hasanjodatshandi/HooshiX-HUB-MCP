@@ -99,7 +99,7 @@ export function openDeviceJobStore(path: string, now = Date.now) {
       background: boolean,
       timeoutMs: number,
     ) {
-      const input = JSON.stringify(operation.input);
+      const input = JSON.stringify(operation.journalInput ?? operation.input);
       if (Buffer.byteLength(input) > 8192) return false;
       if (Number(count.get()?.count) >= 30_000) {
         removeExpired.run(now());

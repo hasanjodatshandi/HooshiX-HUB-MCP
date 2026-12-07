@@ -46,23 +46,25 @@ const keys = createRemoteJWKSet(
 );
 // Stop startup if the prepared device state file is missing.
 const deviceStatePath = process.env.HOOSHIX_PILOT_DEVICE_STATE ?? "";
-const deviceStore = openDeviceStore(
-  deviceStatePath,
-  subjects,
-  { isAccountActive },
-);
+const deviceStore = openDeviceStore(deviceStatePath, subjects, {
+  isAccountActive,
+});
 const enableFileReads = process.env.HOOSHIX_ENABLE_FILE_READS === "1";
-const jobStore = enableFileReads
-  ? (await import("./device-job-store.js")).openDeviceJobStore(
-      process.env.HOOSHIX_DEVICE_JOB_DB || join(dirname(deviceStatePath), "jobs.sqlite"),
-    )
-  : undefined;
+const enableFileWrites = process.env.HOOSHIX_ENABLE_FILE_WRITES === "1";
+const jobStore =
+  enableFileReads || enableFileWrites
+    ? (await import("./device-job-store.js")).openDeviceJobStore(
+        process.env.HOOSHIX_DEVICE_JOB_DB ||
+          join(dirname(deviceStatePath), "jobs.sqlite"),
+      )
+    : undefined;
 const hub = createHub(
   {},
   {
     deviceStore,
     isAccountActive,
     enableFileReads,
+    enableFileWrites,
     ...(jobStore ? { jobStore } : {}),
     // Normal extension heartbeats are 27–33 seconds apart.
     heartbeatTtl: 100_000,
@@ -84,12 +86,14 @@ const mcp = createMcpServer({
   resolveKey: keys,
   services: { hub },
   enableFileReads,
+  enableFileWrites,
 });
 attachIssuerDiscovery(mcp, {
   realm: config.realmPath,
   issuer,
   request: issuerRequest,
   enableFileReads,
+  enableFileWrites,
 });
 attachIdentityAdmission(mcp);
 // These counters are local only; the public Caddy routes do not forward this endpoint.

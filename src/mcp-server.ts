@@ -1,4 +1,5 @@
 import express from "express";
+import { createFileTransfers } from "./server/tools/files/file-transfers.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
@@ -10,7 +11,12 @@ import {
   createRateLimiter,
   replyRateLimited,
 } from "./server/rate-limit.js";
-import { createMcpAccess, type McpAccessOptions } from "./mcp-access.js";
+import {
+  createMcpAccess,
+  MCP_FILES_READ_SCOPE,
+  MCP_FILES_WRITE_SCOPE,
+  type McpAccessOptions,
+} from "./mcp-access.js";
 
 /**
  * Builds the Express app for MCP without opening a listening port.
@@ -21,6 +27,16 @@ export function createMcpServer(
   options: McpAccessOptions & { services?: ToolServices },
 ) {
   const access = createMcpAccess(options);
+  // Share one transfer manager across requests so chunks can belong to the same transfer.
+  const writeTransferredFile =
+    options.services?.hub?.writeTransferredDeviceFile;
+  const services =
+    options.enableFileWrites && writeTransferredFile
+      ? {
+          ...options.services,
+          fileTransfers: createFileTransfers(writeTransferredFile),
+        }
+      : (options.services ?? {});
   const allRequests = createRateLimiter(3000, 60_000, 1);
   const perClient = createRateLimiter(240);
   const perAccount = createRateLimiter(180);
@@ -58,10 +74,16 @@ export function createMcpServer(
         name: "hooshix-hub-mcp",
         version: "0.0.1",
       });
+      // Apply the server read and write switches independently of the token grants.
+      const scopes = (res.locals.scopes as string[]).filter(
+        (scope) =>
+          (scope !== MCP_FILES_READ_SCOPE || options.enableFileReads) &&
+          (scope !== MCP_FILES_WRITE_SCOPE || options.enableFileWrites),
+      );
       registerMcpTools(server, {
         subject,
-        scopes: options.enableFileReads ? res.locals.scopes : [],
-        services: options.services ?? {},
+        scopes,
+        services,
       });
       const transport = new StreamableHTTPServerTransport({
         enableJsonResponse: true,

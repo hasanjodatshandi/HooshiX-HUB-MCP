@@ -1,0 +1,9 @@
+[package]
+name = "hooshix-native-file-writer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+cap-std = "=4.0.2"
+cap-fs-ext = "=4.0.2"

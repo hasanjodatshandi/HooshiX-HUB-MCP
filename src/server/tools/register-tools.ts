@@ -3,10 +3,14 @@ import type { createHub } from "../hub.js";
 import { toolPolicy, type ToolAudience } from "../tool-policy.js";
 import { deviceStatusTool } from "./device-status.js";
 import { readFileTool } from "./files/read-file.js";
+import { fileTransferTool, uploadedFileWriteTool } from "./files/write-file-transfer-tool.js";
+import type { FileTransfers } from "./files/file-transfers.js";
+import { writeFileTool } from "./files/write-file.js";
 import { backgroundJobsToolset } from "./background-jobs.js";
 
 export type ToolServices = {
-  hub?: Pick<ReturnType<typeof createHub>, "localOrigin" | "statusCredential" | "readDeviceFile" | "submitBackgroundJob" | "backgroundJobResult" | "readyBackgroundJobs">;
+  fileTransfers?: FileTransfers;
+  hub?: Pick<ReturnType<typeof createHub>, "localOrigin" | "statusCredential" | "readDeviceFile" | "writeDeviceFile" | "writeTransferredDeviceFile" | "submitBackgroundJob" | "backgroundJobResult" | "readyBackgroundJobs">;
 };
 
 export type ToolContext = {
@@ -22,7 +26,7 @@ export type McpTool = {
 };
 
 // Only tools explicitly listed here can be registered.
-const tools: readonly McpTool[] = [deviceStatusTool, readFileTool, backgroundJobsToolset];
+const tools: readonly McpTool[] = [deviceStatusTool, readFileTool, writeFileTool, fileTransferTool, uploadedFileWriteTool, backgroundJobsToolset];
 
 export function registerMcpTools(server: McpServer, context: ToolContext) {
   for (const tool of tools) {

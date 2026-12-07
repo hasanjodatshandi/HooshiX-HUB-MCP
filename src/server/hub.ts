@@ -1,4 +1,6 @@
+import { LARGE_FILE_IO_TIMEOUT_MS } from "../extension/write-file-rules.cjs";
 import { readFileOperation } from "./tools/files/file-device-operation.js";
+import { writeFileOperation } from "./tools/files/write-file-operation.js";
 import { backgroundOperations } from "./job-operations.js";
 export type DeviceState = "offline" | "ready" | "unreachable";
 export type Device = {
@@ -9,6 +11,7 @@ export type Device = {
 type HubOptions = {
   now?: () => number;
   enableFileReads?: boolean;
+  enableFileWrites?: boolean;
   jobStore?: DeviceJobStore;
   heartbeatTtl?: number;
   freshStatusMs?: number;
@@ -19,7 +22,11 @@ type HubOptions = {
 
 import { randomBytes } from "node:crypto";
 import type { DeviceJobStore } from "./device-job-store.js";
-import { createDeviceJobs, type DeviceOperation } from "./device-jobs.js";
+import {
+  createDeviceJobs,
+  type DeviceOperation,
+  type DeviceJobResult,
+} from "./device-jobs.js";
 import { createServer } from "node:http";
 import { createDeviceRequestHandler } from "./device-routes.js";
 import { digest, type DeviceStore } from "./device-store.js";
@@ -43,6 +50,7 @@ export function createHub(
   {
     now = Date.now,
     enableFileReads = false,
+    enableFileWrites = false,
     jobStore,
     heartbeatTtl = 18000,
     freshStatusMs = 6500,
@@ -72,11 +80,36 @@ export function createHub(
     byToken.set(keyHash, device);
   }
   const counts = { ...initialCounters };
-  const jobs = enableFileReads ? createDeviceJobs(now, jobStore) : undefined;
+  const jobs =
+    enableFileReads || enableFileWrites
+      ? createDeviceJobs(now, jobStore)
+      : undefined;
   function activeDevice(account: string) {
     const device = devices.get(account);
-    return canAccess(account) && device && device.lastSeen !== undefined &&
-      device.lastSeen + heartbeatTtl > now() ? device : undefined;
+    return canAccess(account) &&
+      device &&
+      device.lastSeen !== undefined &&
+      device.lastSeen + heartbeatTtl > now()
+      ? device
+      : undefined;
+  }
+
+  async function runDeviceOperation<R extends DeviceJobResult>(
+    account: string,
+    operation: DeviceOperation<R>,
+    timeoutMs?: number,
+  ) {
+    const device = activeDevice(account);
+    if (!device || !jobs) return { error: "device_unavailable" } as const;
+    const result = await jobs.run(
+      device.keyHash,
+      operation,
+      account,
+      timeoutMs,
+    );
+    if (!canAccess(account) || devices.get(account) !== device)
+      return { error: "device_unavailable" } as const;
+    return result;
   }
 
   function remove(device: Device) {
@@ -99,23 +132,25 @@ export function createHub(
     return { deviceToken: token };
   }
 
-  const server = createServer(createDeviceRequestHandler({
-    now,
-    heartbeatTtl,
-    freshStatusMs,
-    jobs,
-    verifyPairToken,
-    canAccess,
-    members,
-    devices,
-    byToken,
-    counts,
-    enroll,
-    disconnect(device) {
-      deviceStore?.set(device.account, null);
-      remove(device);
-    },
-  }));
+  const server = createServer(
+    createDeviceRequestHandler({
+      now,
+      heartbeatTtl,
+      freshStatusMs,
+      jobs,
+      verifyPairToken,
+      canAccess,
+      members,
+      devices,
+      byToken,
+      counts,
+      enroll,
+      disconnect(device) {
+        deviceStore?.set(device.account, null);
+        remove(device);
+      },
+    }),
+  );
   server.headersTimeout = 10_000;
   server.requestTimeout = 15_000;
   return {
@@ -135,25 +170,56 @@ export function createHub(
       }
       return token;
     },
-    ...(jobs ? { async readDeviceFile(account: string, path: string, offset: number, chunkBytes: number) {
-      const device = activeDevice(account);
-      if (!device) return { error: "device_unavailable" } as const;
-      const result = await jobs.run(device.keyHash, readFileOperation(path, offset, chunkBytes), account);
-      if (!canAccess(account) || devices.get(account) !== device)
-        return { error: "device_unavailable" } as const;
-      return result;
-    },
-    submitBackgroundJob(account: string, operation: DeviceOperation) {
-      if (!backgroundOperations.has(operation.name)) return undefined;
-      const device = activeDevice(account);
-      return device ? jobs.submit(account, device.keyHash, operation) : undefined;
-    },
-    backgroundJobResult(account: string, jobId: string) {
-      return canAccess(account) ? jobs.result(account, jobId) : undefined;
-    },
-    readyBackgroundJobs(account: string) {
-      return canAccess(account) ? jobs.ready(account) : [];
-    } } : {}),
+    ...(enableFileReads
+      ? {
+          readDeviceFile(
+            account: string,
+            path: string,
+            offset: number,
+            chunkBytes: number,
+          ) {
+            return runDeviceOperation(
+              account,
+              readFileOperation(path, offset, chunkBytes),
+            );
+          },
+        }
+      : {}),
+    ...(enableFileWrites
+      ? {
+          writeDeviceFile(account: string, path: string, text: string) {
+            return runDeviceOperation(account, writeFileOperation(path, text));
+          },
+          writeTransferredDeviceFile(
+            account: string,
+            path: string,
+            text: string,
+          ) {
+            return runDeviceOperation(
+              account,
+              writeFileOperation(path, text, true),
+              LARGE_FILE_IO_TIMEOUT_MS + 30_000,
+            );
+          },
+        }
+      : {}),
+    ...(jobs
+      ? {
+          submitBackgroundJob(account: string, operation: DeviceOperation) {
+            if (!backgroundOperations.has(operation.name)) return undefined;
+            const device = activeDevice(account);
+            return device
+              ? jobs.submit(account, device.keyHash, operation)
+              : undefined;
+          },
+          backgroundJobResult(account: string, jobId: string) {
+            return canAccess(account) ? jobs.result(account, jobId) : undefined;
+          },
+          readyBackgroundJobs(account: string) {
+            return canAccess(account) ? jobs.ready(account) : [];
+          },
+        }
+      : {}),
     diagnostics: () => ({
       ...counts,
       connected: [...devices.values()].filter(

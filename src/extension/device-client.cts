@@ -1,3 +1,4 @@
+import { LARGE_FILE_IO_TIMEOUT_MS } from "./write-file-rules.cjs";
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -22,31 +23,36 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
     body?: object,
     abort?: AbortSignal,
   ) {
-    const response = await fetch(origin + path, {
-      method: "POST",
-      headers: {
-        authorization: "Bearer " + token,
-        ...(body ? { "content-type": "application/json" } : {}),
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-      redirect: "error",
-      signal: AbortSignal.any([
-        AbortSignal.timeout(path === "/jobs/next" ? 17_000 : path === "/pair/oauth" ? 12_000 : 4_000),
-        ...(abort ? [abort] : []),
-      ]),
-    });
-    if (!response.ok) {
-      // The hub sends Retry-After as a number of seconds.
-      const retryAfter = response.headers.get("retry-after")?.trim() ?? "";
-      const retryAfterMs = response.status === 429 && /^\d+$/.test(retryAfter)
-        ? Math.min(Number(retryAfter) * 1_000, 2_147_483_647)
-        : 0;
-      throw new DeviceRequestError(response.status, retryAfterMs);
-    }
-    return (await response.json()) as {
-      deviceToken?: unknown;
-      job?: unknown;
-    };
+    const timeout = new AbortController();
+    let timer = setTimeout(() => timeout.abort(new DOMException("Request timed out", "TimeoutError")),
+      path === "/jobs/next" ? 17_000 : path === "/pair/oauth" ? 12_000 : 4_000);
+    try {
+      const response = await fetch(origin + path, {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + token,
+          ...(body ? { "content-type": "application/json" } : {}),
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        redirect: "error",
+        signal: AbortSignal.any([timeout.signal, ...(abort ? [abort] : [])]),
+      });
+      if (!response.ok) {
+        // The hub sends Retry-After as a number of seconds.
+        const retryAfter = response.headers.get("retry-after")?.trim() ?? "";
+        const retryAfterMs = response.status === 429 && /^\d+$/.test(retryAfter)
+          ? Math.min(Number(retryAfter) * 1_000, 2_147_483_647) : 0;
+        throw new DeviceRequestError(response.status, retryAfterMs);
+      }
+      if (path === "/jobs/next") {
+        // The long poll still has its original header deadline; only the body can be large.
+        clearTimeout(timer);
+        timer = setTimeout(() => timeout.abort(new DOMException("Job download timed out", "TimeoutError")),
+          LARGE_FILE_IO_TIMEOUT_MS);
+      }
+      return (await response.json()) as { deviceToken?: unknown; job?: unknown };
+    } finally { clearTimeout(timer); }
+
   }
 
   return {

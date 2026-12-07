@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { generateKeyPair, SignJWT } from "jose";
+import handlers from "../../out/extension/device-job-handlers.cjs";
+import { createHub } from "../../out/server/hub.js";
+import { openDeviceJobStore } from "../../out/server/device-job-store.js";
+import { createMcpServer } from "../../out/mcp-server.js";
+
+test("MCP writes require scope and feature flag and route only to the enrolled device", { skip: process.platform !== "linux" }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "hooshix-mcp-write-"));
+  const dbPath = join(root, "jobs.sqlite");
+  const keys = await generateKeyPair("ES256");
+  const issuer = "https://issuer.example.test";
+  const resource = "https://hub.example.test/mcp";
+  const hub = createHub({ alice: "fixture-a", bob: "fixture-b" }, {
+    enableFileWrites: true, jobStore: openDeviceJobStore(dbPath),
+    verifyPairToken: async name => name === "fixture-a" ? "alice" : name === "fixture-b" ? "bob" : null,
+  });
+  const origin = await hub.listen();
+  const options = { issuer, resource, allowedSubjects: ["alice", "bob"], resolveKey: async () => keys.publicKey, services: { hub } };
+  const enabled = createMcpServer({ ...options, enableFileWrites: true }).listen(0, "127.0.0.1");
+  const disabled = createMcpServer({ ...options, enableFileReads: true }).listen(0, "127.0.0.1");
+  try {
+    await Promise.all([once(enabled, "listening"), once(disabled, "listening")]);
+    const address = enabled.address();
+    const disabledAddress = disabled.address();
+    assert.ok(address && typeof address !== "string" && disabledAddress && typeof disabledAddress !== "string");
+    const enabledPort = address.port;
+    const basic = "mcp:status:read";
+    const write = basic + " mcp:files:write";
+    const read = basic + " mcp:files:read";
+    async function rpc(scope: string, method: string, params = {}, port = enabledPort) {
+      const token = await new SignJWT({ scope }).setProtectedHeader({ alg: "ES256", typ: "at+jwt" })
+        .setIssuer(issuer).setAudience(resource).setSubject("alice").setIssuedAt()
+        .setExpirationTime("2 minutes").sign(keys.privateKey);
+      const response = await fetch("http://127.0.0.1:" + port + "/mcp", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      });
+      assert.equal(response.status, 200);
+      return await response.json();
+    }
+    const names = async (scope: string, port = enabledPort) =>
+      (await rpc(scope, "tools/list", {}, port)).result.tools.map((t: {name: string}) => t.name);
+    assert.deepEqual(await names(read), ["device_status"]);
+    assert.deepEqual(await names(write), ["device_status", "write_file", "write_file_transfer", "write_uploaded_file"]);
+    assert.deepEqual(await names(write, disabledAddress.port), ["device_status"]);
+    const post = (path: string, key: string, body?: object) => fetch(origin + path, {
+      method: "POST", headers: { authorization: "Bearer " + key, ...(body ? { "content-type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    async function enroll(key: string) {
+      const response = await post("/pair/oauth", key);
+      assert.equal(response.status, 200);
+      const { deviceToken } = await response.json();
+      assert.equal((await post("/poll", deviceToken)).status, 200);
+      return deviceToken as string;
+    }
+    const alice = await enroll("fixture-a");
+    const bob = await enroll("fixture-b");
+    const input = { path: "README.md", text: "متن آزمایشی که نباید در SQLite ذخیره شود" };
+    const pending = rpc(write, "tools/call", { name: "write_file", arguments: input });
+    const { job } = await (await post("/jobs/next", alice)).json();
+    assert.deepEqual(job.operation, { name: "write_file", input });
+    const journal = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      assert.equal(journal.prepare("SELECT input FROM device_jobs WHERE id=?").get(job.id)?.input, "{}");
+    } finally { journal.close(); }
+    assert.equal((await post("/jobs/result", bob, { id: job.id, created: true, bytesWritten: Buffer.byteLength(input.text) })).status, 404);
+    const execution = await handlers.executeDeviceJob(job, { workFolder: root, canWrite: () => true, log() {} });
+    assert.ok(execution);
+    assert.equal((await post("/jobs/result", alice, { id: job.id, ...execution.result })).status, 200);
+    assert.deepEqual((await pending).result.structuredContent, { created: true, bytesWritten: Buffer.byteLength(input.text) });
+    assert.equal(await readFile(join(root, input.path), "utf8"), input.text);
+    const transfer = (args: object) => rpc(write, "tools/call", { name: "write_file_transfer", arguments: args });
+    const chunks = ["a".repeat(4096), "متن"];
+    const total = chunks.reduce((n, text) => n + Buffer.byteLength(text), 0);
+    const start = await transfer({ action: "begin", path: "transfer.md", total_bytes: total });
+    const id = start.result.structuredContent.transfer_id as string;
+    let offset = 0;
+    for (const text of chunks) {
+      const appended = await transfer({ action: "append", transfer_id: id, text, offset });
+      offset += Buffer.byteLength(text);
+      assert.equal(appended.result.structuredContent.next_offset, offset);
+    }
+    const finish = transfer({ action: "finish", transfer_id: id });
+    async function executeTransfer(pending: Promise<{ result: { structuredContent: unknown } }>, file: string, text: string) {
+      const { job } = await (await post("/jobs/next", alice)).json();
+      assert.equal(job.operation.name, "write_transferred_file");
+      const execution = await handlers.executeDeviceJob(job, { workFolder: root, canWrite: () => true, log() {} });
+      assert.ok(execution);
+      assert.equal((await post("/jobs/result", alice, { id: job.id, ...execution.result })).status, 200);
+      assert.deepEqual((await pending).result.structuredContent, { created: true, bytesWritten: Buffer.byteLength(text) });
+      assert.equal(await readFile(join(root, file), "utf8"), text);
+    }
+    await executeTransfer(finish, "transfer.md", chunks.join(""));
+
+    const originalFetch = globalThis.fetch;
+    const uploadUrl = "https://files.oaiusercontent.com/fixture?temporary=example";
+    try {
+      globalThis.fetch = (input, init) => input.toString() === uploadUrl
+        ? Promise.resolve(new Response("متن ضمیمه"))
+        : originalFetch(input, init);
+      const upload = rpc(write, "tools/call", { name: "write_uploaded_file", arguments: {
+        path: "attachment.md", file: { download_url: uploadUrl, file_id: "file_fixture" },
+      } });
+      await executeTransfer(upload, "attachment.md", "متن ضمیمه");
+    } finally { globalThis.fetch = originalFetch; }
+
+  } finally {
+    for (const server of [enabled, disabled]) {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+    await hub.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});

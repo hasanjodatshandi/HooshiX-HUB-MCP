@@ -1,6 +1,10 @@
 import { get } from "node:http";
 import type { Express } from "express";
-import { MCP_FILES_READ_SCOPE, MCP_STATUS_SCOPE } from "../mcp-access.js";
+import {
+  MCP_FILES_READ_SCOPE,
+  MCP_FILES_WRITE_SCOPE,
+  MCP_STATUS_SCOPE,
+} from "../mcp-access.js";
 
 type IssuerRequest = (path: string) => Promise<Response>;
 
@@ -55,11 +59,13 @@ export function attachIssuerDiscovery(
     issuer,
     request: issuerRequest,
     enableFileReads = false,
+    enableFileWrites = false,
   }: {
     realm: string;
     issuer: string;
     request: IssuerRequest;
     enableFileReads?: boolean;
+    enableFileWrites?: boolean;
   },
 ) {
   const oidc = realm + "/.well-known/openid-configuration";
@@ -80,7 +86,12 @@ export function attachIssuerDiscovery(
       delete data.userinfo_endpoint;
       data.token_endpoint_auth_methods_supported = ["none"];
       // Advertise only the scopes supported by this connection.
-      data.scopes_supported = ["openid", MCP_STATUS_SCOPE, ...(enableFileReads ? [MCP_FILES_READ_SCOPE] : [])];
+      data.scopes_supported = [
+        "openid",
+        MCP_STATUS_SCOPE,
+        ...(enableFileReads ? [MCP_FILES_READ_SCOPE] : []),
+        ...(enableFileWrites ? [MCP_FILES_WRITE_SCOPE] : []),
+      ];
       data.code_challenge_methods_supported = ["S256"];
       res.set("Cache-Control", "no-store").json(data);
     } catch {

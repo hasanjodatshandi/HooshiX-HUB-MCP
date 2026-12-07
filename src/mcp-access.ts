@@ -7,10 +7,12 @@ export interface McpAccessOptions {
   allowedSubject?: string; // Single allowed account ID if no callback or list is set.
   allowedSubjects?: readonly string[]; // Allowed account IDs if no callback is set.
   resolveKey: JWTVerifyGetKey;
-  enableFileReads?: boolean; // Provides the public key for verifying the token signature.
+  enableFileReads?: boolean;
+  enableFileWrites?: boolean;
 }
 export const MCP_STATUS_SCOPE = "mcp:status:read";
 export const MCP_FILES_READ_SCOPE = "mcp:files:read";
+export const MCP_FILES_WRITE_SCOPE = "mcp:files:write";
 /**
  * Requires a valid HTTPS URL with no username, password, query, or fragment.
  * Returns the original string unchanged and does not send a request.
@@ -51,10 +53,16 @@ export function createMcpAccess(options: McpAccessOptions) {
     "/.well-known/oauth-protected-resource" + new URL(resource).pathname,
     resource,
   ).href;
+  // Advertise read and write as separate scopes only when their features are enabled.
+  // Listing a scope here does not grant it; each tool still requires it in the verified token.
   const metadata = Object.freeze({
     resource,
     authorization_servers: Object.freeze([issuer]),
-    scopes_supported: Object.freeze([MCP_STATUS_SCOPE, ...(options.enableFileReads ? [MCP_FILES_READ_SCOPE] : [])]),
+    scopes_supported: Object.freeze([
+      MCP_STATUS_SCOPE,
+      ...(options.enableFileReads ? [MCP_FILES_READ_SCOPE] : []),
+      ...(options.enableFileWrites ? [MCP_FILES_WRITE_SCOPE] : []),
+    ]),
   });
   const challenge = (
     error: "invalid_token" | "insufficient_scope" | undefined,
@@ -96,7 +104,11 @@ export function createMcpAccess(options: McpAccessOptions) {
           challenge: challenge("insufficient_scope"),
         };
       }
-      return { status: 200 as const, subject: payload.sub, scopes: payload.scope.split(" ") };
+      return {
+        status: 200 as const,
+        subject: payload.sub,
+        scopes: payload.scope.split(" "),
+      };
     } catch {
       return { status: 401 as const, challenge: challenge("invalid_token") };
     }

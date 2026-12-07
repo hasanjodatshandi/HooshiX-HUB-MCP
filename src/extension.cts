@@ -119,9 +119,15 @@ function startDeviceJobs(token: string) {
   const isCurrent = () =>
     !signal.aborted && token === deviceToken && localWorkspaceAllowed();
   // Receiving another job does not wait for this job's execution or result upload.
-  function launch(job: NonNullable<Awaited<ReturnType<typeof device.nextDeviceJob>>>) {
+  function launch(
+    job: NonNullable<Awaited<ReturnType<typeof device.nextDeviceJob>>>,
+  ) {
     const task = (async () => {
-      const execution = await executeDeviceJob(job, context);
+      const execution = await executeDeviceJob(job, {
+        ...context,
+        // Recheck the connection and approved folder before publishing a new file.
+        canWrite: () => isCurrent() && workFolder === context.workFolder,
+      });
       if (!execution) return;
       if (!isCurrent()) {
         execution.delivery("not_sent");
@@ -141,7 +147,9 @@ function startDeviceJobs(token: string) {
     try {
       while (isCurrent()) {
         try {
-          if (activeDeviceJobs.size >= deviceJobConfig.maxConcurrentDeviceJobs) {
+          if (
+            activeDeviceJobs.size >= deviceJobConfig.maxConcurrentDeviceJobs
+          ) {
             await Promise.race(activeDeviceJobs);
             continue;
           }
