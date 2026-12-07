@@ -116,3 +116,55 @@ test("the 100 MiB boundary is accepted and shares a bounded reservation budget",
   }
 
 });
+
+test("the observed ChatGPT attachment host is exact, not a wildcard", async () => {
+  const alternate = "https://sdmntprnortheu.oaiusercontent.com/example";
+  assert.equal(approvedChatGptFileUrl(alternate, ["sdmntprnortheu.oaiusercontent.com"])?.href, alternate);
+  for (const candidate of [
+    "https://sdmntprnortheu.oaiusercontent.com.example.test/example",
+    "https://other.oaiusercontent.com/example",
+    "http://sdmntprnortheu.oaiusercontent.com/example",
+    "https://sdmntprnortheu.oaiusercontent.com:444/example",
+  ]) assert.equal(approvedChatGptFileUrl(candidate, ["sdmntprnortheu.oaiusercontent.com"]), undefined);
+  assert.equal(await downloadChatGptText(alternate, async (_url, init) => {
+    assert.equal(init?.redirect, "error");
+    assert.equal(init?.credentials, "omit");
+    return new Response("known attachment text");
+  }, ["sdmntprnortheu.oaiusercontent.com"]), "known attachment text");
+});
+
+test("custom upload host lists replace defaults and are enforced before download", async () => {
+  const hosts = ["cdn-test.oaiusercontent.com"];
+  const custom = "https://cdn-test.oaiusercontent.com/a";
+  const written: string[] = [];
+  let downloads = 0;
+  const transfers = createFileTransfers(async (_account, _path, text) => {
+    written.push(text);
+    return { created: true, bytesWritten: Buffer.byteLength(text) };
+  }, async (url) => downloadChatGptText(url, async () => {
+    downloads++;
+    return new Response("contents");
+  }, hosts), undefined, hosts);
+  for (const denied of [approved, "https://other.oaiusercontent.com/a"])
+    assert.deepEqual(await transfers.writeUpload("alice", "result.txt", denied),
+      { error: "invalid_input" });
+  assert.equal(downloads, 0);
+  assert.deepEqual(await transfers.writeUpload("alice", "result.txt", custom),
+    { created: true, bytesWritten: 8 });
+  assert.equal(downloads, 1);
+  assert.deepEqual(written, ["contents"]);
+});
+
+test("the configured OpenAI root permits only its own namespace over HTTPS", () => {
+  const root = ["oaiusercontent.com"];
+  for (const host of ["oaiusercontent.com", "a.oaiusercontent.com", "a.b.oaiusercontent.com"])
+    assert.equal(approvedChatGptFileUrl("https://" + host + "/fixture", root)?.hostname, host);
+  for (const url of [
+    "https://fakeoaiusercontent.com/fixture",
+    "https://a.oaiusercontent.com.example.test/fixture",
+    "http://a.oaiusercontent.com/fixture",
+    "https://someone@a.oaiusercontent.com/fixture",
+    "https://a.oaiusercontent.com:444/fixture",
+    "https://a.oaiusercontent.com./fixture",
+  ]) assert.equal(approvedChatGptFileUrl(url, root), undefined);
+});

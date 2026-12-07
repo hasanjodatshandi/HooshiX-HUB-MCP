@@ -5,6 +5,10 @@ import {
   MAX_WRITE_BYTES,
   parseWriteFileInput,
 } from "../../../extension/write-file-rules.cjs";
+import {
+  attachmentDownloadRoot,
+  defaultUploadDownloadHosts,
+} from "../../hub-config.js";
 import type { WriteFileResult } from "./write-file-operation.js";
 
 type Write = (
@@ -30,7 +34,10 @@ const payloadBudget = 128 * 1024 * 1024;
 const invalid = { error: "invalid_input" } as const;
 const unavailable = { error: "transfer_unavailable" } as const;
 
-export function approvedChatGptFileUrl(value: string) {
+export function approvedChatGptFileUrl(
+  value: string,
+  allowedHosts: readonly string[] = defaultUploadDownloadHosts,
+) {
   try {
     const url = new URL(value);
     return url.protocol === "https:" &&
@@ -38,7 +45,9 @@ export function approvedChatGptFileUrl(value: string) {
       !url.username &&
       !url.password &&
       !url.hash &&
-      url.hostname === "files.oaiusercontent.com"
+      (allowedHosts.includes(url.hostname) ||
+        (allowedHosts.includes(attachmentDownloadRoot) &&
+          url.hostname.endsWith("." + attachmentDownloadRoot)))
       ? url
       : undefined;
   } catch {
@@ -50,8 +59,9 @@ export function approvedChatGptFileUrl(value: string) {
 export async function downloadChatGptText(
   value: string,
   request: typeof fetch = fetch,
+  allowedHosts: readonly string[] = defaultUploadDownloadHosts,
 ) {
-  const url = approvedChatGptFileUrl(value);
+  const url = approvedChatGptFileUrl(value, allowedHosts);
   if (!url) return undefined;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
@@ -111,9 +121,15 @@ export async function downloadChatGptText(
  */
 export function createFileTransfers(
   write: Write,
-  download = downloadChatGptText,
+  download: typeof downloadChatGptText | undefined = undefined,
   idleMs = defaultIdleMs,
+  uploadDownloadHosts: readonly string[] = defaultUploadDownloadHosts,
 ) {
+  // Both the preflight and the network request enforce the same host list.
+  const allowedHosts = [...uploadDownloadHosts];
+  const downloadUpload =
+    download ??
+    ((url: string) => downloadChatGptText(url, fetch, allowedHosts));
   const active = new Map<string, Transfer>();
   let reserved = 0;
   function drop(account: string, transfer: Transfer) {
@@ -237,14 +253,14 @@ export function createFileTransfers(
     async writeUpload(account: string, path: string, url: string) {
       if (
         !parseWriteFileInput({ path, text: "" }) ||
-        !approvedChatGptFileUrl(url)
+        !approvedChatGptFileUrl(url, allowedHosts)
       )
         return invalid;
       const transfer = reserve(account, path, 0, undefined, MAX_TRANSFER_BYTES);
       if (!transfer) return unavailable;
       transfer.busy = true;
       try {
-        const text = await download(url);
+        const text = await downloadUpload(url);
         if (text === undefined) return { error: "upload_unavailable" };
         if (!parseWriteFileInput({ path, text }, MAX_TRANSFER_BYTES))
           return invalid;

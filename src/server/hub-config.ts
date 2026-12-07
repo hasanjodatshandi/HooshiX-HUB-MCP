@@ -1,7 +1,23 @@
 import { z } from "zod";
+import uploadConfig from "./attachment-download-config.json" with { type: "json" };
 
 const port = z.number().int().min(1024).max(65535);
 const identifier = z.string().regex(/^[A-Za-z0-9._-]{3,100}$/);
+// Exact hostnames are the default; the OpenAI root explicitly enables its whole namespace.
+export const attachmentDownloadRoot = "oaiusercontent.com";
+const uploadDownloadHost = z
+  .string()
+  .max(253)
+  .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*oaiusercontent\.com$/)
+  .refine((host) => host.trim() === host);
+// Validate shipped defaults with the same rules as operator overrides.
+const uploadDownloadHostList = z
+  .array(uploadDownloadHost)
+  .max(32)
+  .refine((hosts) => new Set(hosts).size === hosts.length);
+export const defaultUploadDownloadHosts = Object.freeze(
+  uploadDownloadHostList.parse(uploadConfig.uploadDownloadHosts),
+);
 const shape = z
   .object({
     origin: z.string().url(),
@@ -11,6 +27,9 @@ const shape = z
     devicePort: port,
     mcpPort: port,
     relayPort: port,
+    uploadDownloadHosts: uploadDownloadHostList.default(() => [
+      ...defaultUploadDownloadHosts,
+    ]),
   })
   .strict();
 

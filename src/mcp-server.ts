@@ -24,7 +24,10 @@ import {
  * Registers tools allowed for the authenticated account and passes the request to MCP.
  */
 export function createMcpServer(
-  options: McpAccessOptions & { services?: ToolServices },
+  options: McpAccessOptions & {
+    services?: ToolServices;
+    uploadDownloadHosts?: readonly string[];
+  },
 ) {
   const access = createMcpAccess(options);
   // Share one transfer manager across requests so chunks can belong to the same transfer.
@@ -34,7 +37,9 @@ export function createMcpServer(
     options.enableFileWrites && writeTransferredFile
       ? {
           ...options.services,
-          fileTransfers: createFileTransfers(writeTransferredFile),
+          fileTransfers: createFileTransfers(
+            writeTransferredFile, undefined, undefined, options.uploadDownloadHosts,
+          ),
         }
       : (options.services ?? {});
   const allRequests = createRateLimiter(3000, 60_000, 1);

@@ -85,6 +85,7 @@ const mcp = createMcpServer({
   isAccountActive,
   resolveKey: keys,
   services: { hub },
+  uploadDownloadHosts: config.uploadDownloadHosts,
   enableFileReads,
   enableFileWrites,
 });
