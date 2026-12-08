@@ -182,3 +182,58 @@ test("ambiguous HooshiX titles return choices without opening a project", async 
     assert.equal((await byName("تست حافظهٔ هوشیکس")).result.structuredContent.choices.length, 2);
   } finally { await hub.close(); }
 });
+
+test("project memories support scoped CRUD, replay, and durable readback", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hooshix-mcp-memories-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, "projects.sqlite");
+  const owner = await token("a", read, write);
+  const readonly = await token("a", read);
+  const other = await token("b", read, write);
+  const open = await start(dbPath);
+  let projectId = "", memoryId = "";
+  try {
+    const call = (name: string, value: object, bearer = owner) =>
+      open.request(bearer, "tools/call", { name, arguments: value });
+    const createProject = (name: string) => call("project_create", { name, goal: "Fixture", requestId: name });
+    projectId = (await createProject("First")).result.structuredContent.project.id;
+    const second = (await createProject("Second")).result.structuredContent.project.id;
+    const input = { projectId, title: "Preference", content: "Store a short note", expectedRevision: 1, requestId: "note-first" };
+    const denied = await call("project_memory_create", input, readonly);
+    assert.ok(denied.error || denied.result?.isError);
+    const created = (await call("project_memory_create", input)).result.structuredContent;
+    assert.equal(created.revision, 2);
+    memoryId = created.id;
+    assert.ok(memoryId);
+    assert.deepEqual((await call("project_memory_create", input)).result.structuredContent, created);
+    assert.deepEqual((await call("project_memory_create", { ...input, content: "different" })).result.structuredContent,
+      { error: "conflict" });
+    assert.deepEqual((await call("project_memory_get", { projectId, memoryId }, other)).result.structuredContent, { error: "not_found" });
+    assert.deepEqual((await call("project_memory_get", { projectId: second, memoryId })).result.structuredContent, { error: "not_found" });
+    const listed = (await call("project_memory_list", { projectId }, readonly)).result.structuredContent;
+    assert.equal(listed.memories[0].id, memoryId);
+    assert.equal(listed.memories[0].title, input.title);
+    assert.ok(!("content" in listed.memories[0]));
+    assert.equal(listed.nextCursor, null);
+    const updated = (await call("project_memory_update", {
+      projectId, memoryId, content: "Updated note", expectedRevision: 2, requestId: "update",
+    })).result.structuredContent;
+    assert.equal(updated.revision, 3);
+  } finally { await open.close(); }
+  const reopened = await start(dbPath);
+  try {
+    const call = (name: string, value: object, bearer = owner) =>
+      reopened.request(bearer, "tools/call", { name, arguments: value });
+    const got = (await call("project_memory_get", { projectId, memoryId }, readonly)).result.structuredContent.memory;
+    assert.equal(got.title, "Preference");
+    assert.equal(got.content, "Updated note");
+    const input = { projectId, memoryId, expectedRevision: 3, requestId: "delete" };
+    assert.deepEqual((await call("project_memory_delete", input, other)).result.structuredContent, { error: "not_found" });
+    const removed = (await call("project_memory_delete", input)).result.structuredContent;
+    assert.equal(removed.id, memoryId);
+    assert.equal(removed.revision, 4);
+    assert.deepEqual((await call("project_memory_delete", input)).result.structuredContent, removed);
+    assert.deepEqual((await call("project_memory_get", { projectId, memoryId })).result.structuredContent, { error: "not_found" });
+    assert.deepEqual((await call("project_memory_list", { projectId })).result.structuredContent.memories, []);
+  } finally { await reopened.close(); }
+});

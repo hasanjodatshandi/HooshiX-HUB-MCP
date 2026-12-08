@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, lstatSync, openSync } from "node:fs";
 import { basename, dirname, isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { installProjectMemories, projectMemories } from "./project-memories.js";
 import { migrateProjectRecords, projectRecords } from "./project-records.js";
 import {
   migrateProjectWorkspaceModes,
@@ -136,6 +137,7 @@ export function openProjectStore(path: string, now = Date.now) {
       migrateProjectWorkspaces(db);
       migrateProjectWorkspaceModes(db);
     });
+    write(() => installProjectMemories(db));
     const columns = "id, name, goal, revision, created_at AS createdAt";
     const byRequest = db.prepare(
       `SELECT ${columns}, COALESCE(
@@ -151,6 +153,7 @@ export function openProjectStore(path: string, now = Date.now) {
     );
     const records = projectRecords(db, write, now);
     const workspaces = projectWorkspaceBindings(db, write);
+    const memories = projectMemories(db, records.mutate);
     function project(row: ProjectRow | undefined): Project | undefined {
       return (
         row && {
@@ -173,7 +176,9 @@ export function openProjectStore(path: string, now = Date.now) {
           return { kind: "invalid_input" };
         const { name, goal, requestId } = input;
         return write(() => {
-          const row = byRequest.get(owner, requestId) as (ProjectRow & { creationName: string }) | undefined;
+          const row = byRequest.get(owner, requestId) as
+            | (ProjectRow & { creationName: string })
+            | undefined;
           const prior = project(row);
           if (prior)
             return row?.creationName === name && prior.goal === goal
@@ -211,6 +216,7 @@ export function openProjectStore(path: string, now = Date.now) {
         }, "BEGIN");
       },
       workspaces,
+      memories,
       list: records.list,
       upsertTask: records.upsert,
       saveCheckpoint: records.checkpoint,

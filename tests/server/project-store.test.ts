@@ -85,3 +85,28 @@ test("a separately started Node process reads a saved project", (t) => {
   assert.equal(created.kind, "ok");
   assert.deepEqual(run("read", created.project.id), created.project);
 });
+
+test("project memory pagination returns every note without other projects", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hooshix-memory-pagination-"));
+  const store = openProjectStore(join(dir, "projects.sqlite"));
+  try {
+    const a = store.create("owner", { name: "First", goal: "Fixture", requestId: "first" });
+    const b = store.create("owner", { name: "Second", goal: "Fixture", requestId: "second" });
+    if (a.kind !== "ok" || b.kind !== "ok") assert.fail("Could not create fixture");
+    for (let i = 0; i < 26; i++) {
+      const note = store.memories.create("owner", { projectId: a.project.id, title: "Note " + i,
+        content: "Fixture", requestId: "note-" + i, expectedRevision: i + 1 });
+      assert.equal(note.kind, "ok");
+    }
+    const first = store.memories.list("owner", a.project.id);
+    if (first.kind !== "ok" || !first.nextCursor) assert.fail("First page missing");
+    assert.equal(first.memories.length, 25);
+    const next = store.memories.list("owner", a.project.id, first.nextCursor);
+    if (next.kind !== "ok") assert.fail("Second page missing");
+    assert.equal(next.memories.length, 1);
+    assert.equal(next.nextCursor, null);
+    assert.equal(new Set([...first.memories, ...next.memories].map((n) => n.id)).size, 26);
+    assert.deepEqual(store.memories.list("owner", b.project.id), { kind: "ok", memories: [], nextCursor: null });
+    assert.deepEqual(store.memories.list("other", a.project.id), { kind: "not_found" });
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
