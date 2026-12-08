@@ -67,7 +67,7 @@ export function attachIssuerDiscovery(
     enableFileEdits = false,
     enableFileDeletes = false,
     enableFileListings = false,
-    enableTerminalLs = false,
+    enableTerminal = false,
   }: {
     realm: string;
     issuer: string;
@@ -77,7 +77,7 @@ export function attachIssuerDiscovery(
     enableFileEdits?: boolean;
     enableFileDeletes?: boolean;
     enableFileListings?: boolean;
-    enableTerminalLs?: boolean;
+    enableTerminal?: boolean;
   },
 ) {
   const oidc = realm + "/.well-known/openid-configuration";
@@ -106,7 +106,7 @@ export function attachIssuerDiscovery(
         ...(enableFileEdits ? [MCP_FILES_EDIT_SCOPE] : []),
         ...(enableFileDeletes ? [MCP_FILES_DELETE_SCOPE] : []),
         ...(enableFileListings ? [MCP_FILES_LIST_SCOPE] : []),
-        ...(enableTerminalLs ? [MCP_TERMINAL_SCOPE] : []),
+        ...(enableTerminal ? [MCP_TERMINAL_SCOPE] : []),
       ];
       data.code_challenge_methods_supported = ["S256"];
       res.set("Cache-Control", "no-store").json(data);

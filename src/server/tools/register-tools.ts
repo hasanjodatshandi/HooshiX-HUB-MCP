@@ -14,7 +14,7 @@ import { backgroundJobsToolset } from "./background-jobs.js";
 
 export type ToolServices = {
   fileTransfers?: FileTransfers;
-  hub?: Pick<ReturnType<typeof createHub>, "localOrigin" | "statusCredential" | "readDeviceFile" | "writeDeviceFile" | "writeTransferredDeviceFile" | "editDeviceFile" | "deleteDeviceFile" | "listDeviceFiles" | "runTerminalLs" | "submitBackgroundJob" | "backgroundJobResult" | "readyBackgroundJobs">;
+  hub?: Pick<ReturnType<typeof createHub>, "localOrigin" | "statusCredential" | "readDeviceFile" | "writeDeviceFile" | "writeTransferredDeviceFile" | "editDeviceFile" | "deleteDeviceFile" | "listDeviceFiles" | "runTerminal" | "submitBackgroundJob" | "backgroundJobResult" | "readyBackgroundJobs">;
 };
 
 export type ToolContext = {

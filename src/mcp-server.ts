@@ -91,7 +91,7 @@ export function createMcpServer(
           (scope !== MCP_FILES_EDIT_SCOPE || options.enableFileEdits) &&
           (scope !== MCP_FILES_DELETE_SCOPE || options.enableFileDeletes) &&
           (scope !== MCP_FILES_LIST_SCOPE || options.enableFileListings) &&
-          (scope !== MCP_TERMINAL_SCOPE || options.enableTerminalLs),
+          (scope !== MCP_TERMINAL_SCOPE || options.enableTerminal),
       );
       registerMcpTools(server, {
         subject,

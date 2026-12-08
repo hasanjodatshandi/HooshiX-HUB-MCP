@@ -27,7 +27,7 @@ test(
         enableFileEdits: true,
         enableFileDeletes: true,
         enableFileListings: true,
-        enableTerminalLs: true,
+        enableTerminal: true,
         jobStore: openDeviceJobStore(dbPath),
         verifyPairToken: async (name) =>
           name === "fixture-a" ? "alice" : name === "fixture-b" ? "bob" : null,
@@ -47,7 +47,7 @@ test(
       enableFileEdits: true,
       enableFileDeletes: true,
       enableFileListings: true,
-      enableTerminalLs: true,
+      enableTerminal: true,
     }).listen(0, "127.0.0.1");
     const disabled = createMcpServer({
       ...options,

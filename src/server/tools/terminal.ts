@@ -6,7 +6,7 @@ export const terminalTool: McpTool = {
   audience: "authenticated",
   scope: MCP_TERMINAL_SCOPE,
   register(server, { subject, services }) {
-    const run = services.hub?.runTerminalLs;
+    const run = services.hub?.runTerminal;
     if (!run) return;
     server.registerTool(
       "terminal_shell_command",

@@ -34,7 +34,7 @@ type HubOptions = {
   enableFileEdits?: boolean;
   enableFileDeletes?: boolean;
   enableFileListings?: boolean;
-  enableTerminalLs?: boolean;
+  enableTerminal?: boolean;
   jobStore?: DeviceJobStore;
   heartbeatTtl?: number;
   freshStatusMs?: number;
@@ -77,7 +77,7 @@ export function createHub(
     enableFileEdits = false,
     enableFileDeletes = false,
     enableFileListings = false,
-    enableTerminalLs = false,
+    enableTerminal = false,
     jobStore,
     heartbeatTtl = 18000,
     freshStatusMs = 6500,
@@ -113,7 +113,7 @@ export function createHub(
     enableFileEdits ||
     enableFileDeletes ||
     enableFileListings ||
-    enableTerminalLs
+    enableTerminal
       ? createDeviceJobs(now, jobStore)
       : undefined;
   function activeDevice(account: string) {
@@ -261,9 +261,9 @@ export function createHub(
           },
         }
       : {}),
-    ...(enableTerminalLs
+    ...(enableTerminal
       ? {
-          async runTerminalLs(account: string, input: unknown) {
+          async runTerminal(account: string, input: unknown) {
             const parsed = parseTerminalText(input);
             if (!parsed) return { error: "invalid_input" } as const;
             if (isSudoCommand(parsed.cmd) && parsed.cmd !== SUDO_ECHO_COMMAND)

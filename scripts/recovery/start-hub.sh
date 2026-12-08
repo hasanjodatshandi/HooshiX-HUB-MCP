@@ -36,6 +36,7 @@ export HOOSHIX_ENABLE_FILE_WRITES=1
 export HOOSHIX_ENABLE_FILE_EDITS=1
 export HOOSHIX_ENABLE_FILE_DELETES=1
 export HOOSHIX_ENABLE_FILE_LISTINGS=1
+export HOOSHIX_ENABLE_TERMINAL=1
 export HOOSHIX_HUB_TOOL_STATE_DIR="$state/devices"
 # Preserve the tool name used by the currently installed ChatGPT connection.
 export HOOSHIX_LEGACY_STATUS_NAME=1
