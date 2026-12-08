@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -18,12 +18,12 @@ test("MCP writes require scope and feature flag and route only to the enrolled d
   const issuer = "https://issuer.example.test";
   const resource = "https://hub.example.test/mcp";
   const hub = createHub({ alice: "fixture-a", bob: "fixture-b" }, {
-    enableFileWrites: true, enableFileEdits: true, enableFileDeletes: true, jobStore: openDeviceJobStore(dbPath),
+    enableFileWrites: true, enableFileEdits: true, enableFileDeletes: true, enableFileListings: true, jobStore: openDeviceJobStore(dbPath),
     verifyPairToken: async name => name === "fixture-a" ? "alice" : name === "fixture-b" ? "bob" : null,
   });
   const origin = await hub.listen();
   const options = { issuer, resource, allowedSubjects: ["alice", "bob"], resolveKey: async () => keys.publicKey, services: { hub } };
-  const enabled = createMcpServer({ ...options, enableFileWrites: true, enableFileEdits: true, enableFileDeletes: true }).listen(0, "127.0.0.1");
+  const enabled = createMcpServer({ ...options, enableFileWrites: true, enableFileEdits: true, enableFileDeletes: true, enableFileListings: true }).listen(0, "127.0.0.1");
   const disabled = createMcpServer({ ...options, enableFileReads: true }).listen(0, "127.0.0.1");
   try {
     await Promise.all([once(enabled, "listening"), once(disabled, "listening")]);
@@ -148,6 +148,21 @@ test("MCP writes require scope and feature flag and route only to the enrolled d
     assert.equal((await post("/jobs/result", alice, { id: deleteJob.id, ...deletion.result })).status, 200);
     assert.deepEqual((await pendingDelete).result.structuredContent, { deleted: true });
     await assert.rejects(readFile(join(root, fixture)), { code: "ENOENT" });
+    const list = basic + " mcp:files:list";
+    assert.deepEqual(await names(list), ["device_status", "list_files"]);
+    assert.deepEqual(await names(list, disabledAddress.port), ["device_status"]);
+    await mkdir(join(root, "docs/sub/child"), { recursive: true });
+    await writeFile(join(root, "docs/sub/example.txt"), "Never included in listing");
+    const pendingList = rpc(list, "tools/call", { name: "list_files", arguments: { path: "docs/sub" } });
+    const { job: listJob } = await (await post("/jobs/next", alice)).json();
+    assert.deepEqual(listJob.operation, { name: "list_files", input: { path: "docs/sub" } });
+    const expectedList = { entries: [{ name: "child", kind: "directory" }, { name: "example.txt", kind: "file" }], nextCursor: null };
+    assert.equal((await post("/jobs/result", bob, { id: listJob.id, ...expectedList })).status, 404);
+    const listing = await handlers.executeDeviceJob(listJob, { workFolder: root, canWrite: () => true, log() {} });
+    assert.ok(listing);
+    assert.deepEqual(listing.result, expectedList);
+    assert.equal((await post("/jobs/result", alice, { id: listJob.id, ...listing.result })).status, 200);
+    assert.deepEqual((await pendingList).result.structuredContent, expectedList);
     const transfer = (args: object) => rpc(write, "tools/call", { name: "write_file_transfer", arguments: args });
     const chunks = ["a".repeat(4096), "متن"];
     const total = chunks.reduce((n, text) => n + Buffer.byteLength(text), 0);
