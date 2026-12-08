@@ -34,6 +34,12 @@ type HubOptions = {
   enableFileListings?: boolean;
   enableTerminal?: boolean;
   jobStore?: DeviceJobStore;
+  projectExecution?: Pick<
+    ReturnType<typeof projectWorkspaceBindings>,
+    "get" | "canExecute"
+  >;
+  bindProjectFolder?: import("./project-device-binding.js").BindDeviceProject;
+  confirmProjectFolder?: import("./project-device-binding.js").BindDeviceProject;
   heartbeatTtl?: number;
   freshStatusMs?: number;
   verifyPairToken?: (token: string) => Promise<string | null>;
@@ -50,6 +56,8 @@ import {
 } from "./device-jobs.js";
 import { createServer } from "node:http";
 import { createDeviceRequestHandler } from "./device-routes.js";
+import { projectDeviceId } from "./project-device-binding.js";
+import type { projectWorkspaceBindings } from "./project-workspaces.js";
 import { digest, type DeviceStore } from "./device-store.js";
 import type { AddressInfo } from "node:net";
 
@@ -77,6 +85,9 @@ export function createHub(
     enableFileListings = false,
     enableTerminal = false,
     jobStore,
+    bindProjectFolder,
+    confirmProjectFolder,
+    projectExecution,
     heartbeatTtl = 18000,
     freshStatusMs = 6500,
     verifyPairToken,
@@ -169,6 +180,8 @@ export function createHub(
       freshStatusMs,
       jobs,
       verifyPairToken,
+      ...(bindProjectFolder ? { bindProjectFolder } : {}),
+      ...(confirmProjectFolder ? { confirmProjectFolder } : {}),
       canAccess,
       members,
       devices,
@@ -211,6 +224,212 @@ export function createHub(
             return runDeviceOperation(
               account,
               readFileOperation(path, offset, chunkBytes),
+            );
+          },
+        }
+      : {}),
+    projectScopedFiles: !!projectExecution,
+    ...(projectExecution && enableFileReads
+      ? {
+          async readProjectFile(
+            account: string,
+            projectId: string,
+            path: string,
+            offset: number,
+            chunkBytes: number,
+          ) {
+            const binding = projectExecution.get(account, projectId);
+            if (!binding || !projectExecution.canExecute(account, binding))
+              return { error: "project_execution_required" } as const;
+            const device = activeDevice(account);
+            if (
+              !device ||
+              projectDeviceId(device.keyHash) !== binding.deviceBindingId
+            )
+              return { error: "device_unavailable" } as const;
+            const operation = readFileOperation(path, offset, chunkBytes);
+            const result = await runDeviceOperation(account, {
+              ...operation,
+              name: "project_read_file",
+              input: {
+                projectId,
+                folderGrantId: binding.folderGrantId,
+                path,
+                offset,
+                chunkBytes,
+              },
+            });
+            // A newer selection must not receive results from an older local folder.
+            if (!projectExecution.canExecute(account, binding))
+              return { error: "project_execution_required" } as const;
+            return result;
+          },
+        }
+      : {}),
+    ...(projectExecution && enableFileListings
+      ? {
+          async listProjectFiles(
+            account: string,
+            projectId: string,
+            input: ListFilesInput,
+          ) {
+            const binding = projectExecution.get(account, projectId);
+            if (!binding || !projectExecution.canExecute(account, binding))
+              return { error: "project_execution_required" } as const;
+            const device = activeDevice(account);
+            if (
+              !device ||
+              projectDeviceId(device.keyHash) !== binding.deviceBindingId
+            )
+              return { error: "device_unavailable" } as const;
+            const result = await runDeviceOperation(account, {
+              ...listFilesOperation(input),
+              name: "project_list_files",
+              input: {
+                ...input,
+                projectId,
+                folderGrantId: binding.folderGrantId,
+              },
+            });
+            return projectExecution.canExecute(account, binding)
+              ? result
+              : ({ error: "project_execution_required" } as const);
+          },
+        }
+      : {}),
+    ...(projectExecution && enableFileDeletes
+      ? {
+          async deleteProjectFile(
+            account: string,
+            projectId: string,
+            path: string,
+          ) {
+            const binding = projectExecution.get(account, projectId);
+            if (!binding || !projectExecution.canExecute(account, binding))
+              return { error: "project_execution_required" } as const;
+            const device = activeDevice(account);
+            if (
+              !device ||
+              projectDeviceId(device.keyHash) !== binding.deviceBindingId
+            )
+              return { error: "device_unavailable" } as const;
+            const expiresAt = now() + 30_000;
+            const operation = deleteFileOperation(path, expiresAt);
+            return runDeviceOperation(
+              account,
+              {
+                ...operation,
+                name: "project_delete_file",
+                input: {
+                  path,
+                  projectId,
+                  folderGrantId: binding.folderGrantId,
+                  expiresAt,
+                },
+                parseResult(raw: unknown) {
+                  if (
+                    raw &&
+                    typeof raw === "object" &&
+                    "error" in raw &&
+                    raw.error === "approval_denied"
+                  )
+                    return { error: "approval_denied" } as const;
+                  return operation.parseResult(raw);
+                },
+              },
+              40_000,
+            );
+          },
+        }
+      : {}),
+    ...(projectExecution && enableFileEdits
+      ? {
+          async editProjectFile(
+            account: string,
+            projectId: string,
+            input: EditFileInput,
+          ) {
+            const binding = projectExecution.get(account, projectId);
+            if (!binding || !projectExecution.canExecute(account, binding))
+              return { error: "project_execution_required" } as const;
+            const device = activeDevice(account);
+            if (
+              !device ||
+              projectDeviceId(device.keyHash) !== binding.deviceBindingId
+            )
+              return { error: "device_unavailable" } as const;
+            const operation = editFileOperation(input);
+            return runDeviceOperation(
+              account,
+              {
+                ...operation,
+                name: "project_edit_file",
+                input: {
+                  path: input.path,
+                  text: input.text,
+                  position: input.position,
+                  projectId,
+                  folderGrantId: binding.folderGrantId,
+                  expiresAt: now() + 55_000,
+                },
+                parseResult(raw: unknown) {
+                  if (
+                    raw &&
+                    typeof raw === "object" &&
+                    "error" in raw &&
+                    raw.error === "approval_denied"
+                  )
+                    return { error: "approval_denied" } as const;
+                  return operation.parseResult(raw);
+                },
+              },
+              60_000,
+            );
+          },
+        }
+      : {}),
+    ...(projectExecution && enableFileWrites
+      ? {
+          async writeProjectFile(
+            account: string,
+            projectId: string,
+            path: string,
+            text: string,
+          ) {
+            const binding = projectExecution.get(account, projectId);
+            if (!binding || !projectExecution.canExecute(account, binding))
+              return { error: "project_execution_required" } as const;
+            const device = activeDevice(account);
+            if (
+              !device ||
+              projectDeviceId(device.keyHash) !== binding.deviceBindingId
+            )
+              return { error: "device_unavailable" } as const;
+            const operation = writeFileOperation(path, text);
+            return runDeviceOperation(
+              account,
+              {
+                ...operation,
+                name: "project_write_file",
+                input: {
+                  projectId,
+                  folderGrantId: binding.folderGrantId,
+                  expiresAt: now() + 55_000,
+                  path,
+                  text,
+                },
+                parseResult(raw: unknown) {
+                  if (
+                    raw &&
+                    typeof raw === "object" &&
+                    "error" in raw &&
+                    raw.error === "approval_denied"
+                  )
+                    return { error: "approval_denied" } as const;
+                  return operation.parseResult(raw);
+                },
+              },
+              60_000,
             );
           },
         }

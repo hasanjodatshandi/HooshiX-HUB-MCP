@@ -232,3 +232,29 @@ test("افزونه پس از گم شدن پاسخ، ثبت را بدون ارس�
     await hub.close();
   }
 });
+
+test("folder binding verifies an ambiguous response without replaying the write", async (t) => {
+  const { createDeviceClient } = await import("../../out/extension/device-client.cjs");
+  const origin = "https://hub.example.test";
+  const request = {
+    projectId: "9142ea2d-c748-4187-84f1-92cc0befbc11",
+    folderGrantId: "8a19ecda-68a0-477b-837f-a87b29c53bfe",
+    mode: "execute" as const,
+  };
+  const bodies: unknown[] = [];
+  let deny = false;
+  t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    bodies.push(body);
+    if (deny) return Response.json({ error: "unauthorized" }, { status: 401 });
+    if (body.action !== "verify") throw new DOMException("fixture response lost", "TimeoutError");
+    return Response.json({ ok: true });
+  });
+  const client = createDeviceClient(origin, origin + "/realm");
+  await client.bindProjectFolder("fixture", request.projectId, request.folderGrantId, request.mode);
+  assert.deepEqual(bodies, [request, { ...request, action: "verify" }]);
+  bodies.length = 0;
+  deny = true;
+  await assert.rejects(client.bindProjectFolder("fixture", request.projectId, request.folderGrantId, request.mode));
+  assert.deepEqual(bodies, [request]);
+});

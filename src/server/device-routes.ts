@@ -4,6 +4,10 @@ import type {
   ServerResponse,
 } from "node:http";
 import { digest } from "./device-store.js";
+import {
+  bindDeviceProjectFolder,
+  type BindDeviceProject,
+} from "./project-device-binding.js";
 import type { DeviceJobs } from "./device-jobs.js";
 import {
   clientRateKey,
@@ -27,6 +31,8 @@ type DeviceRoutes = {
   heartbeatTtl: number;
   freshStatusMs: number;
   jobs: DeviceJobs | undefined;
+  bindProjectFolder?: BindDeviceProject;
+  confirmProjectFolder?: BindDeviceProject;
 };
 
 // If the enrollment response is lost, the device can check with the key it already has.
@@ -162,12 +168,21 @@ function handleDeviceAction(
 }
 
 // Accept bounded job results only from the device that received the job.
-async function handleJob(req: IncomingMessage, res: ServerResponse, bearer: string, reply: Reply, routes: DeviceRoutes) {
+async function handleJob(
+  req: IncomingMessage,
+  res: ServerResponse,
+  bearer: string,
+  reply: Reply,
+  routes: DeviceRoutes,
+) {
   const jobs = routes.jobs;
   if (!jobs) return reply(404, { error: "not_found" });
   const key = digest(bearer);
   const device = routes.byToken.get(key);
-  const allowed = () => device && routes.byToken.get(key) === device && routes.canAccess(device.account);
+  const allowed = () =>
+    device &&
+    routes.byToken.get(key) === device &&
+    routes.canAccess(device.account);
   if (!allowed()) return reply(401, { error: "unauthorized" });
   if (req.url === "/jobs/next") {
     const controller = new AbortController();
@@ -178,7 +193,9 @@ async function handleJob(req: IncomingMessage, res: ServerResponse, bearer: stri
       if (res.destroyed) return;
       if (!allowed()) return reply(401, { error: "unauthorized" });
       return reply(200, { job: job ?? null });
-    } finally { res.off("close", close); }
+    } finally {
+      res.off("close", close);
+    }
   }
   if (!req.headers["content-type"]?.startsWith("application/json"))
     return reply(400, { error: "invalid_result" });
@@ -196,11 +213,17 @@ async function handleJob(req: IncomingMessage, res: ServerResponse, bearer: stri
     return reply(400, { error: "invalid_result" });
   }
   if (!allowed()) return reply(401, { error: "unauthorized" });
-  if (!data || typeof data !== "object" || !("id" in data) || typeof data.id !== "string")
+  if (
+    !data ||
+    typeof data !== "object" ||
+    !("id" in data) ||
+    typeof data.id !== "string"
+  )
     return reply(400, { error: "invalid_result" });
   const { id, ...result } = data;
   return jobs.complete(key, id, result)
-    ? reply(200, { ok: true }) : reply(404, { error: "job_not_found" });
+    ? reply(200, { ok: true })
+    : reply(404, { error: "job_not_found" });
 }
 
 // Send the HTTP status and JSON body back to the caller.
@@ -243,6 +266,22 @@ export function createDeviceRequestHandler(
       req.headers.authorization ?? "",
     )?.[1];
     if (!bearer) return reply(401, { error: "unauthorized" });
+    if (req.url === "/project-folders/bind") {
+      const key = digest(bearer);
+      const device = routes.byToken.get(key);
+      const current = () =>
+        !!device &&
+        routes.byToken.get(key) === device &&
+        routes.canAccess(device.account);
+      return bindDeviceProjectFolder(
+        req,
+        reply,
+        device,
+        current,
+        routes.bindProjectFolder,
+        routes.confirmProjectFolder,
+      );
+    }
     if (req.url === "/status") return readStatus(bearer, reply, routes);
     if (req.url === "/jobs/next" || req.url === "/jobs/result")
       return handleJob(req, res, bearer, reply, routes);

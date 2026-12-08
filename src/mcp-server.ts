@@ -1,4 +1,6 @@
 import express from "express";
+import type { ProjectWorkflowMode } from "./server/tool-policy.js";
+import { PROJECTS_READ_SCOPE } from "./server/tools/projects/project-context.js";
 import { createFileTransfers } from "./server/tools/files/file-transfers.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -30,19 +32,37 @@ import {
 export function createMcpServer(
   options: McpAccessOptions & {
     services?: ToolServices;
+    projectWorkflowMode?: ProjectWorkflowMode;
     uploadDownloadHosts?: readonly string[];
   },
 ) {
-  const access = createMcpAccess({ ...options, enableProjects: !!options.services?.projects });
+  // Mode is supplied by the server composition, not by MCP arguments or HTTP headers.
+  const planning = options.projectWorkflowMode !== undefined;
+  const capabilities = planning
+    ? {
+        ...options,
+        enableFileWrites: false,
+        enableFileEdits: false,
+        enableFileDeletes: false,
+        enableTerminal: false,
+      }
+    : options;
+  const access = createMcpAccess({
+    ...capabilities,
+    enableProjects: !!options.services?.projects,
+  });
   // Share one transfer manager across requests so chunks can belong to the same transfer.
   const writeTransferredFile =
     options.services?.hub?.writeTransferredDeviceFile;
   const services =
-    options.enableFileWrites && writeTransferredFile
+    capabilities.enableFileWrites && writeTransferredFile
       ? {
           ...options.services,
           fileTransfers: createFileTransfers(
-            writeTransferredFile, undefined, undefined, options.uploadDownloadHosts,
+            writeTransferredFile,
+            undefined,
+            undefined,
+            options.uploadDownloadHosts,
           ),
         }
       : (options.services ?? {});
@@ -79,23 +99,31 @@ export function createMcpServer(
     async (req, res) => {
       const subject =
         typeof res.locals.subject === "string" ? res.locals.subject : "";
-      const server = new McpServer({
-        name: "hooshix-hub-mcp",
-        version: "0.0.1",
-      });
       // Apply the server read and write switches independently of the token grants.
       const scopes = (res.locals.scopes as string[]).filter(
         (scope) =>
-          (scope !== MCP_FILES_READ_SCOPE || options.enableFileReads) &&
-          (scope !== MCP_FILES_WRITE_SCOPE || options.enableFileWrites) &&
-          (scope !== MCP_FILES_EDIT_SCOPE || options.enableFileEdits) &&
-          (scope !== MCP_FILES_DELETE_SCOPE || options.enableFileDeletes) &&
-          (scope !== MCP_FILES_LIST_SCOPE || options.enableFileListings) &&
-          (scope !== MCP_TERMINAL_SCOPE || options.enableTerminal),
+          (scope !== MCP_FILES_READ_SCOPE || capabilities.enableFileReads) &&
+          (scope !== MCP_FILES_WRITE_SCOPE || capabilities.enableFileWrites) &&
+          (scope !== MCP_FILES_EDIT_SCOPE || capabilities.enableFileEdits) &&
+          (scope !== MCP_FILES_DELETE_SCOPE ||
+            capabilities.enableFileDeletes) &&
+          (scope !== MCP_FILES_LIST_SCOPE || capabilities.enableFileListings) &&
+          (scope !== MCP_TERMINAL_SCOPE || capabilities.enableTerminal),
+      );
+      const projectInstructions =
+        services.projects && scopes.includes(PROJECTS_READ_SCOPE)
+          ? "HooshiX project memory lives on the hub and does not require the device, file tools, or a help tool. For a project name supplied by the user, use project_context with projectName as entered; do not substitute a remembered or guessed ID. If project_context or project_list reports ambiguity, ask the user to select a project and stop until they answer. If no project is found, report that; do not search the web, scan the work folder, or create a project as a fallback. Only change a project when the user requests it."
+          : undefined;
+      const server = new McpServer(
+        { name: "hooshix-hub-mcp", version: "0.0.1" },
+        projectInstructions ? { instructions: projectInstructions } : undefined,
       );
       registerMcpTools(server, {
         subject,
         scopes,
+        ...(options.projectWorkflowMode === undefined
+          ? {}
+          : { projectWorkflowMode: options.projectWorkflowMode }),
         services,
       });
       const transport = new StreamableHTTPServerTransport({

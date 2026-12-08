@@ -202,7 +202,7 @@ export function editApprovedFile(
   }
 }
 
-async function editApprovedFileOnDevice(
+export async function editApprovedFileOnDevice(
   root: string,
   raw: unknown,
   canWrite: () => boolean,
@@ -214,25 +214,58 @@ async function editApprovedFileOnDevice(
   if (!input) return { error: "invalid_input" };
   let denied: EditFileResult | undefined;
   const status = await mutateViaNativeHelper({
-    mode: "edit", root, input, canWrite, deadline: Date.now() + 15_000,
+    mode: "edit",
+    root,
+    input,
+    canWrite,
+    deadline: Date.now() + 15_000,
     prepare(snapshot, path) {
-      if (dirty(path)) { denied = { error: "file_has_unsaved_changes" }; return; }
-      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(snapshot);
-      if (!parseWriteFileInput({ path: input.path, text }, MAX_EDIT_FILE_BYTES)) return;
+      if (dirty(path)) {
+        denied = { error: "file_has_unsaved_changes" };
+        return;
+      }
+      const text = new TextDecoder("utf-8", {
+        fatal: true,
+        ignoreBOM: true,
+      }).decode(snapshot);
+      if (!parseWriteFileInput({ path: input.path, text }, MAX_EDIT_FILE_BYTES))
+        return;
       const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
-      const result = insertAtPosition(text.slice(bom.length), input.text, input.position);
-      if ("error" in result) { denied = result; return; }
+      const result = insertAtPosition(
+        text.slice(bom.length),
+        input.text,
+        input.position,
+      );
+      if ("error" in result) {
+        denied = result;
+        return;
+      }
       const updated = bom + result.text;
-      if (!parseWriteFileInput({ path: input.path, text: updated }, MAX_EDIT_FILE_BYTES)) {
-        denied = { error: "invalid_input" }; return;
+      if (
+        !parseWriteFileInput(
+          { path: input.path, text: updated },
+          MAX_EDIT_FILE_BYTES,
+        )
+      ) {
+        denied = { error: "invalid_input" };
+        return;
       }
       return Buffer.from(updated);
     },
   });
-  return denied ?? (status === "EDITED"
-    ? { edited: true, bytesInserted: input.bytes }
-    : { error: status === "CHANGED" ? "file_changed" :
-        status === "INVALID" ? "invalid_input" : "file_unavailable" });
+  return (
+    denied ??
+    (status === "EDITED"
+      ? { edited: true, bytesInserted: input.bytes }
+      : {
+          error:
+            status === "CHANGED"
+              ? "file_changed"
+              : status === "INVALID"
+                ? "invalid_input"
+                : "file_unavailable",
+        })
+  );
 }
 
 export const editFileDeviceJob: DeviceJobHandler = {
@@ -241,25 +274,47 @@ export const editFileDeviceJob: DeviceJobHandler = {
   async run(job, context) {
     if (!context.workFolder) return undefined;
     const raw = job.operation.input;
-    const rawPath = raw && typeof raw === "object" && "path" in raw ? raw.path : undefined;
-    const path = parseWriteFileInput({ path: rawPath, text: "" })?.path ?? "[invalid path]";
+    const rawPath =
+      raw && typeof raw === "object" && "path" in raw ? raw.path : undefined;
+    const path =
+      parseWriteFileInput({ path: rawPath, text: "" })?.path ??
+      "[invalid path]";
     const started = Date.now();
-    context.log(formatJobLog("edit_file", "Request received from ChatGPT via the hub", job.id, "file", path));
+    context.log(
+      formatJobLog(
+        "edit_file",
+        "Request received from ChatGPT via the hub",
+        job.id,
+        "file",
+        path,
+      ),
+    );
     const result = await editApprovedFileOnDevice(
       context.workFolder,
       job.operation.input,
       context.canWrite ?? (() => false),
       context.hasUnsavedChanges,
     );
-    context.log(formatJobLog(
-      "edit_file", "error" in result ? "File not edited: " + result.error : "File edited",
-      job.id, "file", path, "error" in result ? undefined : result.bytesInserted, Date.now() - started,
-    ));
+    context.log(
+      formatJobLog(
+        "edit_file",
+        "error" in result ? "File not edited: " + result.error : "File edited",
+        job.id,
+        "file",
+        path,
+        "error" in result ? undefined : result.bytesInserted,
+        Date.now() - started,
+      ),
+    );
     return {
       result,
       delivery(stage) {
-        const label = stage === "sent" ? "Result accepted by the hub for ChatGPT" :
-          stage === "not_sent" ? "Result not sent" : "Hub did not confirm receipt of result";
+        const label =
+          stage === "sent"
+            ? "Result accepted by the hub for ChatGPT"
+            : stage === "not_sent"
+              ? "Result not sent"
+              : "Hub did not confirm receipt of result";
         context.log(formatJobLog("edit_file", label, job.id, "file", path));
       },
     };

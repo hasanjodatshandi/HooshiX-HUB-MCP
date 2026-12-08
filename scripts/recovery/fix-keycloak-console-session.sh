@@ -6,10 +6,10 @@ host=hub.hooshix-agent.ir
 realm=/realms/hooshix-hub
 config=/etc/caddy/Caddyfile
 check_code() {
-  local where=$1 path=$2 method=${3:-GET}
-  local options=()
-  if [[ $where == local ]]; then options=(--resolve "$host:443:127.0.0.1"); fi
-  curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}'     -X "$method" "${options[@]}" "https://$host$path"
+    local where=$1 path=$2 method=${3:-GET}
+    local options=()
+    if [[ $where == local ]]; then options=(--resolve "$host:443:127.0.0.1"); fi
+    curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}'     -X "$method" "${options[@]}" "https://$host$path"
 }
 
 candidate=$(mktemp /etc/caddy/.hooshix-console.XXXXXX)
@@ -36,8 +36,8 @@ candidate.write_text(before + anchor + block + '\n}' + after)
 PY
 /usr/bin/caddy validate --config "$candidate" --adapter caddyfile
 if [[ ${1:-} == --check ]]; then
-  echo 'CONSOLE_CONFIG_VALID; NO_CHANGES'
-  exit 0
+    echo 'CONSOLE_CONFIG_VALID; NO_CHANGES'
+    exit 0
 fi
 [[ $EUID -eq 0 ]] || { echo 'Run with sudo to apply.'; exit 1; }
 [[ $(check_code public /admin/) == 404 && $(check_code public /realms/master/.well-known/openid-configuration) == 404 ]]
@@ -46,15 +46,15 @@ backup=$(mktemp /etc/caddy/Caddyfile.before-hooshix-sessions.XXXXXX)
 cp --preserve=mode,ownership -- "$config" "$backup"
 rollback=1
 cleanup() {
-  local rc=$?
-  trap - EXIT
-  if [[ $rollback == 1 ]]; then
-    echo 'Verification failed; restoring prior Caddy configuration.' >&2
-    cp --preserve=mode,ownership -- "$backup" "$config"
-    systemctl restart caddy || echo 'Caddy rollback requires administrator attention.' >&2
-  fi
-  rm -f -- "$candidate"
-  exit "$rc"
+    local rc=$?
+    trap - EXIT
+    if [[ $rollback == 1 ]]; then
+        echo 'Verification failed; restoring prior Caddy configuration.' >&2
+        cp --preserve=mode,ownership -- "$backup" "$config"
+        systemctl restart caddy || echo 'Caddy rollback requires administrator attention.' >&2
+    fi
+    rm -f -- "$candidate"
+    exit "$rc"
 }
 trap cleanup EXIT
 chmod --reference="$config" "$candidate"
@@ -66,7 +66,7 @@ systemctl is-active --quiet caddy
 [[ $(check_code public "$realm/account/") == 200 ]]
 oidc=$realm/protocol/openid-connect
 for p in 3p-cookies/step1.html 3p-cookies/step2.html login-status-iframe.html; do
-  [[ $(check_code public "$oidc/$p") == 200 ]]
+    [[ $(check_code public "$oidc/$p") == 200 ]]
 done
 [[ $(check_code public "$oidc/login-status-iframe.html/init?client_id=account-console&origin=https%3A%2F%2Fhub.hooshix-agent.ir") == 204 ]]
 [[ $(check_code local /admin/hooshix-hub/console/) == 200 ]]

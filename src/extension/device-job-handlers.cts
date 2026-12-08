@@ -4,6 +4,23 @@
  * by operation name. To add a job, implement its handler in its own file,
  * import it here, and add it to the handlers array. Do not edit the job loop.
  */
+import {
+  projectWriteDeviceJob,
+  type ProjectWriteRequest,
+  type ProjectWritePermission,
+} from "./project-file-job.cjs";
+import {
+  projectEditDeviceJob,
+  projectListDeviceJob,
+} from "./project-directory-edit-jobs.cjs";
+import {
+  projectDeleteDeviceJob,
+  type ProjectDeleteRequest,
+} from "./project-delete-job.cjs";
+import {
+  projectReadDeviceJob,
+  type ProjectReadRequest,
+} from "./project-read-job.cjs";
 import { terminalShellCommandDeviceJob } from "./terminal.cjs";
 import { listFilesDeviceJob } from "./directory-lister.cjs";
 import { deleteFileDeviceJob } from "./file-deleter.cjs";
@@ -23,6 +40,15 @@ export type DeviceJobContext = {
   log(line: string): void;
   runSudoCommand?: (command: string) => Promise<Record<string, unknown>>;
   canWrite?: () => boolean;
+  resolveProjectRead?: (
+    request: ProjectReadRequest,
+  ) => Promise<string | undefined>;
+  approveProjectDelete?: (
+    request: ProjectDeleteRequest,
+  ) => Promise<ProjectWritePermission | undefined>;
+  approveProjectWrite?: (
+    request: ProjectWriteRequest,
+  ) => Promise<ProjectWritePermission | undefined>;
   hasUnsavedChanges?: (path: string) => boolean;
 };
 export type DeviceJobExecution = {
@@ -40,6 +66,11 @@ export type DeviceJobHandler = {
 
 // Register each supported operation explicitly; a hub message cannot invoke arbitrary code.
 const handlers: readonly DeviceJobHandler[] = [
+  projectWriteDeviceJob,
+  projectReadDeviceJob,
+  projectListDeviceJob,
+  projectEditDeviceJob,
+  projectDeleteDeviceJob,
   readFileDeviceJob,
   writeFileDeviceJob,
   writeTransferredFileDeviceJob,

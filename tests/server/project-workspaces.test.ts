@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { openProjectStore } from "../../out/server/project-store.js";
+import { createLocalProjectFolders } from "../../out/extension/project-folders.cjs";
+
+test("two project bindings isolate folders on one device and survive hub reopen", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "hooshix-workspaces-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dbPath = join(root, "projects.sqlite");
+  const account = "account-a";
+  const deviceBindingId = randomUUID();
+  const picker = createLocalProjectFolders();
+  const firstPath = join(root, "first");
+  const secondPath = join(root, "second");
+  await Promise.all([mkdir(firstPath), mkdir(secondPath)]);
+  await Promise.all([writeFile(join(firstPath, "note.txt"), "A"), writeFile(join(secondPath, "note.txt"), "B")]);
+  const store = openProjectStore(dbPath);
+  const a = store.create(account, { name: "First", goal: "Fixture", requestId: "a" });
+  const b = store.create(account, { name: "Second", goal: "Fixture", requestId: "b" });
+  if (a.kind !== "ok" || b.kind !== "ok") { store.close(); assert.fail("Could not create fixture projects"); }
+  const [first, second] = [a.project.id, b.project.id];
+  const [grantA, grantB] = await Promise.all([picker.select(account, first, firstPath), picker.select(account, second, secondPath)]);
+  if (!grantA || !grantB) { store.close(); assert.fail("Could not grant fixture folders"); }
+  const bindingA = { projectId: first, deviceBindingId, folderGrantId: grantA };
+  const bindingB = { projectId: second, deviceBindingId, folderGrantId: grantB };
+  try {
+    assert.equal(store.workspaces.bind(account, bindingA), true);
+    assert.equal(store.workspaces.bind(account, bindingB), true);
+    assert.equal(store.workspaces.bind("account-b", bindingA), false);
+  } finally { store.close(); }
+  const reopened = openProjectStore(dbPath);
+  try {
+    assert.deepEqual(reopened.workspaces.get(account, first), bindingA);
+    assert.deepEqual(reopened.workspaces.get(account, second), bindingB);
+    assert.equal(reopened.workspaces.get("account-b", first), undefined);
+    assert.equal(reopened.workspaces.matches(account, { ...bindingA, deviceBindingId: randomUUID() }), false);
+    assert.equal(reopened.workspaces.matches(account, { ...bindingA, folderGrantId: grantB }), false);
+    assert.equal(await picker.resolve(account, first, grantB), undefined);
+    assert.equal(await picker.resolve(account, second, grantA), undefined);
+    const [rootA, rootB] = await Promise.all([picker.resolve(account, first, grantA), picker.resolve(account, second, grantB)]);
+    assert.ok(rootA && rootB);
+    assert.deepEqual(await Promise.all([readFile(join(rootA, "note.txt"), "utf8"), readFile(join(rootB, "note.txt"), "utf8")]), ["A", "B"]);
+    const rotated = await picker.select(account, first, firstPath);
+    assert.ok(rotated && rotated !== grantA);
+    assert.equal(reopened.workspaces.bind(account, { ...bindingA, folderGrantId: rotated }), true);
+    assert.equal(reopened.workspaces.unbind(account, bindingA), false);
+    assert.equal(await picker.resolve(account, first, grantA), undefined);
+    await rename(firstPath, join(root, "old-first"));
+    await mkdir(firstPath);
+    assert.equal(await picker.resolve(account, first, rotated), undefined);
+    assert.equal(await picker.resolve(account, second, grantB), await realpath(secondPath));
+    picker.clearAll();
+    assert.equal(await picker.resolve(account, second, grantB), undefined);
+  } finally { reopened.close(); }
+});

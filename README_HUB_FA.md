@@ -25,8 +25,8 @@ bash scripts/recovery/deploy-hub-latest.sh --apply && bash scripts/recovery/reco
   set -e
   cd /data/projects/experiments/HooshiX-HUB-MCP
   npm run build:extension
-  node scripts/package-native-vsix.ts 0.4.0 \
+  node scripts/package-native-vsix.ts 0.4.7 \
     "$HOME/.npm/_npx/18b214faff502c2e/node_modules/@vscode/vsce/vsce"
-  code --install-extension ./hooshix-0.4.0-linux-x64.vsix --force
+  code --install-extension ./hooshix-0.4.7-linux-x64.vsix --force
   code --list-extensions --show-versions | grep -i hooshix
 )

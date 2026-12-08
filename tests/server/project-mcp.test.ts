@@ -129,3 +129,41 @@ test("project MCP tools require scopes and ownership, and retain the saved proje
     assert.equal(retry.result.structuredContent.project.id, id);
   } finally { await second.close(); }
 });
+
+test("ambiguous HooshiX titles return choices without opening a project", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hooshix-mcp-ambiguous-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const hub = await start(join(dir, "projects.sqlite"));
+  try {
+    const owner = await token("a", read, write);
+    const other = await token("b", read, write);
+    const call = (name: string, value: object, bearer = owner) =>
+      hub.request(bearer, "tools/call", { name, arguments: value });
+    const create = (name: string, requestId: string, bearer = owner) =>
+      call("project_create", { name, requestId, goal: "private fixture detail" }, bearer);
+    const first = await create("تست حافظهٔ هوشیکس", "first");
+    const id = first.result.structuredContent.project.id;
+    const second = await create("تست حافظهٔ هوشیکس - نمونهٔ دوم", "second");
+    await create("تست حافظهٔ حساب دیگر", "other", other);
+    const init = await hub.request(owner, "initialize", {
+      protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" },
+    });
+    assert.match(init.result.instructions, /reports ambiguity, ask the user/);
+    const byName = (projectName: string) => call("project_context", { projectName });
+    const ambiguity = (await byName("تست حافظه")).result;
+    assert.equal(ambiguity.isError, true);
+    assert.deepEqual(ambiguity.structuredContent, {
+      error: "ambiguous_project",
+      choices: [
+        { id, name: "تست حافظهٔ هوشیکس" },
+        { id: second.result.structuredContent.project.id, name: "تست حافظهٔ هوشیکس - نمونهٔ دوم" },
+      ].sort((a, b) => a.id.localeCompare(b.id)),
+      moreMatches: false,
+    });
+    assert.equal((await call("project_list", { query: "تست حافظه" })).result.structuredContent.matchStatus, "ambiguous");
+    assert.equal((await byName("تست حافظهٔ هوشیکس")).result.structuredContent.project.id, id);
+    assert.deepEqual((await byName("چتر آبی ۷۴۱")).result.structuredContent, { error: "not_found" });
+    await create("تست حافظهٔ هوشیکس", "duplicate-exact");
+    assert.equal((await byName("تست حافظهٔ هوشیکس")).result.structuredContent.choices.length, 2);
+  } finally { await hub.close(); }
+});

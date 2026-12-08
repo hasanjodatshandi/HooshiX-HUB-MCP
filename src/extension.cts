@@ -1,5 +1,12 @@
 import deviceJobConfig from "./device-job-config.json";
 import vscode = require("vscode");
+import { createHash } from "node:crypto";
+import {
+  approveProjectDelete,
+  approveProjectWrite,
+} from "./extension/project-execute-ui.cjs";
+import type { ProjectWriteRequest } from "./extension/project-file-job.cjs";
+import { createLocalProjectFolders } from "./extension/project-folders.cjs";
 import {
   isBroadDeviceFolder,
   resolveDeviceWorkFolder,
@@ -48,6 +55,8 @@ let disconnecting = false;
 let workFolder: string | undefined;
 let deviceJobs: AbortController | undefined;
 const activeDeviceJobs = new Set<Promise<void>>();
+const projectFolders = createLocalProjectFolders();
+const selectingProjects = new Set<string>();
 const workFolderSetting =
   "hooshix.device.workFolder:" + connectionConfig.origin;
 
@@ -104,8 +113,41 @@ async function clearSavedConnection() {
  * Does not decide whether an MCP request runs in the background.
  */
 function startDeviceJobs(token: string) {
+  const namespace = createHash("sha256").update(token).digest("hex");
   const context = {
     workFolder,
+    resolveProjectRead: async ({
+      projectId,
+      folderGrantId,
+    }: {
+      projectId: string;
+      folderGrantId: string;
+    }) => {
+      if (
+        !isCurrent() ||
+        !projectFolders.canExecute(namespace, projectId, folderGrantId)
+      )
+        return undefined;
+      const root = await projectFolders.resolve(
+        namespace,
+        projectId,
+        folderGrantId,
+      );
+      return isCurrent() &&
+        projectFolders.canExecute(namespace, projectId, folderGrantId)
+        ? root
+        : undefined;
+    },
+    approveProjectDelete: (
+      request: import("./extension/project-delete-job.cjs").ProjectDeleteRequest,
+    ) =>
+      approveProjectDelete(projectFolders, namespace, request, () =>
+        isCurrent(),
+      ),
+    approveProjectWrite: (request: ProjectWriteRequest) =>
+      approveProjectWrite(projectFolders, namespace, request, () =>
+        isCurrent(),
+      ),
     log: (line: string) => output.appendLine(line),
   };
   if (
@@ -442,6 +484,7 @@ async function connectDevice() {
 // Stop locally right away, even if the hub is unreachable.
 function stopPolling() {
   stopDeviceJobs();
+  projectFolders.clearAll();
   generation++;
   browserLogin?.abort();
   if (polling) clearTimeout(polling);
@@ -527,6 +570,127 @@ export async function activate(context: vscode.ExtensionContext) {
     view,
     vscode.commands.registerCommand("hooshixHub.connect", connectDevice),
     vscode.commands.registerCommand("hooshixHub.disconnect", disconnectDevice),
+    vscode.commands.registerCommand(
+      "hooshixHub.selectProjectFolder",
+      async () => {
+        const token = deviceToken;
+        const selectionGeneration = generation;
+        const current = () =>
+          token &&
+          token === deviceToken &&
+          generation === selectionGeneration &&
+          localWorkspaceAllowed();
+        if (!token || !current()) {
+          void vscode.window.showWarningMessage(
+            "Connect HooshiX in a trusted local workspace first.",
+          );
+          return;
+        }
+        const pattern = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+        const projectId = (
+          await vscode.window.showInputBox({
+            title: "HooshiX: Select Project Folder",
+            prompt: "Enter the project ID shown by HooshiX",
+            validateInput: (value) =>
+              pattern.test(value.trim())
+                ? undefined
+                : "Enter a valid project ID.",
+          })
+        )?.trim();
+        if (
+          !projectId ||
+          !pattern.test(projectId) ||
+          !current() ||
+          selectingProjects.has(projectId)
+        )
+          return;
+        selectingProjects.add(projectId);
+        try {
+          const [chosen] =
+            (await vscode.window.showOpenDialog({
+              canSelectFolders: true,
+              canSelectFiles: false,
+              canSelectMany: false,
+              openLabel: "Select Project Folder",
+            })) ?? [];
+          if (!chosen || chosen.scheme !== "file" || !current()) return;
+          const root = await resolveDeviceWorkFolder(
+            { mode: "custom", path: chosen.fsPath },
+            [],
+          );
+          if (!root || (await isBroadDeviceFolder(root)) || !current()) {
+            void vscode.window.showWarningMessage(
+              "Choose the specific local project folder, not a drive root or home folder.",
+            );
+            return;
+          }
+          const modes = [
+            { label: "Plan", value: "plan" as const },
+            { label: "Design", value: "design" as const },
+            {
+              label: "Execute (confirm each new file)",
+              value: "execute" as const,
+            },
+          ];
+          const chosenMode = await vscode.window.showQuickPick(modes, {
+            placeHolder: "Choose the mode for this project only",
+          });
+          if (!chosenMode || !current()) return;
+          const approved = await vscode.window.showWarningMessage(
+            "Link this folder to the selected HooshiX project in " +
+              chosenMode.label +
+              " mode?",
+            {
+              modal: true,
+              detail:
+                root +
+                "\nProject: " +
+                projectId +
+                "\nEach file creation requires separate local confirmation.",
+            },
+            "Link This Folder",
+          );
+          if (
+            !approved ||
+            !current() ||
+            (await resolveDeviceWorkFolder(
+              { mode: "custom", path: chosen.fsPath },
+              [],
+            )) !== root
+          )
+            return;
+          if (!current()) return;
+          const namespace = createHash("sha256").update(token).digest("hex");
+          const folderGrantId = await projectFolders.select(
+            namespace,
+            projectId,
+            root,
+            chosenMode.value,
+          );
+          if (!folderGrantId || !current()) return;
+          try {
+            await device.bindProjectFolder(
+              token,
+              projectId,
+              folderGrantId,
+              chosenMode.value,
+            );
+            if (current())
+              void vscode.window.showInformationMessage(
+                "HooshiX project folder linked.",
+              );
+          } catch {
+            projectFolders.clear(namespace, projectId);
+            if (current())
+              void vscode.window.showWarningMessage(
+                "HooshiX could not confirm the project folder. No local grant remains active.",
+              );
+          }
+        } finally {
+          selectingProjects.delete(projectId);
+        }
+      },
+    ),
     vscode.commands.registerCommand("hooshixHub.setWorkFolder", async () => {
       if (!localWorkspaceAllowed()) return;
       const selected = await vscode.window.showQuickPick(
@@ -582,6 +746,7 @@ export async function activate(context: vscode.ExtensionContext) {
       "hooshixHub.disableLocalTools",
       async () => {
         ++folderRevision;
+        projectFolders.clearAll();
         workFolder = undefined;
         stopDeviceJobs();
         await context.workspaceState.update(workFolderSetting, {

@@ -22,6 +22,8 @@ export const MCP_TERMINAL_SCOPE = "mcp:terminal:shell";
 export const MCP_FILES_LIST_SCOPE = "mcp:files:list";
 export const MCP_FILES_DELETE_SCOPE = "mcp:files:delete";
 export const MCP_FILES_EDIT_SCOPE = "mcp:files:edit";
+export const MCP_PROJECTS_READ = "mcp:projects:read";
+export const MCP_PROJECTS_WRITE = "mcp:projects:write";
 /**
  * Requires a valid HTTPS URL with no username, password, query, or fragment.
  * Returns the original string unchanged and does not send a request.
@@ -75,7 +77,9 @@ export function createMcpAccess(options: McpAccessOptions) {
       ...(options.enableFileDeletes ? [MCP_FILES_DELETE_SCOPE] : []),
       ...(options.enableFileListings ? [MCP_FILES_LIST_SCOPE] : []),
       ...(options.enableTerminal ? [MCP_TERMINAL_SCOPE] : []),
-      ...(options.enableProjects ? ["mcp:projects:read", "mcp:projects:write"] : []),
+      ...(options.enableProjects
+        ? [MCP_PROJECTS_READ, MCP_PROJECTS_WRITE]
+        : []),
     ]),
   });
   const challenge = (

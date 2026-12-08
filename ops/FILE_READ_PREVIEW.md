@@ -10,11 +10,11 @@ The hub flag HOOSHIX_ENABLE_FILE_READS is off by default. This preview was not d
 
 Run npm run typecheck:tests, npm run build:extension, then npm run test:hub. The local integration test uses two enrolled devices, verifies the read scope, and rejects results from another device and duplicate completions.
 
-### Background job infrastructure
+## Background job infrastructure
 
 The background queue is reserved for future operations. Its allowlist is empty, so the background MCP tools are not advertised. The read_file tool only uses the direct request-response path with nextOffset for continuation. It does not submit background jobs.
 
-### Durable hub job storage
+## Durable hub job storage
 
 The device job listener uses a private SQLite database in WAL mode when enabled. The default jobs.sqlite sits next to the device-state file; HOOSHIX_DEVICE_JOB_DB can specify an absolute path in a private local directory. Run only one hub instance per database, and use a separate database for staging. The hub records requests before handing them to the device. It retains background results and job status on disk for an hour, but not the contents of synchronous replies. After restart, unfinished records are marked interrupted, not silently replayed. A live synchronous MCP request itself cannot be resumed after a restart.
 

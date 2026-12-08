@@ -2,15 +2,27 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 export type TaskInput = {
-  projectId: string; taskId?: string | undefined; title: string; status: "todo" | "doing" | "blocked" | "done";
-  dependencyTaskId?: string | null | undefined; expectedRevision: number; requestId: string;
+  projectId: string;
+  taskId?: string | undefined;
+  title: string;
+  status: "todo" | "doing" | "blocked" | "done";
+  dependencyTaskId?: string | null | undefined;
+  expectedRevision: number;
+  requestId: string;
 };
 export type CheckpointInput = {
-  projectId: string; expectedRevision: number; requestId: string; summary: string; nextStep: string;
-  decisions?: string[] | undefined; blockers?: string[] | undefined;
+  projectId: string;
+  expectedRevision: number;
+  requestId: string;
+  summary: string;
+  nextStep: string;
+  decisions?: string[] | undefined;
+  blockers?: string[] | undefined;
 };
 type ErrorKind = "not_found" | "conflict" | "invalid_input";
-type Mutation = { kind: "ok"; value: { id: string; revision: number; savedAt: number } } | { kind: ErrorKind };
+type Mutation =
+  | { kind: "ok"; value: { id: string; revision: number; savedAt: number } }
+  | { kind: ErrorKind };
 
 export function migrateProjectRecords(db: DatabaseSync) {
   db.exec(`
@@ -39,102 +51,231 @@ export function migrateProjectRecords(db: DatabaseSync) {
   `);
 }
 
-type Task = { id: string; title: string; status: TaskInput["status"]; dependencyTaskId: string | null; updatedAt: number };
-type CheckpointRow = { id: string; revision: number; summary: string; nextStep: string; decisions: string; blockers: string; savedAt: number };
+type Task = {
+  id: string;
+  title: string;
+  status: TaskInput["status"];
+  dependencyTaskId: string | null;
+  updatedAt: number;
+};
+type CheckpointRow = {
+  id: string;
+  revision: number;
+  summary: string;
+  nextStep: string;
+  decisions: string;
+  blockers: string;
+  savedAt: number;
+};
 type ListItem = { id: string; name: string; updatedAt: number };
-const sizeOk = (value: string, limit: number) => value.trim().length > 0 && !value.includes("\0") && Buffer.byteLength(value) <= limit;
+const sizeOk = (value: string, limit: number) =>
+  value.trim().length > 0 &&
+  !value.includes("\0") &&
+  Buffer.byteLength(value) <= limit;
 
-export function projectRecords(db: DatabaseSync, tx: <T>(fn: () => T) => T, now: () => number) {
+export function projectRecords(
+  db: DatabaseSync,
+  tx: <T>(fn: () => T) => T,
+  now: () => number,
+) {
   const pageSize = 25;
-  const list = db.prepare(`SELECT id, name, updated_at AS updatedAt FROM projects
+  const list =
+    db.prepare(`SELECT id, name, updated_at AS updatedAt FROM projects
     WHERE owner = ? AND id > ? AND instr(lower(name), lower(?)) > 0 ORDER BY id LIMIT 26`);
-  const project = db.prepare("SELECT revision FROM projects WHERE owner = ? AND id = ?");
-  const prior = db.prepare("SELECT payload, receipt FROM project_mutations WHERE owner = ? AND operation = ? AND request_id = ?");
-  const save = db.prepare("INSERT INTO project_mutations VALUES (?, ?, ?, ?, ?)");
-  const bump = db.prepare("UPDATE projects SET revision = ?, updated_at = ? WHERE owner = ? AND id = ?");
-  const task = db.prepare("SELECT dependency_id FROM project_tasks WHERE owner = ? AND project_id = ? AND id = ?");
+  const project = db.prepare(
+    "SELECT revision FROM projects WHERE owner = ? AND id = ?",
+  );
+  const prior = db.prepare(
+    "SELECT payload, receipt FROM project_mutations WHERE owner = ? AND operation = ? AND request_id = ?",
+  );
+  const save = db.prepare(
+    "INSERT INTO project_mutations VALUES (?, ?, ?, ?, ?)",
+  );
+  const bump = db.prepare(
+    "UPDATE projects SET revision = ?, updated_at = ? WHERE owner = ? AND id = ?",
+  );
+  const task = db.prepare(
+    "SELECT dependency_id FROM project_tasks WHERE owner = ? AND project_id = ? AND id = ?",
+  );
   const cycle = db.prepare(`WITH RECURSIVE chain(id) AS (
     SELECT ? UNION SELECT dependency_id FROM project_tasks JOIN chain
     ON project_tasks.id = chain.id WHERE owner = ? AND project_id = ? AND dependency_id IS NOT NULL
   ) SELECT id FROM chain WHERE id = ?`);
-  const putTask = db.prepare(`INSERT INTO project_tasks VALUES (?, ?, ?, ?, ?, ?, ?)
+  const putTask =
+    db.prepare(`INSERT INTO project_tasks VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (owner, project_id, id) DO UPDATE SET title = excluded.title,
       status = excluded.status, dependency_id = excluded.dependency_id, updated_at = excluded.updated_at`);
-  const openCount = db.prepare("SELECT count(*) AS n FROM project_tasks WHERE owner = ? AND project_id = ? AND status <> 'done'");
-  const openTasks = db.prepare(`SELECT id, title, status, dependency_id AS dependencyTaskId, updated_at AS updatedAt
+  const openCount = db.prepare(
+    "SELECT count(*) AS n FROM project_tasks WHERE owner = ? AND project_id = ? AND status <> 'done'",
+  );
+  const openTasks =
+    db.prepare(`SELECT id, title, status, dependency_id AS dependencyTaskId, updated_at AS updatedAt
     FROM project_tasks WHERE owner = ? AND project_id = ? AND status <> 'done' ORDER BY updated_at DESC, id LIMIT 20`);
-  const putCheckpoint = db.prepare("INSERT INTO project_checkpoints VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
-  const last = db.prepare(`SELECT id, revision, summary, next_step AS nextStep, decisions, blockers, saved_at AS savedAt
+  const putCheckpoint = db.prepare(
+    "INSERT INTO project_checkpoints VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  );
+  const last =
+    db.prepare(`SELECT id, revision, summary, next_step AS nextStep, decisions, blockers, saved_at AS savedAt
     FROM project_checkpoints WHERE owner = ? AND project_id = ? ORDER BY revision DESC LIMIT 1`);
 
   // Commit the record, revision and retry receipt together; no success escapes before COMMIT.
   function mutate(
-    owner: string, operation: string, input: { projectId: string; requestId: string; expectedRevision: number },
-    payload: string, apply: (at: number, revision: number) => string | ErrorKind,
+    owner: string,
+    operation: string,
+    input: { projectId: string; requestId: string; expectedRevision: number },
+    payload: string,
+    apply: (at: number, revision: number) => string | ErrorKind,
   ): Mutation {
-    if (!sizeOk(input.requestId, 128) || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1)
+    if (
+      !sizeOk(input.requestId, 128) ||
+      !Number.isSafeInteger(input.expectedRevision) ||
+      input.expectedRevision < 1
+    )
       return { kind: "invalid_input" };
     return tx(() => {
       const current = project.get(owner, input.projectId);
       if (!current) return { kind: "not_found" };
       const replay = prior.get(owner, operation, input.requestId);
-      if (replay) return replay.payload === payload
-        ? JSON.parse(replay.receipt as string) as Mutation : { kind: "conflict" };
-      if (current.revision !== input.expectedRevision) return { kind: "conflict" };
+      if (replay)
+        return replay.payload === payload
+          ? (JSON.parse(replay.receipt as string) as Mutation)
+          : { kind: "conflict" };
+      if (current.revision !== input.expectedRevision)
+        return { kind: "conflict" };
       const revision = input.expectedRevision + 1;
       const at = now();
       const id = apply(at, revision);
-      if (id === "not_found" || id === "conflict" || id === "invalid_input") return { kind: id };
+      if (id === "not_found" || id === "conflict" || id === "invalid_input")
+        return { kind: id };
       bump.run(revision, at, owner, input.projectId);
-      const result = { kind: "ok", value: { id, revision, savedAt: at } } as const;
-      save.run(owner, operation, input.requestId, payload, JSON.stringify(result));
+      const result = {
+        kind: "ok",
+        value: { id, revision, savedAt: at },
+      } as const;
+      save.run(
+        owner,
+        operation,
+        input.requestId,
+        payload,
+        JSON.stringify(result),
+      );
       return result;
     });
   }
 
   return {
     list(owner: string, query = "", cursor = "") {
-      if ((query && !sizeOk(query, 240)) || (cursor && !project.get(owner, cursor)))
+      if (
+        (query && !sizeOk(query, 240)) ||
+        (cursor && !project.get(owner, cursor))
+      )
         return { kind: "invalid_input" as const };
       const rows = list.all(owner, cursor, query) as ListItem[];
       const projects = rows.slice(0, pageSize);
-      return { kind: "ok" as const, projects, nextCursor: rows.length > pageSize ? projects.at(-1)!.id : null };
+      return {
+        kind: "ok" as const,
+        projects,
+        nextCursor: rows.length > pageSize ? projects.at(-1)!.id : null,
+      };
     },
     context(owner: string, id: string) {
       const row = last.get(owner, id) as CheckpointRow | undefined;
       const tasks = openTasks.all(owner, id) as Task[];
       const count = Number(openCount.get(owner, id)?.n ?? 0);
       return {
-        tasks, openTaskCount: count, tasksTruncated: tasks.length < count,
-        checkpoint: row ? { ...row, decisions: JSON.parse(row.decisions), blockers: JSON.parse(row.blockers) } : null,
+        tasks,
+        openTaskCount: count,
+        tasksTruncated: tasks.length < count,
+        checkpoint: row
+          ? {
+              ...row,
+              decisions: JSON.parse(row.decisions),
+              blockers: JSON.parse(row.blockers),
+            }
+          : null,
       };
     },
     upsert(owner: string, input: TaskInput): Mutation {
-      const { projectId, taskId, title, status, dependencyTaskId, expectedRevision } = input;
-      if (!sizeOk(title, 240) || !["todo", "doing", "blocked", "done"].includes(status))
+      const {
+        projectId,
+        taskId,
+        title,
+        status,
+        dependencyTaskId,
+        expectedRevision,
+      } = input;
+      if (
+        !sizeOk(title, 240) ||
+        !["todo", "doing", "blocked", "done"].includes(status)
+      )
         return { kind: "invalid_input" };
-      const payload = JSON.stringify({ projectId, taskId, title, status, dependencyTaskId, expectedRevision });
+      const payload = JSON.stringify({
+        projectId,
+        taskId,
+        title,
+        status,
+        dependencyTaskId,
+        expectedRevision,
+      });
       return mutate(owner, "task", input, payload, (at) => {
-        const previous = taskId ? task.get(owner, projectId, taskId) : undefined;
+        const previous = taskId
+          ? task.get(owner, projectId, taskId)
+          : undefined;
         if (taskId && !previous) return "not_found";
         const id = taskId ?? randomUUID();
-        const dependency = dependencyTaskId === undefined ? previous?.dependency_id ?? null : dependencyTaskId;
-        if (typeof dependency === "string" &&
-            (!task.get(owner, projectId, dependency) || cycle.get(dependency, owner, projectId, id)))
+        const dependency =
+          dependencyTaskId === undefined
+            ? (previous?.dependency_id ?? null)
+            : dependencyTaskId;
+        if (
+          typeof dependency === "string" &&
+          (!task.get(owner, projectId, dependency) ||
+            cycle.get(dependency, owner, projectId, id))
+        )
           return "invalid_input";
         putTask.run(owner, projectId, id, title, status, dependency, at);
         return id;
       });
     },
     checkpoint(owner: string, input: CheckpointInput): Mutation {
-      const { projectId, expectedRevision, summary, nextStep, decisions = [], blockers = [] } = input;
-      if (!sizeOk(summary, 3000) || !sizeOk(nextStep, 1500) ||
-          [decisions, blockers].some((items) => items.length > 10 || items.some((item) => !sizeOk(item, 400))))
+      const {
+        projectId,
+        expectedRevision,
+        summary,
+        nextStep,
+        decisions = [],
+        blockers = [],
+      } = input;
+      if (
+        !sizeOk(summary, 3000) ||
+        !sizeOk(nextStep, 1500) ||
+        [decisions, blockers].some(
+          (items) =>
+            items.length > 10 || items.some((item) => !sizeOk(item, 400)),
+        )
+      )
         return { kind: "invalid_input" };
-      const payload = JSON.stringify({ projectId, expectedRevision, summary, nextStep, decisions, blockers });
+      const payload = JSON.stringify({
+        projectId,
+        expectedRevision,
+        summary,
+        nextStep,
+        decisions,
+        blockers,
+      });
       return mutate(owner, "checkpoint", input, payload, (at, revision) => {
         const id = randomUUID();
-        putCheckpoint.run(owner, projectId, id, revision, summary, nextStep, JSON.stringify(decisions), JSON.stringify(blockers), at);
+        putCheckpoint.run(
+          owner,
+          projectId,
+          id,
+          revision,
+          summary,
+          nextStep,
+          JSON.stringify(decisions),
+          JSON.stringify(blockers),
+          at,
+        );
         return id;
       });
     },

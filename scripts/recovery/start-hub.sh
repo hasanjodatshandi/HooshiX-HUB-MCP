@@ -37,6 +37,9 @@ export HOOSHIX_ENABLE_FILE_EDITS=1
 export HOOSHIX_ENABLE_FILE_DELETES=1
 export HOOSHIX_ENABLE_FILE_LISTINGS=1
 export HOOSHIX_ENABLE_TERMINAL=1
+export HOOSHIX_ENABLE_PROJECTS=1
+# Keep the user-selected default, but allow a deployment rollback to restore the previous mode.
+export HOOSHIX_ENABLE_PROJECT_WORKSPACES="${HOOSHIX_ENABLE_PROJECT_WORKSPACES:-1}"
 export HOOSHIX_HUB_TOOL_STATE_DIR="$state/devices"
 # Preserve the tool name used by the currently installed ChatGPT connection.
 export HOOSHIX_LEGACY_STATUS_NAME=1

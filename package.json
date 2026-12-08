@@ -41,6 +41,11 @@
   "contributes": {
     "commands": [
       {
+        "command": "hooshixHub.selectProjectFolder",
+        "title": "Select Project Folder",
+        "category": "HooshiX"
+      },
+      {
         "command": "hooshixHub.setWorkFolder",
         "title": "Set Device Work Folder",
         "category": "HooshiX"

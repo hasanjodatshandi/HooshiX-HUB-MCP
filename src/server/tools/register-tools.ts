@@ -1,15 +1,30 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { createHub } from "../hub.js";
-import { toolPolicy, type ToolAudience } from "../tool-policy.js";
+import {
+  isProjectPlanningMode,
+  toolPolicy,
+  type ProjectWorkflowMode,
+  type ToolAudience,
+} from "../tool-policy.js";
 import { deviceStatusTool } from "./device-status.js";
 import { readFileTool } from "./files/read-file.js";
-import { fileTransferTool, uploadedFileWriteTool } from "./files/write-file-transfer-tool.js";
+import {
+  fileTransferTool,
+  uploadedFileWriteTool,
+} from "./files/write-file-transfer-tool.js";
 import type { FileTransfers } from "./files/file-transfers.js";
 import { terminalTool } from "./terminal.js";
 import { listFilesTool } from "./files/list-files.js";
 import { deleteFileTool } from "./files/delete-file.js";
 import { editFileTool } from "./files/edit-file.js";
 import { writeFileTool } from "./files/write-file.js";
+import {
+  projectListFilesTool,
+  projectEditFileTool,
+} from "./files/project-file-tools.js";
+import { projectDeleteFileTool } from "./files/project-delete-file.js";
+import { projectReadFileTool } from "./files/project-read-file.js";
+import { projectWriteFileTool } from "./files/project-write-file.js";
 import { backgroundJobsToolset } from "./background-jobs.js";
 import type { openProjectStore } from "../project-store.js";
 import { projectCreateTool } from "./projects/project-create.js";
@@ -21,12 +36,33 @@ import { checkpointSaveTool } from "./projects/checkpoint-save.js";
 export type ToolServices = {
   fileTransfers?: FileTransfers;
   projects?: ReturnType<typeof openProjectStore>;
-  hub?: Pick<ReturnType<typeof createHub>, "localOrigin" | "statusCredential" | "readDeviceFile" | "writeDeviceFile" | "writeTransferredDeviceFile" | "editDeviceFile" | "deleteDeviceFile" | "listDeviceFiles" | "runTerminal" | "submitBackgroundJob" | "backgroundJobResult" | "readyBackgroundJobs">;
+  hub?: Pick<
+    ReturnType<typeof createHub>,
+    | "localOrigin"
+    | "statusCredential"
+    | "readDeviceFile"
+    | "writeDeviceFile"
+    | "writeTransferredDeviceFile"
+    | "editDeviceFile"
+    | "deleteDeviceFile"
+    | "listDeviceFiles"
+    | "runTerminal"
+    | "submitBackgroundJob"
+    | "backgroundJobResult"
+    | "readyBackgroundJobs"
+    | "projectScopedFiles"
+    | "writeProjectFile"
+    | "readProjectFile"
+    | "listProjectFiles"
+    | "editProjectFile"
+    | "deleteProjectFile"
+  >;
 };
 
 export type ToolContext = {
   subject: string;
   scopes?: readonly string[];
+  projectWorkflowMode?: ProjectWorkflowMode;
   services: ToolServices;
 };
 
@@ -37,11 +73,66 @@ export type McpTool = {
 };
 
 // Only tools explicitly listed here can be registered.
-const tools: readonly McpTool[] = [deviceStatusTool, readFileTool, writeFileTool, fileTransferTool, uploadedFileWriteTool, editFileTool, deleteFileTool, listFilesTool, terminalTool, backgroundJobsToolset, projectCreateTool, projectContextTool, projectListTool, taskUpsertTool, checkpointSaveTool];
+const tools: readonly McpTool[] = [
+  deviceStatusTool,
+  readFileTool,
+  writeFileTool,
+  fileTransferTool,
+  uploadedFileWriteTool,
+  editFileTool,
+  deleteFileTool,
+  listFilesTool,
+  terminalTool,
+  backgroundJobsToolset,
+  projectWriteFileTool,
+  projectReadFileTool,
+  projectListFilesTool,
+  projectEditFileTool,
+  projectDeleteFileTool,
+  projectCreateTool,
+  projectContextTool,
+  projectListTool,
+  taskUpsertTool,
+  checkpointSaveTool,
+];
+
+// New tools are not automatically allowed in a project planning or design session.
+const planningTools = new Set<McpTool>([
+  deviceStatusTool,
+  readFileTool,
+  listFilesTool,
+  projectCreateTool,
+  projectContextTool,
+  projectListTool,
+  taskUpsertTool,
+  checkpointSaveTool,
+]);
 
 export function registerMcpTools(server: McpServer, context: ToolContext) {
+  const mode = context.projectWorkflowMode;
   for (const tool of tools) {
-    if ((!tool.scope || context.scopes?.includes(tool.scope)) && toolPolicy(tool.audience, context).kind === "allow") {
+    // When project bindings are enabled, generic device file tools cannot bypass them.
+    if (
+      context.services.hub?.projectScopedFiles &&
+      tool !== projectWriteFileTool &&
+      tool !== projectReadFileTool &&
+      tool !== projectListFilesTool &&
+      tool !== projectEditFileTool &&
+      tool !== projectDeleteFileTool &&
+      (!planningTools.has(tool) ||
+        tool === readFileTool ||
+        tool === listFilesTool)
+    )
+      continue;
+    if (
+      mode !== undefined &&
+      (!isProjectPlanningMode(mode) || !planningTools.has(tool))
+    )
+      continue;
+    if (
+      (!tool.scope || context.scopes?.includes(tool.scope)) &&
+      toolPolicy(tool.audience, context).kind === "allow"
+    ) {
       tool.register(server, context);
     }
   }

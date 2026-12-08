@@ -114,7 +114,7 @@ export function deleteApprovedFile(
   }
 }
 
-async function deleteApprovedFileOnDevice(
+export async function deleteApprovedFileOnDevice(
   root: string,
   raw: unknown,
   canWrite: () => boolean,
@@ -126,21 +126,37 @@ async function deleteApprovedFileOnDevice(
   const input = parseDeleteFileInput(raw);
   if (!input) return { error: "invalid_input" };
   const now = Date.now();
-  if (!Number.isSafeInteger(deadline) || deadline <= now || deadline - now > maxJobAgeMs + 5_000)
+  if (
+    !Number.isSafeInteger(deadline) ||
+    deadline <= now ||
+    deadline - now > maxJobAgeMs + 5_000
+  )
     return { error: "request_expired" };
   let hasDirtyFile = false;
   const status = await mutateViaNativeHelper({
-    mode: "delete", root, input, canWrite, deadline,
+    mode: "delete",
+    root,
+    input,
+    canWrite,
+    deadline,
     prepare(_snapshot, path) {
       hasDirtyFile = dirty(path);
       return hasDirtyFile ? undefined : Buffer.alloc(0);
     },
   });
-  return status === "DELETED" ? { deleted: true } :
-    { error: hasDirtyFile ? "file_has_unsaved_changes" :
-        status === "CHANGED" ? "file_changed" :
-        Date.now() >= deadline ? "request_expired" :
-        status === "INVALID" ? "invalid_input" : "file_unavailable" };
+  return status === "DELETED"
+    ? { deleted: true }
+    : {
+        error: hasDirtyFile
+          ? "file_has_unsaved_changes"
+          : status === "CHANGED"
+            ? "file_changed"
+            : Date.now() >= deadline
+              ? "request_expired"
+              : status === "INVALID"
+                ? "invalid_input"
+                : "file_unavailable",
+      };
 }
 
 export const deleteFileDeviceJob: DeviceJobHandler = {

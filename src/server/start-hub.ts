@@ -13,7 +13,9 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createRemoteJWKSet, customFetch } from "jose";
 import { createHub } from "./hub.js";
+import { isProjectPlanningMode } from "./tool-policy.js";
 import { openDeviceStore } from "./device-store.js";
+import { openProjectStore } from "./project-store.js";
 import { createPairTokenVerifier } from "./pair-token.js";
 import { createMcpServer } from "../mcp-server.js";
 import { parseHubConfig, defaultHubConfig } from "./hub-config.js";
@@ -49,14 +51,34 @@ const deviceStatePath = process.env.HOOSHIX_PILOT_DEVICE_STATE ?? "";
 const deviceStore = openDeviceStore(deviceStatePath, subjects, {
   isAccountActive,
 });
+// Keep project memory on private durable storage, separate from the job queue.
+const projectStore = openProjectStore(
+  join(dirname(deviceStatePath), "projects.sqlite"),
+);
+// Only deployment configuration may choose a planning mode.
+const projectWorkflowMode = process.env.HOOSHIX_PROJECT_WORKFLOW_MODE;
+if (
+  projectWorkflowMode !== undefined &&
+  !isProjectPlanningMode(projectWorkflowMode)
+)
+  throw new Error("Unsupported project workflow mode. Use plan or design.");
+const planning = projectWorkflowMode !== undefined;
 const enableFileReads = process.env.HOOSHIX_ENABLE_FILE_READS === "1";
-const enableFileWrites = process.env.HOOSHIX_ENABLE_FILE_WRITES === "1";
-const enableFileEdits = process.env.HOOSHIX_ENABLE_FILE_EDITS === "1";
-const enableFileDeletes = process.env.HOOSHIX_ENABLE_FILE_DELETES === "1";
+const enableFileWrites =
+  !planning && process.env.HOOSHIX_ENABLE_FILE_WRITES === "1";
+const enableFileEdits =
+  !planning && process.env.HOOSHIX_ENABLE_FILE_EDITS === "1";
+const enableFileDeletes =
+  !planning && process.env.HOOSHIX_ENABLE_FILE_DELETES === "1";
 const enableFileListings = process.env.HOOSHIX_ENABLE_FILE_LISTINGS === "1";
-const enableTerminal = process.env.HOOSHIX_ENABLE_TERMINAL === "1";
+const enableTerminal = !planning && process.env.HOOSHIX_ENABLE_TERMINAL === "1";
 const jobStore =
-  enableFileReads || enableFileWrites || enableFileEdits || enableFileDeletes || enableFileListings || enableTerminal
+  enableFileReads ||
+  enableFileWrites ||
+  enableFileEdits ||
+  enableFileDeletes ||
+  enableFileListings ||
+  enableTerminal
     ? (await import("./device-job-store.js")).openDeviceJobStore(
         process.env.HOOSHIX_DEVICE_JOB_DB ||
           join(dirname(deviceStatePath), "jobs.sqlite"),
@@ -67,6 +89,13 @@ const hub = createHub(
   {
     deviceStore,
     isAccountActive,
+    ...(process.env.HOOSHIX_ENABLE_PROJECT_WORKSPACES === "1"
+      ? {
+          bindProjectFolder: projectStore.workspaces.bind,
+          confirmProjectFolder: projectStore.workspaces.confirmsBinding,
+          projectExecution: projectStore.workspaces,
+        }
+      : {}),
     enableFileReads,
     enableFileWrites,
     enableFileEdits,
@@ -92,7 +121,8 @@ const mcp = createMcpServer({
   resource,
   isAccountActive,
   resolveKey: keys,
-  services: { hub },
+  ...(projectWorkflowMode === undefined ? {} : { projectWorkflowMode }),
+  services: { hub, projects: projectStore },
   uploadDownloadHosts: config.uploadDownloadHosts,
   enableFileReads,
   enableFileWrites,
@@ -105,6 +135,7 @@ attachIssuerDiscovery(mcp, {
   realm: config.realmPath,
   issuer,
   request: issuerRequest,
+  enableProjects: true,
   enableFileReads,
   enableFileWrites,
   enableFileEdits,
@@ -123,6 +154,7 @@ const server = mcp.listen(config.mcpPort, "127.0.0.1", () =>
 server.headersTimeout = 10_000;
 server.requestTimeout = 15_000;
 server.once("error", () => {
+  projectStore.close();
   void hub.close();
   process.exitCode = 1;
 });

@@ -28,39 +28,39 @@ parent_before="$stage/launcher.before"
 state_before="$state/devices/.before-public-accounts-${stage##*.}"
 cp -- "$launcher" "$parent_before"
 public_https() {
-  curl -fsS --noproxy '*' --resolve "$host:443:127.0.0.1" --max-time 2 "https://$host/.well-known/oauth-protected-resource/mcp" |
+    curl -fsS --noproxy '*' --resolve "$host:443:127.0.0.1" --max-time 2 "https://$host/.well-known/oauth-protected-resource/mcp" |
     grep -q 'mcp:status:read'
 }
 relay_pid=''
 changed=0
 finish() {
-  local rc=$?
-  trap - EXIT INT TERM
-  if [[ -n $relay_pid ]]; then kill "$relay_pid" 2>/dev/null || true; wait "$relay_pid" 2>/dev/null || true; fi
-  if [[ $changed == 1 ]]; then
-    echo 'ROLLING_BACK_HUB_SECURITY_CONTROLS' >&2
-    newpid=$(ss -Hltnp 'sport = :45895' | sed -n 's/.*"node[^"]*",pid=\([0-9][0-9]*\).*/\1/p')
-    if [[ $newpid =~ ^[0-9]+$ && $newpid != "$oldpid" ]] && tr '\000' '\n' < "/proc/$newpid/cmdline" | grep -Fxq "$live/out/server/start-hub.js"; then
-      kill -TERM "$newpid" || true
+    local rc=$?
+    trap - EXIT INT TERM
+    if [[ -n $relay_pid ]]; then kill "$relay_pid" 2>/dev/null || true; wait "$relay_pid" 2>/dev/null || true; fi
+    if [[ $changed == 1 ]]; then
+        echo 'ROLLING_BACK_HUB_SECURITY_CONTROLS' >&2
+        newpid=$(ss -Hltnp 'sport = :45895' | sed -n 's/.*"node[^"]*",pid=\([0-9][0-9]*\).*/\1/p')
+        if [[ $newpid =~ ^[0-9]+$ && $newpid != "$oldpid" ]] && tr '\000' '\n' < "/proc/$newpid/cmdline" | grep -Fxq "$live/out/server/start-hub.js"; then
+            kill -TERM "$newpid" || true
+        fi
+        cp --preserve=mode -- "$parent_before" "$launcher"
+        if [[ -d "$old" ]]; then
+            if [[ -d "$live/out" ]]; then mv -- "$live/out" "$stage/out.failed"; fi
+            mv -- "$old" "$live/out"
+        fi
+        for _ in {1..15}; do
+            [[ -z $(ss -Hltn '( sport = :45894 or sport = :45895 or sport = :45897 )') ]] && break
+            sleep 1
+        done
+        if [[ -f "$state_before" && -z $(ss -Hltn 'sport = :45894') ]]; then
+            cp -p -- "$state_before" "$state/devices/state.json.rollback"
+            mv -- "$state/devices/state.json.rollback" "$state/devices/state.json"
+        fi
+        bash scripts/recovery/recover-hub.sh || echo 'ROLLBACK_HEALTH_NOT_CONFIRMED' >&2
+        exit 1
     fi
-    cp --preserve=mode -- "$parent_before" "$launcher"
-    if [[ -d "$old" ]]; then
-      if [[ -d "$live/out" ]]; then mv -- "$live/out" "$stage/out.failed"; fi
-      mv -- "$old" "$live/out"
-    fi
-    for _ in {1..15}; do
-      [[ -z $(ss -Hltn '( sport = :45894 or sport = :45895 or sport = :45897 )') ]] && break
-      sleep 1
-    done
-    if [[ -f "$state_before" && -z $(ss -Hltn 'sport = :45894') ]]; then
-      cp -p -- "$state_before" "$state/devices/state.json.rollback"
-      mv -- "$state/devices/state.json.rollback" "$state/devices/state.json"
-    fi
-    bash scripts/recovery/recover-hub.sh || echo 'ROLLBACK_HEALTH_NOT_CONFIRMED' >&2
-    exit 1
-  fi
-  if [[ $rc -eq 0 ]]; then rm -rf -- "$stage"; fi
-  exit "$rc"
+    if [[ $rc -eq 0 ]]; then rm -rf -- "$stage"; fi
+    exit "$rc"
 }
 trap finish EXIT
 trap 'exit 130' INT
@@ -94,9 +94,9 @@ HOOSHIX_HUB_CONFIG_FILE="$stage/runtime.json" HOOSHIX_PILOT_DEVICE_STATE="$stage
 relay_pid=$!
 ok=0
 for _ in {1..12}; do
-  if ! kill -0 "$relay_pid" 2>/dev/null; then break; fi
-  if curl -fsS --max-time 2 http://127.0.0.1:45915/.well-known/oauth-protected-resource/mcp | grep -q 'mcp:status:read'; then ok=1; break; fi
-  sleep 1
+    if ! kill -0 "$relay_pid" 2>/dev/null; then break; fi
+    if curl -fsS --max-time 2 http://127.0.0.1:45915/.well-known/oauth-protected-resource/mcp | grep -q 'mcp:status:read'; then ok=1; break; fi
+    sleep 1
 done
 if [[ $ok != 1 ]]; then tail -n 12 "$stage/check.log"; exit 1; fi
 [[ $(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 -X POST http://127.0.0.1:45915/mcp) == 401 ]]
@@ -121,8 +121,8 @@ if [[ ! -e "$revoked" && ! -L "$revoked" ]]; then ( set -o noclobber; : >"$revok
 [[ -f "$revoked" && ! -L "$revoked" && "$(stat -c '%a:%u' "$revoked")" == "600:$EUID" ]]
 kill -TERM "$oldpid"
 for _ in {1..16}; do
-  [[ -z $(ss -Hltn '( sport = :45894 or sport = :45895 or sport = :45897 )') ]] && break
-  sleep 1
+    [[ -z $(ss -Hltn '( sport = :45894 or sport = :45895 or sport = :45897 )') ]] && break
+    sleep 1
 done
 [[ -z $(ss -Hltn '( sport = :45894 or sport = :45895 or sport = :45897 )') ]]
 cp -p -- "$state/devices/state.json" "$state_before"

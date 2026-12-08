@@ -13,7 +13,7 @@ hub.hooshix-agent.ir {
 	}
 	@devicePost {
 		method POST
-		path /pair/oauth /poll /disconnect
+		path /pair/oauth /poll /disconnect /project-folders/bind /jobs/next /jobs/result
 	}
 	@issuerGet {
 		method GET HEAD
