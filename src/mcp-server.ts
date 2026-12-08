@@ -18,7 +18,7 @@ import {
   MCP_FILES_EDIT_SCOPE,
   MCP_FILES_DELETE_SCOPE,
   MCP_FILES_LIST_SCOPE,
-  MCP_TERMINAL_LS_SCOPE,
+  MCP_TERMINAL_SCOPE,
   type McpAccessOptions,
 } from "./mcp-access.js";
 
@@ -91,7 +91,7 @@ export function createMcpServer(
           (scope !== MCP_FILES_EDIT_SCOPE || options.enableFileEdits) &&
           (scope !== MCP_FILES_DELETE_SCOPE || options.enableFileDeletes) &&
           (scope !== MCP_FILES_LIST_SCOPE || options.enableFileListings) &&
-          (scope !== MCP_TERMINAL_LS_SCOPE || options.enableTerminalLs),
+          (scope !== MCP_TERMINAL_SCOPE || options.enableTerminalLs),
       );
       registerMcpTools(server, {
         subject,

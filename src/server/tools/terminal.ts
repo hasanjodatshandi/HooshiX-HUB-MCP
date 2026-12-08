@@ -1,8 +1,6 @@
 import { z } from "zod/v4";
-import { parseTerminalText } from "../../extension/terminal.cjs";
 import { MCP_TERMINAL_SCOPE } from "../../mcp-access.js";
 import type { McpTool } from "./register-tools.js";
-import { int64 } from "zod/mini";
 
 export const terminalLsTool: McpTool = {
   audience: "authenticated",
@@ -11,9 +9,9 @@ export const terminalLsTool: McpTool = {
     const run = services.hub?.runTerminalLs;
     if (!run) return;
     server.registerTool(
-      "terminal_command",
+      "terminal_shell_command",
       {
-        description: "Execute the terminal command.",
+        description: "Execute the terminal shell command.",
         inputSchema: z.strictObject({
           cmd: z.string().max(Number.MAX_SAFE_INTEGER),
         }),
@@ -30,9 +28,8 @@ export const terminalLsTool: McpTool = {
         },
       },
       async (raw) => {
-        const input = parseTerminalText(raw);
-        const result = input
-          ? await run(subject, input)
+        const result = raw
+          ? await run(subject, raw)
           : { error: "invalid_input" };
         return "error" in result
           ? { isError: true, content: [{ type: "text", text: result.error }] }

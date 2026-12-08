@@ -1,12 +1,18 @@
 import { LARGE_FILE_IO_TIMEOUT_MS } from "../extension/write-file-rules.cjs";
 import { readFileOperation } from "./tools/files/file-device-operation.js";
-import { parseTerminalText, type TerminalLsResult } from "../extension/terminal.cjs";
+import { parseTerminalText } from "../extension/terminal.cjs";
+import type {
+  ListFilesInput,
+  ListFilesResult,
+} from "../extension/list-files-rules.cjs";
 import { listFilesOperation } from "./tools/files/list-files-operation.js";
-import type { ListFilesInput } from "../extension/list-files-rules.cjs";
 import { deleteFileOperation } from "./tools/files/delete-file-operation.js";
 import { editFileOperation } from "./tools/files/edit-file-operation.js";
 import type { EditFileInput } from "../extension/edit-file-rules.cjs";
-import { writeFileOperation, type TransferredWriteSource } from "./tools/files/write-file-operation.js";
+import {
+  writeFileOperation,
+  type TransferredWriteSource,
+} from "./tools/files/write-file-operation.js";
 import { backgroundOperations } from "./job-operations.js";
 export type DeviceState = "offline" | "ready" | "unreachable";
 export type Device = {
@@ -95,7 +101,12 @@ export function createHub(
   }
   const counts = { ...initialCounters };
   const jobs =
-    enableFileReads || enableFileWrites || enableFileEdits || enableFileDeletes || enableFileListings || enableTerminalLs
+    enableFileReads ||
+    enableFileWrites ||
+    enableFileEdits ||
+    enableFileDeletes ||
+    enableFileListings ||
+    enableTerminalLs
       ? createDeviceJobs(now, jobStore)
       : undefined;
   function activeDevice(account: string) {
@@ -228,7 +239,11 @@ export function createHub(
     ...(enableFileDeletes
       ? {
           deleteDeviceFile(account: string, path: string) {
-            return runDeviceOperation(account, deleteFileOperation(path, now() + 30_000), 40_000);
+            return runDeviceOperation(
+              account,
+              deleteFileOperation(path, now() + 30_000),
+              40_000,
+            );
           },
         }
       : {}),
@@ -245,13 +260,20 @@ export function createHub(
             const parsed = parseTerminalText(input);
             if (!parsed) return { error: "invalid_input" } as const;
             const list = listFilesOperation({ path: "." });
-            return runDeviceOperation<TerminalLsResult>(account, {
+            return runDeviceOperation<
+              ListFilesResult | { error: "unsupported_command" }
+            >(account, {
               ...list,
               name: "terminal_command",
               input: parsed,
               parseResult(reply) {
-                if (reply && typeof reply === "object" && "error" in reply &&
-                    reply.error === "unsupported_command") return { error: "unsupported_command" };
+                if (
+                  reply &&
+                  typeof reply === "object" &&
+                  "error" in reply &&
+                  reply.error === "unsupported_command"
+                )
+                  return { error: "unsupported_command" };
                 return list.parseResult(reply);
               },
             });

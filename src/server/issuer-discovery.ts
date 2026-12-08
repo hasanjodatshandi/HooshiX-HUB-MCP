@@ -6,7 +6,7 @@ import {
   MCP_FILES_EDIT_SCOPE,
   MCP_FILES_DELETE_SCOPE,
   MCP_FILES_LIST_SCOPE,
-  MCP_TERMINAL_LS_SCOPE,
+  MCP_TERMINAL_SCOPE,
   MCP_STATUS_SCOPE,
 } from "../mcp-access.js";
 
@@ -106,7 +106,7 @@ export function attachIssuerDiscovery(
         ...(enableFileEdits ? [MCP_FILES_EDIT_SCOPE] : []),
         ...(enableFileDeletes ? [MCP_FILES_DELETE_SCOPE] : []),
         ...(enableFileListings ? [MCP_FILES_LIST_SCOPE] : []),
-        ...(enableTerminalLs ? [MCP_TERMINAL_LS_SCOPE] : []),
+        ...(enableTerminalLs ? [MCP_TERMINAL_SCOPE] : []),
       ];
       data.code_challenge_methods_supported = ["S256"];
       res.set("Cache-Control", "no-store").json(data);

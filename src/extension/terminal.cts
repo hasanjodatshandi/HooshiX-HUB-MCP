@@ -1,39 +1,123 @@
-import { listApprovedDirectory } from "./directory-lister.cjs";
+import { spawn } from "node:child_process";
 import { formatJobLog } from "./job-log.cjs";
-import type { ListFilesResult } from "./list-files-rules.cjs";
 import type { DeviceJobHandler } from "./device-job-handlers.cjs";
 
 export type TerminalResult =
-  | ListFilesResult
-  | { error: "unsupported_command" };
+  | {
+      stdout: string;
+      stderr: string;
+      exitCode: number | null;
+      timedOut: boolean;
+    }
+  | { error: "unsupported_command" | "spawn_failed" | "timeout" };
 
-/** Validates the message shape without interpreting or normalizing the text. */
+const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+const DEFAULT_TIMEOUT_MS = 300_000;
+
 export function parseTerminalText(raw: unknown) {
   if (
     !raw ||
     typeof raw !== "object" ||
     Object.keys(raw).length !== 1 ||
     !Object.hasOwn(raw, "cmd")
-  )
+  ) {
     return undefined;
+  }
+
   const { cmd } = raw as { cmd: unknown };
-  return typeof cmd === "string" &&
-    cmd.length > 0 &&
-    Buffer.byteLength(cmd) <= Number.MAX_SAFE_INTEGER
-    ? { cmd }
-    : undefined;
+  return { cmd };
 }
 
-export const terminalLsDeviceJob: DeviceJobHandler = {
-  name: "terminal_command",
+function executeShellCommand(
+  cmd: string,
+  options: { timeoutMs?: number; cwd?: string } = {},
+): Promise<TerminalResult> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const isWindows = process.platform === "win32";
+
+  // روی ویندوز cmd.exe، روی یونیکس/مک sh
+  const shell = isWindows ? process.env.ComSpec || "cmd.exe" : "/bin/sh";
+  const shellArgs = isWindows ? ["/d", "/s", "/c", cmd] : ["-c", cmd];
+
+  return new Promise((resolve) => {
+    let stdout = "";
+    let stderr = "";
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let timedOut = false;
+    let settled = false;
+
+    const child = spawn(shell, shellArgs, {
+      cwd: options.cwd,
+      env: process.env,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    const finish = (result: TerminalResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* ignore */
+      }
+    }, timeoutMs);
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (stdoutBytes >= MAX_OUTPUT_BYTES) return;
+      stdoutBytes += chunk.length;
+      stdout += chunk.toString("utf8");
+      if (stdoutBytes > MAX_OUTPUT_BYTES) {
+        stdout = stdout.slice(0, MAX_OUTPUT_BYTES) + "\n...[truncated]";
+        child.kill("SIGKILL");
+      }
+    });
+
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (stderrBytes >= MAX_OUTPUT_BYTES) return;
+      stderrBytes += chunk.length;
+      stderr += chunk.toString("utf8");
+      if (stderrBytes > MAX_OUTPUT_BYTES) {
+        stderr = stderr.slice(0, MAX_OUTPUT_BYTES) + "\n...[truncated]";
+      }
+    });
+
+    child.on("error", (err) => {
+      stderr += `\n[spawn error] ${err.message}`;
+      finish({ error: "spawn_failed" });
+    });
+
+    child.on("close", (code) => {
+      if (timedOut) {
+        finish({ error: "timeout" });
+      } else {
+        finish({
+          stdout,
+          stderr,
+          exitCode: code,
+          timedOut: false,
+        });
+      }
+    });
+  });
+}
+
+export const terminalShellCommandDeviceJob: DeviceJobHandler = {
+  name: "terminal_shell_command",
   enabled: ({ workFolder }) => !!workFolder,
   async run(job, context) {
-    if (!context.workFolder) return undefined;
     const started = Date.now();
     const log = (label: string, elapsed?: number) =>
       context.log(
         formatJobLog(
-          "terminal_command",
+          "terminal_shell_command",
           label,
           job.id,
           "cmd",
@@ -42,18 +126,18 @@ export const terminalLsDeviceJob: DeviceJobHandler = {
           elapsed,
         ),
       );
+
     log("Request received from ChatGPT via the hub");
-    const result = await listApprovedDirectory(
-      context.workFolder,
-      { path: "." },
-      context.canWrite ?? (() => false),
-    );
+
+    const result = await executeShellCommand(job.operation.input as string);
+
     log(
       "error" in result
-        ? "Listing failed: " + result.error
-        : "Listed approved directory",
+        ? "Command failed: " + result.error
+        : "Command finished successfully",
       Date.now() - started,
     );
+
     return {
       result,
       delivery(stage) {
