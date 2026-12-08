@@ -128,6 +128,13 @@ function startDeviceJobs(token: string) {
         ...context,
         // Recheck the connection and approved folder before publishing a new file.
         canWrite: () => isCurrent() && workFolder === context.workFolder,
+        // A modal approval can take time; recheck before running the privileged command.
+        runSudoEcho: async () =>
+          isCurrent() && workFolder === context.workFolder
+            ? runApprovedSudoEcho(
+                () => isCurrent() && workFolder === context.workFolder,
+              )
+            : { error: "sudo_cancelled" },
         hasUnsavedChanges: (path) =>
           vscode.workspace.textDocuments.some(
             (doc) =>
@@ -308,8 +315,10 @@ function waitForTerminalShellIntegration(
   });
 }
 
-async function runApprovedSudoEcho() {
-  if (!localWorkspaceAllowed()) return { error: "sudo_cancelled" };
+async function runApprovedSudoEcho(
+  stillAllowed: () => boolean = localWorkspaceAllowed,
+) {
+  if (!stillAllowed()) return { error: "sudo_cancelled" };
   const approval = await vscode.window.showWarningMessage(
     `A device request wants to run: ${SUDO_ECHO_COMMAND}`,
     {
@@ -318,7 +327,8 @@ async function runApprovedSudoEcho() {
     },
     "Run command",
   );
-  if (approval !== "Run command") return { error: "sudo_cancelled" };
+  if (approval !== "Run command" || !stillAllowed())
+    return { error: "sudo_cancelled" };
 
   const terminal = vscode.window.createTerminal({
     name: "HooshiX sudo command",

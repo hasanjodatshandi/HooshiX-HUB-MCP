@@ -8,6 +8,8 @@ const handler =
   (terminalModule as any).terminalShellCommandDeviceJob ??
   (terminalModule as any).default ??
   terminalModule;
+const outputLimit = (terminalModule as any)
+  .TERMINAL_MAX_OUTPUT_BYTES as number;
 
 function makeContext(workFolder: string = tmpdir()) {
   const logs: string[] = [];
@@ -139,7 +141,7 @@ test("run() کد خروج غیرصفر و stderr را حفظ می‌کند", asy
 
 test("run() خروجی بیش از حد را کوتاه می‌کند (truncation)", async () => {
   const ctx = makeContext();
-  const outputSize = 10 * 1024 * 1024 + 1;
+  const outputSize = outputLimit + 1;
   const cmd =
     process.platform === "win32"
       ? `powershell -Command "\\"x\\" * ${outputSize}"`

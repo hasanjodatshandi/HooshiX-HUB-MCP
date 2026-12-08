@@ -27,11 +27,18 @@ async function readDeviceStatus({
   }
 }
 
+// The live ChatGPT connection may still call the previous tool name; the launcher
+// sets this flag so an update does not break an already-installed connector.
+const statusToolName = () =>
+  process.env.HOOSHIX_LEGACY_STATUS_NAME === "1"
+    ? "preview_status"
+    : "device_status";
+
 export const deviceStatusTool: McpTool = {
   audience: "authenticated",
   register(server, context) {
     server.registerTool(
-      "device_status",
+      statusToolName(),
       {
         description:
           "Report whether the device associated with the signed-in account is online.",

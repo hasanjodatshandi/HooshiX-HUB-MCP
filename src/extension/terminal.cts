@@ -19,7 +19,8 @@ export type TerminalResult =
         | "timeout";
     };
 
-const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
+export const TERMINAL_MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
+const MAX_OUTPUT_BYTES = TERMINAL_MAX_OUTPUT_BYTES;
 export const TERMINAL_COMMAND_TIMEOUT_MS = 1000_000;
 export const SUDO_ECHO_COMMAND = "sudo echo hello-from-test";
 const SUDO_PROMPT_MARKER = "__HOOSHIX_SUDO_PASSWORD_REQUIRED__";

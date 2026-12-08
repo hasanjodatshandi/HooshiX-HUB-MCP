@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 import { MCP_TERMINAL_SCOPE } from "../../mcp-access.js";
 import type { McpTool } from "./register-tools.js";
 
-export const terminalLsTool: McpTool = {
+export const terminalTool: McpTool = {
   audience: "authenticated",
   scope: MCP_TERMINAL_SCOPE,
   register(server, { subject, services }) {

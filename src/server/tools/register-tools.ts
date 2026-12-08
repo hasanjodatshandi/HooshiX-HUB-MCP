@@ -5,7 +5,7 @@ import { deviceStatusTool } from "./device-status.js";
 import { readFileTool } from "./files/read-file.js";
 import { fileTransferTool, uploadedFileWriteTool } from "./files/write-file-transfer-tool.js";
 import type { FileTransfers } from "./files/file-transfers.js";
-import { terminalLsTool } from "./terminal.js";
+import { terminalTool } from "./terminal.js";
 import { listFilesTool } from "./files/list-files.js";
 import { deleteFileTool } from "./files/delete-file.js";
 import { editFileTool } from "./files/edit-file.js";
@@ -30,7 +30,7 @@ export type McpTool = {
 };
 
 // Only tools explicitly listed here can be registered.
-const tools: readonly McpTool[] = [deviceStatusTool, readFileTool, writeFileTool, fileTransferTool, uploadedFileWriteTool, editFileTool, deleteFileTool, listFilesTool, terminalLsTool, backgroundJobsToolset];
+const tools: readonly McpTool[] = [deviceStatusTool, readFileTool, writeFileTool, fileTransferTool, uploadedFileWriteTool, editFileTool, deleteFileTool, listFilesTool, terminalTool, backgroundJobsToolset];
 
 export function registerMcpTools(server: McpServer, context: ToolContext) {
   for (const tool of tools) {
