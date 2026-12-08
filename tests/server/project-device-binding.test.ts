@@ -20,6 +20,7 @@ test("only the paired device can bind folders to its own projects without sendin
     verifyPairToken: async (proof) => proof === "test-pair-a" ? "account-a" : null,
     bindProjectFolder: projects.workspaces.bind,
     confirmProjectFolder: projects.workspaces.confirmsBinding,
+    listDeviceProjects: (owner, cursor) => projects.list(owner, "", cursor),
   });
   const origin = await hub.listen();
   try {
@@ -35,6 +36,25 @@ test("only the paired device can bind folders to its own projects without sendin
     assert.equal((await bind(key(), first)).status, 401);
     const device = key();
     assert.equal((await post("/pair/oauth", "test-pair-a", { deviceKey: device })).status, 200);
+    const owned = new Set([a.project.id, b.project.id]);
+    for (let i = 0; i < 24; i++) {
+      const fixture = projects.create("account-a", { name: "Fixture " + i, goal: "Fixture", requestId: "page-" + i });
+      if (fixture.kind !== "ok") assert.fail("Could not create page fixture");
+      owned.add(fixture.project.id);
+    }
+    const list = { action: "list" };
+    assert.equal((await bind(key(), list)).status, 401);
+    assert.equal((await bind(device, { ...list, account: "account-b" })).status, 400);
+    assert.equal((await bind(device, { ...list, cursor: other.project.id })).status, 400);
+    const firstPage = await (await bind(device, list)).json();
+    assert.equal(firstPage.projects.length, 25);
+    assert.ok(firstPage.nextCursor);
+    assert.ok(firstPage.projects.every((p: object) => Object.keys(p).sort().join(",") === "id,name"));
+    const nextPage = await (await bind(device, { ...list, cursor: firstPage.nextCursor })).json();
+    assert.equal(nextPage.nextCursor, null);
+    assert.equal(nextPage.projects.length, 1);
+    assert.deepEqual(new Set([...firstPage.projects, ...nextPage.projects].map((p) => p.id)), owned);
+    assert.equal(projects.workspaces.get("account-a", first.projectId), undefined);
     assert.equal((await bind(device, { ...first, absolutePath: "/private/local/path" })).status, 400);
     assert.equal((await bind(device, { ...first, projectId: other.project.id })).status, 404);
     assert.deepEqual((await Promise.all([bind(device, first), bind(device, second)])).map((r) => r.status), [200, 200]);
@@ -52,6 +72,7 @@ test("only the paired device can bind folders to its own projects without sendin
     const replacement = key();
     assert.equal((await post("/pair/oauth", "test-pair-a", { deviceKey: replacement })).status, 200);
     assert.equal((await bind(device, first)).status, 401);
+    assert.equal((await bind(device, list)).status, 401);
     assert.equal((await bind(replacement, { ...first, action: "verify" })).status, 404);
     assert.equal((await bind(device, { ...first, action: "verify" })).status, 401);
     assert.equal((await bind(replacement, first)).status, 200);

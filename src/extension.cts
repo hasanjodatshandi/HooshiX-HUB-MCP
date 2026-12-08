@@ -7,6 +7,7 @@ import {
 } from "./extension/project-execute-ui.cjs";
 import type { ProjectWriteRequest } from "./extension/project-file-job.cjs";
 import { createLocalProjectFolders } from "./extension/project-folders.cjs";
+import { chooseFolderProject } from "./extension/project-folder-picker.cjs";
 import {
   isBroadDeviceFolder,
   resolveDeviceWorkFolder,
@@ -586,24 +587,10 @@ export async function activate(context: vscode.ExtensionContext) {
           );
           return;
         }
-        const pattern = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-        const projectId = (
-          await vscode.window.showInputBox({
-            title: "HooshiX: Select Project Folder",
-            prompt: "Enter the project ID shown by HooshiX",
-            validateInput: (value) =>
-              pattern.test(value.trim())
-                ? undefined
-                : "Enter a valid project ID.",
-          })
-        )?.trim();
-        if (
-          !projectId ||
-          !pattern.test(projectId) ||
-          !current() ||
-          selectingProjects.has(projectId)
-        )
+        const selected = await chooseFolderProject(device, token, current);
+        if (!selected || !current() || selectingProjects.has(selected.id))
           return;
+        const projectId = selected.id;
         selectingProjects.add(projectId);
         try {
           const [chosen] =
@@ -628,7 +615,7 @@ export async function activate(context: vscode.ExtensionContext) {
             { label: "Plan", value: "plan" as const },
             { label: "Design", value: "design" as const },
             {
-              label: "Execute (confirm each new file)",
+              label: "Execute",
               value: "execute" as const,
             },
           ];
@@ -645,8 +632,11 @@ export async function activate(context: vscode.ExtensionContext) {
               detail:
                 root +
                 "\nProject: " +
+                selected.name +
+                " (" +
                 projectId +
-                "\nEach file creation requires separate local confirmation.",
+                ")" +
+                "\nFile change prompts follow the hub policy.",
             },
             "Link This Folder",
           );

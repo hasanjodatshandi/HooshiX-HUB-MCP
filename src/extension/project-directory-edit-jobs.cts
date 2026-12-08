@@ -65,6 +65,8 @@ export const projectEditDeviceJob: DeviceJobHandler = {
       ...binding,
       ...input,
       expiresAt,
+      skipLocalConfirmation:
+        "skipLocalConfirmation" in data && data.skipLocalConfirmation === true,
     });
     if (!approved || !approved.canWrite()) return deny();
     return finish(

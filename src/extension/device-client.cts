@@ -73,6 +73,8 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
         deviceToken?: unknown;
         job?: unknown;
         ok?: unknown;
+        projects?: unknown;
+        nextCursor?: unknown;
       };
     } finally {
       clearTimeout(timer);
@@ -105,6 +107,41 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
         }
         throw error;
       }
+    },
+    async listFolderProjects(token: string, cursor?: string) {
+      const page = await send("/project-folders/bind", token, {
+        action: "list",
+        ...(cursor ? { cursor } : {}),
+      });
+      const id = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+      if (
+        !page ||
+        !Array.isArray(page.projects) ||
+        page.projects.length > 25 ||
+        (page.nextCursor !== null &&
+          (typeof page.nextCursor !== "string" || !id.test(page.nextCursor)))
+      )
+        throw new Error("Invalid project list.");
+      const projects: { id: string; name: string }[] = page.projects.map(
+        (project: unknown) => {
+          if (
+            !project ||
+            typeof project !== "object" ||
+            !("id" in project) ||
+            typeof project.id !== "string" ||
+            !id.test(project.id) ||
+            !("name" in project) ||
+            typeof project.name !== "string" ||
+            project.name.length < 1 ||
+            project.name.length > 240
+          )
+            throw new Error("Invalid project selection.");
+          return { id: project.id, name: project.name };
+        },
+      );
+      if (page.nextCursor !== null && page.nextCursor !== projects.at(-1)?.id)
+        throw new Error("Invalid next project page.");
+      return { projects, nextCursor: page.nextCursor };
     },
     async bindProjectFolder(
       token: string,

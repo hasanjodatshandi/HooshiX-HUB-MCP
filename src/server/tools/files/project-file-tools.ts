@@ -70,7 +70,7 @@ export const projectEditFileTool: McpTool = {
       "project_edit_file",
       {
         description:
-          "Insert text into an existing UTF-8 file in the approved Execute project folder, after exact local approval. Never creates a file. Verify the file before retrying an unconfirmed edit.",
+          "Insert text into an existing UTF-8 file in the approved Execute project folder, with exact local approval by default. Never creates a file. Verify the file before retrying an unconfirmed edit.",
         inputSchema: z.strictObject({
           projectId,
           path,

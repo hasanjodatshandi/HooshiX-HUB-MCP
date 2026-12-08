@@ -80,7 +80,7 @@ test("the normal hub launcher opens project storage and advertises both project 
     });
     assert.equal(result.status, 200);
     const names = (await result.json()).result.tools.map((tool: { name: string }) => tool.name).sort();
-    assert.deepEqual(names, ["checkpoint_save", "device_status", "project_context", "project_create", "project_list", "task_upsert"]);
+    assert.deepEqual(names, ["checkpoint_save", "device_status", "project_context", "project_create", "project_list", "project_rename", "task_upsert"]);
   } finally {
     if (child) {
       if (child.exitCode === null && child.signalCode === null) child.kill();

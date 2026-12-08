@@ -138,7 +138,10 @@ export function openProjectStore(path: string, now = Date.now) {
     });
     const columns = "id, name, goal, revision, created_at AS createdAt";
     const byRequest = db.prepare(
-      "SELECT " + columns + " FROM projects WHERE owner = ? AND request_id = ?",
+      `SELECT ${columns}, COALESCE(
+        (SELECT payload FROM project_mutations WHERE owner = projects.owner
+          AND operation = 'create_identity' AND request_id = projects.id), name
+      ) AS creationName FROM projects WHERE owner = ? AND request_id = ?`,
     );
     const byId = db.prepare(
       "SELECT " + columns + " FROM projects WHERE owner = ? AND id = ?",
@@ -170,11 +173,10 @@ export function openProjectStore(path: string, now = Date.now) {
           return { kind: "invalid_input" };
         const { name, goal, requestId } = input;
         return write(() => {
-          const prior = project(
-            byRequest.get(owner, requestId) as ProjectRow | undefined,
-          );
+          const row = byRequest.get(owner, requestId) as (ProjectRow & { creationName: string }) | undefined;
+          const prior = project(row);
           if (prior)
-            return prior.name === name && prior.goal === goal
+            return row?.creationName === name && prior.goal === goal
               ? { kind: "ok", project: prior }
               : { kind: "conflict" };
           const created = {
@@ -212,6 +214,7 @@ export function openProjectStore(path: string, now = Date.now) {
       list: records.list,
       upsertTask: records.upsert,
       saveCheckpoint: records.checkpoint,
+      rename: records.rename,
       close() {
         db.close();
       },

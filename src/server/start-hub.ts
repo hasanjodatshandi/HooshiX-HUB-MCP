@@ -63,6 +63,10 @@ if (
 )
   throw new Error("Unsupported project workflow mode. Use plan or design.");
 const planning = projectWorkflowMode !== undefined;
+const skipProjectFileConfirmation =
+  process.env.HOOSHIX_SKIP_PROJECT_FILE_CONFIRMATION ?? "0";
+if (skipProjectFileConfirmation !== "0" && skipProjectFileConfirmation !== "1")
+  throw new Error("HOOSHIX_SKIP_PROJECT_FILE_CONFIRMATION must be 0 or 1.");
 const enableFileReads = process.env.HOOSHIX_ENABLE_FILE_READS === "1";
 const enableFileWrites =
   !planning && process.env.HOOSHIX_ENABLE_FILE_WRITES === "1";
@@ -93,7 +97,10 @@ const hub = createHub(
       ? {
           bindProjectFolder: projectStore.workspaces.bind,
           confirmProjectFolder: projectStore.workspaces.confirmsBinding,
+          listDeviceProjects: (owner, cursor) =>
+            projectStore.list(owner, "", cursor),
           projectExecution: projectStore.workspaces,
+          skipProjectFileConfirmation: skipProjectFileConfirmation === "1",
         }
       : {}),
     enableFileReads,

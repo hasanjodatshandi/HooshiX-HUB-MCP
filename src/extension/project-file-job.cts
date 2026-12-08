@@ -6,6 +6,7 @@ export type ProjectWriteRequest = {
   projectId: string;
   folderGrantId: string;
   expiresAt: number;
+  skipLocalConfirmation?: boolean;
   path: string;
   text: string;
   position?: import("./edit-file-position.cjs").InsertionPosition;
@@ -47,6 +48,8 @@ export const projectWriteDeviceJob: DeviceJobHandler = {
       folderGrantId,
       expiresAt,
       ...file,
+      skipLocalConfirmation:
+        "skipLocalConfirmation" in data && data.skipLocalConfirmation === true,
     });
     if (!approved || !approved.canWrite())
       return finish({ error: "approval_denied" });

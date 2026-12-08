@@ -7,6 +7,7 @@ import { digest } from "./device-store.js";
 import {
   bindDeviceProjectFolder,
   type BindDeviceProject,
+  type ListDeviceProjects,
 } from "./project-device-binding.js";
 import type { DeviceJobs } from "./device-jobs.js";
 import {
@@ -33,6 +34,7 @@ type DeviceRoutes = {
   jobs: DeviceJobs | undefined;
   bindProjectFolder?: BindDeviceProject;
   confirmProjectFolder?: BindDeviceProject;
+  listDeviceProjects?: ListDeviceProjects;
 };
 
 // If the enrollment response is lost, the device can check with the key it already has.
@@ -280,6 +282,7 @@ export function createDeviceRequestHandler(
         current,
         routes.bindProjectFolder,
         routes.confirmProjectFolder,
+        routes.listDeviceProjects,
       );
     }
     if (req.url === "/status") return readStatus(bearer, reply, routes);

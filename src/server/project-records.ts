@@ -19,6 +19,12 @@ export type CheckpointInput = {
   decisions?: string[] | undefined;
   blockers?: string[] | undefined;
 };
+export type RenameProjectInput = {
+  projectId: string;
+  expectedRevision: number;
+  requestId: string;
+  name: string;
+};
 type ErrorKind = "not_found" | "conflict" | "invalid_input";
 type Mutation =
   | { kind: "ok"; value: { id: string; revision: number; savedAt: number } }
@@ -91,6 +97,11 @@ export function projectRecords(
   const save = db.prepare(
     "INSERT INTO project_mutations VALUES (?, ?, ?, ?, ?)",
   );
+  // Preserve the original create request without changing the existing database schema.
+  const rememberCreationName = db.prepare(`INSERT OR IGNORE INTO project_mutations
+    (owner, operation, request_id, payload, receipt)
+    SELECT owner, 'create_identity', id, name, '{}' FROM projects WHERE owner = ? AND id = ?`);
+  const updateName = db.prepare("UPDATE projects SET name = ? WHERE owner = ? AND id = ?");
   const bump = db.prepare(
     "UPDATE projects SET revision = ?, updated_at = ? WHERE owner = ? AND id = ?",
   );
@@ -164,6 +175,15 @@ export function projectRecords(
   }
 
   return {
+    rename(owner: string, input: RenameProjectInput): Mutation {
+      const { projectId, name } = input;
+      if (!sizeOk(name, 240)) return { kind: "invalid_input" };
+      return mutate(owner, "project_rename", input, JSON.stringify([projectId, name, input.expectedRevision]), () => {
+        rememberCreationName.run(owner, projectId);
+        updateName.run(name, owner, projectId);
+        return projectId;
+      });
+    },
     list(owner: string, query = "", cursor = "") {
       if (
         (query && !sizeOk(query, 240)) ||

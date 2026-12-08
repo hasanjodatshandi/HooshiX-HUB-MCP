@@ -12,6 +12,17 @@ export type BindDeviceProject = (
   binding: ProjectWorkspaceBinding,
   mode: ProjectWorkspaceMode,
 ) => boolean;
+export type ListDeviceProjects = (
+  account: string,
+  cursor?: string,
+) =>
+  | {
+      kind: "ok";
+      projects: { id: string; name: string }[];
+      nextCursor: string | null;
+    }
+  | { kind: "invalid_input" };
+
 const id = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 // Derive a noncredential identifier from the authenticated registration on the hub.
@@ -31,6 +42,7 @@ export async function bindDeviceProjectFolder(
   current: () => boolean,
   bind: BindDeviceProject | undefined,
   confirm?: BindDeviceProject,
+  list?: ListDeviceProjects,
 ) {
   if (!bind) return reply(404, { error: "not_found" });
   if (!device || !current()) return reply(401, { error: "unauthorized" });
@@ -48,6 +60,32 @@ export async function bindDeviceProjectFolder(
     input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
     return reply(400, { error: "invalid_input" });
+  }
+  if (
+    input &&
+    typeof input === "object" &&
+    "action" in input &&
+    input.action === "list"
+  ) {
+    const cursor = "cursor" in input ? input.cursor : undefined;
+    if (
+      Object.keys(input).some((key) => key !== "action" && key !== "cursor") ||
+      (cursor !== undefined && (typeof cursor !== "string" || !id.test(cursor)))
+    )
+      return reply(400, { error: "invalid_input" });
+    if (!current()) return reply(401, { error: "unauthorized" });
+    if (!list) return reply(404, { error: "not_found" });
+    try {
+      // The paired device key determines the owner; never accept an account in the request.
+      const page = list(device.account, cursor);
+      if (page.kind !== "ok") return reply(400, { error: "invalid_input" });
+      return reply(200, {
+        projects: page.projects.map(({ id, name }) => ({ id, name })),
+        nextCursor: page.nextCursor,
+      });
+    } catch {
+      return reply(503, { error: "project_storage_unavailable" });
+    }
   }
   if (
     !input ||

@@ -1,4 +1,5 @@
 import vscode = require("vscode");
+import { resolveProjectMutation } from "./project-mutation-approval.cjs";
 import type { ProjectDeleteRequest } from "./project-delete-job.cjs";
 import type { createLocalProjectFolders } from "./project-folders.cjs";
 import type {
@@ -12,14 +13,7 @@ export async function approveProjectWrite(
   request: ProjectWriteRequest,
   current: () => boolean,
 ): Promise<ProjectWritePermission | undefined> {
-  const { projectId, folderGrantId, expiresAt, path, text } = request;
-  const canWrite = () =>
-    current() &&
-    Date.now() < expiresAt &&
-    folders.canExecute(namespace, projectId, folderGrantId);
-  if (!canWrite()) return undefined;
-  const root = await folders.resolve(namespace, projectId, folderGrantId);
-  if (!root || !canWrite()) return undefined;
+  const { projectId, path, text } = request;
   const position = request.position;
   const action = position ? "Insert This Text" : "Create This File";
   const location = !position ? "New file: " : "Existing file: ";
@@ -27,33 +21,36 @@ export async function approveProjectWrite(
     position?.at === "position"
       ? "line " + position.line + ", column " + position.column
       : position?.at;
-  const approved = await vscode.window.showWarningMessage(
-    position
-      ? "Allow this one HooshiX project edit?"
-      : "Allow this one HooshiX project file creation?",
-    {
-      modal: true,
-      detail:
-        "Project: " +
-        projectId +
-        "\nFolder: " +
-        root +
-        "\n" +
-        location +
-        path +
-        (where ? "\nInsert at: " + where : "") +
-        "\n\nProposed UTF-8 content:\n" +
-        text,
+  return resolveProjectMutation(
+    folders,
+    namespace,
+    request,
+    current,
+    async (root) => {
+      return (
+        (await vscode.window.showWarningMessage(
+          position
+            ? "Allow this one HooshiX project edit?"
+            : "Allow this one HooshiX project file creation?",
+          {
+            modal: true,
+            detail:
+              "Project: " +
+              projectId +
+              "\nFolder: " +
+              root +
+              "\n" +
+              location +
+              path +
+              (where ? "\nInsert at: " + where : "") +
+              "\n\nProposed UTF-8 content:\n" +
+              text,
+          },
+          action,
+        )) === action
+      );
     },
-    action,
   );
-  if (
-    approved !== action ||
-    !canWrite() ||
-    (await folders.resolve(namespace, projectId, folderGrantId)) !== root
-  )
-    return undefined;
-  return { root, canWrite };
 }
 
 export async function approveProjectDelete(
@@ -62,35 +59,31 @@ export async function approveProjectDelete(
   request: ProjectDeleteRequest,
   current: () => boolean,
 ): Promise<ProjectWritePermission | undefined> {
-  const { projectId, folderGrantId, expiresAt, path } = request;
-  const canWrite = () =>
-    current() &&
-    Date.now() < expiresAt &&
-    folders.canExecute(namespace, projectId, folderGrantId);
-  if (!canWrite()) return undefined;
-  const root = await folders.resolve(namespace, projectId, folderGrantId);
-  if (!root || !canWrite()) return undefined;
+  const { projectId, path } = request;
   const action = "Permanently Delete This File";
-  const approved = await vscode.window.showWarningMessage(
-    "Permanently delete this one HooshiX project file?",
-    {
-      modal: true,
-      detail:
-        "Project: " +
-        projectId +
-        "\nFolder: " +
-        root +
-        "\nFile: " +
-        path +
-        "\n\nThis bypasses the trash and cannot be undone.",
+  return resolveProjectMutation(
+    folders,
+    namespace,
+    request,
+    current,
+    async (root) => {
+      return (
+        (await vscode.window.showWarningMessage(
+          "Permanently delete this one HooshiX project file?",
+          {
+            modal: true,
+            detail:
+              "Project: " +
+              projectId +
+              "\nFolder: " +
+              root +
+              "\nFile: " +
+              path +
+              "\n\nThis bypasses the trash and cannot be undone.",
+          },
+          action,
+        )) === action
+      );
     },
-    action,
   );
-  if (
-    approved !== action ||
-    !canWrite() ||
-    (await folders.resolve(namespace, projectId, folderGrantId)) !== root
-  )
-    return undefined;
-  return { root, canWrite };
 }

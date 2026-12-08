@@ -17,7 +17,7 @@ export const projectWriteFileTool: McpTool = {
       "project_write_file",
       {
         description:
-          "Create a new UTF-8 file in the selected project's own folder. The user must have selected Execute for this project in VS Code and must confirm the exact write there. Never overwrite an existing file or retry a timeout blindly.",
+          "Create a new UTF-8 file in the selected project's own folder. The user must have selected Execute for this project in VS Code and confirms the exact write there unless the hub disables per-operation prompts. Never overwrite an existing file or retry a timeout blindly.",
         inputSchema: z.strictObject({
           projectId: z.uuid(),
           path: z

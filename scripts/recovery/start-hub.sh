@@ -40,6 +40,8 @@ export HOOSHIX_ENABLE_TERMINAL=1
 export HOOSHIX_ENABLE_PROJECTS=1
 # Keep the user-selected default, but allow a deployment rollback to restore the previous mode.
 export HOOSHIX_ENABLE_PROJECT_WORKSPACES="${HOOSHIX_ENABLE_PROJECT_WORKSPACES:-1}"
+# Skip per-operation project mutation prompts only when explicitly enabled.
+export HOOSHIX_SKIP_PROJECT_FILE_CONFIRMATION="${HOOSHIX_SKIP_PROJECT_FILE_CONFIRMATION:-1}"
 export HOOSHIX_HUB_TOOL_STATE_DIR="$state/devices"
 if [[ -f "$state/public-accounts.enabled" && ! -L "$state/public-accounts.enabled" &&
     "$(stat -c '%a:%u' "$state/public-accounts.enabled")" == "600:$EUID" ]]; then

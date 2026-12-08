@@ -112,11 +112,26 @@ test("project MCP tools require scopes and ownership, and retain the saved proje
     assert.ok(save.result.structuredContent.id);
     assert.deepEqual((await first.request(owner, "tools/call", { name: "checkpoint_save", arguments: checkpoint })).result.structuredContent,
       save.result.structuredContent);
+    const rename = { projectId: id, expectedRevision: save.result.structuredContent.revision,
+      requestId: "rename-fixture", name: "پروژه یک" };
+    const callRename = (bearer: string, input: object) => first.request(bearer, "tools/call", { name: "project_rename", arguments: input });
+    const readOnlyDenied = await callRename(readOnly, rename);
+    assert.ok(readOnlyDenied.error || readOnlyDenied.result?.isError);
+    assert.deepEqual((await callRename(other, rename)).result.structuredContent, { error: "not_found" });
+    assert.deepEqual((await callRename(owner, { ...rename, expectedRevision: 1 })).result.structuredContent, { error: "conflict" });
+    const renamed = (await callRename(owner, rename)).result.structuredContent;
+    assert.equal(renamed.id, id);
+    assert.equal(renamed.revision, rename.expectedRevision + 1);
+    assert.deepEqual((await callRename(owner, rename)).result.structuredContent, renamed);
+    assert.deepEqual((await callRename(owner, { ...rename, name: "پروژه دو" })).result.structuredContent, { error: "conflict" });
+    const listRenamed = await first.request(owner, "tools/call", { name: "project_list", arguments: { query: rename.name } });
+    assert.equal(listRenamed.result.structuredContent.projects[0].id, id);
   } finally { await first.close(); }
   const second = await start(path);
   try {
     const saved = await second.request(readOnly, "tools/call", { name: "project_context", arguments: { projectId: id } });
     assert.equal(saved.result.structuredContent.project.goal, input.goal);
+    assert.equal(saved.result.structuredContent.project.name, "پروژه یک");
     assert.equal(saved.result.structuredContent.openTaskCount, 2);
     assert.equal(saved.result.structuredContent.checkpoint.nextStep, "Continue the second task");
     assert.deepEqual(saved.result.structuredContent.checkpoint.decisions, ["Keep the same plan"]);

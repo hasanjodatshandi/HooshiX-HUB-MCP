@@ -34,12 +34,14 @@ type HubOptions = {
   enableFileListings?: boolean;
   enableTerminal?: boolean;
   jobStore?: DeviceJobStore;
+  skipProjectFileConfirmation?: boolean;
   projectExecution?: Pick<
     ReturnType<typeof projectWorkspaceBindings>,
     "get" | "canExecute"
   >;
   bindProjectFolder?: import("./project-device-binding.js").BindDeviceProject;
   confirmProjectFolder?: import("./project-device-binding.js").BindDeviceProject;
+  listDeviceProjects?: import("./project-device-binding.js").ListDeviceProjects;
   heartbeatTtl?: number;
   freshStatusMs?: number;
   verifyPairToken?: (token: string) => Promise<string | null>;
@@ -87,7 +89,9 @@ export function createHub(
     jobStore,
     bindProjectFolder,
     confirmProjectFolder,
+    listDeviceProjects,
     projectExecution,
+    skipProjectFileConfirmation = false,
     heartbeatTtl = 18000,
     freshStatusMs = 6500,
     verifyPairToken,
@@ -182,6 +186,7 @@ export function createHub(
       verifyPairToken,
       ...(bindProjectFolder ? { bindProjectFolder } : {}),
       ...(confirmProjectFolder ? { confirmProjectFolder } : {}),
+      ...(listDeviceProjects ? { listDeviceProjects } : {}),
       canAccess,
       members,
       devices,
@@ -325,6 +330,7 @@ export function createHub(
                   projectId,
                   folderGrantId: binding.folderGrantId,
                   expiresAt,
+                  skipLocalConfirmation: skipProjectFileConfirmation,
                 },
                 parseResult(raw: unknown) {
                   if (
@@ -371,6 +377,7 @@ export function createHub(
                   projectId,
                   folderGrantId: binding.folderGrantId,
                   expiresAt: now() + 55_000,
+                  skipLocalConfirmation: skipProjectFileConfirmation,
                 },
                 parseResult(raw: unknown) {
                   if (
@@ -415,6 +422,7 @@ export function createHub(
                   projectId,
                   folderGrantId: binding.folderGrantId,
                   expiresAt: now() + 55_000,
+                  skipLocalConfirmation: skipProjectFileConfirmation,
                   path,
                   text,
                 },

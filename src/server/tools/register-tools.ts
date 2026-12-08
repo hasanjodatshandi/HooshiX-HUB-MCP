@@ -31,6 +31,7 @@ import { projectCreateTool } from "./projects/project-create.js";
 import { projectContextTool } from "./projects/project-context.js";
 import { projectListTool } from "./projects/project-list.js";
 import { taskUpsertTool } from "./projects/task-upsert.js";
+import { projectRenameTool } from "./projects/project-rename.js";
 import { checkpointSaveTool } from "./projects/checkpoint-save.js";
 
 export type ToolServices = {
@@ -94,6 +95,7 @@ const tools: readonly McpTool[] = [
   projectListTool,
   taskUpsertTool,
   checkpointSaveTool,
+  projectRenameTool,
 ];
 
 // New tools are not automatically allowed in a project planning or design session.
@@ -106,6 +108,7 @@ const planningTools = new Set<McpTool>([
   projectListTool,
   taskUpsertTool,
   checkpointSaveTool,
+  projectRenameTool,
   terminalTool,
 ]);
 

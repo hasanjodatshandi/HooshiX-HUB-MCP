@@ -6,6 +6,7 @@ export type ProjectDeleteRequest = {
   projectId: string;
   folderGrantId: string;
   expiresAt: number;
+  skipLocalConfirmation?: boolean;
   path: string;
 };
 
@@ -44,6 +45,8 @@ export const projectDeleteDeviceJob: DeviceJobHandler = {
       folderGrantId,
       expiresAt,
       path: file.path,
+      skipLocalConfirmation:
+        "skipLocalConfirmation" in data && data.skipLocalConfirmation === true,
     });
     if (!approval || !approval.canWrite())
       return finish({ error: "approval_denied" });
