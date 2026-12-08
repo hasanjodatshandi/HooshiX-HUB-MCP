@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -18,12 +18,12 @@ test("MCP writes require scope and feature flag and route only to the enrolled d
   const issuer = "https://issuer.example.test";
   const resource = "https://hub.example.test/mcp";
   const hub = createHub({ alice: "fixture-a", bob: "fixture-b" }, {
-    enableFileWrites: true, jobStore: openDeviceJobStore(dbPath),
+    enableFileWrites: true, enableFileEdits: true, jobStore: openDeviceJobStore(dbPath),
     verifyPairToken: async name => name === "fixture-a" ? "alice" : name === "fixture-b" ? "bob" : null,
   });
   const origin = await hub.listen();
   const options = { issuer, resource, allowedSubjects: ["alice", "bob"], resolveKey: async () => keys.publicKey, services: { hub } };
-  const enabled = createMcpServer({ ...options, enableFileWrites: true }).listen(0, "127.0.0.1");
+  const enabled = createMcpServer({ ...options, enableFileWrites: true, enableFileEdits: true }).listen(0, "127.0.0.1");
   const disabled = createMcpServer({ ...options, enableFileReads: true }).listen(0, "127.0.0.1");
   try {
     await Promise.all([once(enabled, "listening"), once(disabled, "listening")]);
@@ -78,6 +78,59 @@ test("MCP writes require scope and feature flag and route only to the enrolled d
     assert.equal((await post("/jobs/result", alice, { id: job.id, ...execution.result })).status, 200);
     assert.deepEqual((await pending).result.structuredContent, { created: true, bytesWritten: Buffer.byteLength(input.text) });
     assert.equal(await readFile(join(root, input.path), "utf8"), input.text);
+    const edit = basic + " mcp:files:edit";
+    assert.deepEqual(await names(edit), ["device_status", "edit_file"]);
+    assert.deepEqual(await names(edit, disabledAddress.port), ["device_status"]);
+    const insertion = {
+      path: input.path, text: "!",
+      position: { at: "position", line: 1, column: 1 },
+    };
+    const pendingEdit = rpc(edit, "tools/call", { name: "edit_file", arguments: insertion });
+    const { job: editJob } = await (await post("/jobs/next", alice)).json();
+    assert.deepEqual(editJob.operation, { name: "edit_file", input: insertion });
+    const editJournal = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      assert.equal(editJournal.prepare("SELECT input FROM device_jobs WHERE id=?").get(editJob.id)?.input, "{}");
+    } finally { editJournal.close(); }
+    assert.equal((await post("/jobs/result", bob, { id: editJob.id, edited: true, bytesInserted: 1 })).status, 404);
+    const edited = await handlers.executeDeviceJob(editJob, { workFolder: root, canWrite: () => true, log() {} });
+    assert.ok(edited);
+    assert.equal((await post("/jobs/result", alice, { id: editJob.id, ...edited.result })).status, 200);
+    assert.deepEqual((await pendingEdit).result.structuredContent, { edited: true, bytesInserted: 1 });
+    assert.equal(await readFile(join(root, input.path), "utf8"), "!" + input.text);
+    async function checkEdit(
+      position: object,
+      text: string,
+      result: { edited: true; bytesInserted: number } | { error: string },
+      expected: string,
+    ) {
+      const args = { path: "position-demo.txt", text, position };
+      const pending = rpc(edit, "tools/call", { name: "edit_file", arguments: args });
+      const { job } = await (await post("/jobs/next", alice)).json();
+      assert.deepEqual(job.operation, { name: "edit_file", input: args });
+      const execution = await handlers.executeDeviceJob(job, {
+        workFolder: root, canWrite: () => true, log() {},
+      });
+      assert.ok(execution);
+      assert.deepEqual(execution.result, result);
+      assert.equal((await post("/jobs/result", alice, { id: job.id, ...execution.result })).status, 200);
+      const response = (await pending).result;
+      if ("error" in result) {
+        assert.equal(response.isError, true);
+        assert.equal(response.content[0].text, result.error);
+      } else {
+        assert.deepEqual(response.structuredContent, result);
+      }
+      assert.equal(await readFile(join(root, args.path), "utf8"), expected);
+    }
+    await writeFile(join(root, "position-demo.txt"), "alpha\r\nbeta\r\n");
+    await checkEdit({ at: "start" }, "!", { edited: true, bytesInserted: 1 }, "!alpha\r\nbeta\r\n");
+    await checkEdit({ at: "end" }, "END", { edited: true, bytesInserted: 3 }, "!alpha\r\nbeta\r\nEND");
+    const finalText = "!alpha\r\nbXeta\r\nEND";
+    await checkEdit({ at: "position", line: 2, column: 2 }, "X", { edited: true, bytesInserted: 1 }, finalText);
+    await checkEdit({ at: "position", line: 5, column: 1 }, "?", { error: "invalid_position" }, finalText);
+
+
     const transfer = (args: object) => rpc(write, "tools/call", { name: "write_file_transfer", arguments: args });
     const chunks = ["a".repeat(4096), "متن"];
     const total = chunks.reduce((n, text) => n + Buffer.byteLength(text), 0);
@@ -93,9 +146,16 @@ test("MCP writes require scope and feature flag and route only to the enrolled d
     async function executeTransfer(pending: Promise<{ result: { structuredContent: unknown } }>, file: string, text: string) {
       const { job } = await (await post("/jobs/next", alice)).json();
       assert.equal(job.operation.name, "write_transferred_file");
-      const execution = await handlers.executeDeviceJob(job, { workFolder: root, canWrite: () => true, log() {} });
+      const source = file === "attachment.md" ? "upload" : "transfer";
+      assert.equal(job.operation.input.source, source);
+      const logs: string[] = [];
+      const execution = await handlers.executeDeviceJob(job, { workFolder: root, canWrite: () => true, log: line => logs.push(line) });
       assert.ok(execution);
       assert.equal((await post("/jobs/result", alice, { id: job.id, ...execution.result })).status, 200);
+      execution.delivery("sent");
+      const tool = source === "upload" ? "write_uploaded_file" : "write_file_transfer";
+      assert.ok(logs.every(line => line.includes(" " + tool + " ")));
+      assert.match(logs[2]!, /Result accepted by the hub/);
       assert.deepEqual((await pending).result.structuredContent, { created: true, bytesWritten: Buffer.byteLength(text) });
       assert.equal(await readFile(join(root, file), "utf8"), text);
     }

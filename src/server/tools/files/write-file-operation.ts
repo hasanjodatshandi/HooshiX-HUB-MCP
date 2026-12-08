@@ -10,6 +10,8 @@ export type WriteFileResult =
         | "unsupported_platform";
     };
 
+export type TransferredWriteSource = "transfer" | "upload";
+
 const errors = new Set([
   "invalid_input",
   "file_exists",
@@ -21,12 +23,12 @@ const errors = new Set([
 export function writeFileOperation(
   path: string,
   text: string,
-  transferred = false,
+  transferred?: TransferredWriteSource,
 ): DeviceOperation<WriteFileResult> {
   const expected = Buffer.byteLength(text);
   return {
     name: transferred ? "write_transferred_file" : "write_file",
-    input: { path, text },
+    input: transferred ? { path, text, source: transferred } : { path, text },
     journalInput: {},
     parseResult(raw: unknown) {
       if (!raw || typeof raw !== "object") return undefined;

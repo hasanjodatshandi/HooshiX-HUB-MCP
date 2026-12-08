@@ -33,6 +33,7 @@ export HOOSHIX_PILOT_DEVICE_STATE="$state/devices/state.json"
 export HOOSHIX_REVOKED_ACCOUNTS_FILE="$state/revoked-accounts"
 export HOOSHIX_ENABLE_FILE_READS=1
 export HOOSHIX_ENABLE_FILE_WRITES=1
+export HOOSHIX_ENABLE_FILE_EDITS=1
 export HOOSHIX_HUB_TOOL_STATE_DIR="$state/devices"
 # Preserve the tool name used by the currently installed ChatGPT connection.
 export HOOSHIX_LEGACY_STATUS_NAME=1

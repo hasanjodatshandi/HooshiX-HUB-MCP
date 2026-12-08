@@ -127,6 +127,9 @@ function startDeviceJobs(token: string) {
         ...context,
         // Recheck the connection and approved folder before publishing a new file.
         canWrite: () => isCurrent() && workFolder === context.workFolder,
+        hasUnsavedChanges: (path) => vscode.workspace.textDocuments.some(
+          (doc) => doc.uri.scheme === "file" && doc.uri.fsPath === path && doc.isDirty,
+        ),
       });
       if (!execution) return;
       if (!isCurrent()) {

@@ -3,6 +3,7 @@ import type { Express } from "express";
 import {
   MCP_FILES_READ_SCOPE,
   MCP_FILES_WRITE_SCOPE,
+  MCP_FILES_EDIT_SCOPE,
   MCP_STATUS_SCOPE,
 } from "../mcp-access.js";
 
@@ -60,12 +61,14 @@ export function attachIssuerDiscovery(
     request: issuerRequest,
     enableFileReads = false,
     enableFileWrites = false,
+    enableFileEdits = false,
   }: {
     realm: string;
     issuer: string;
     request: IssuerRequest;
     enableFileReads?: boolean;
     enableFileWrites?: boolean;
+    enableFileEdits?: boolean;
   },
 ) {
   const oidc = realm + "/.well-known/openid-configuration";
@@ -91,6 +94,7 @@ export function attachIssuerDiscovery(
         MCP_STATUS_SCOPE,
         ...(enableFileReads ? [MCP_FILES_READ_SCOPE] : []),
         ...(enableFileWrites ? [MCP_FILES_WRITE_SCOPE] : []),
+        ...(enableFileEdits ? [MCP_FILES_EDIT_SCOPE] : []),
       ];
       data.code_challenge_methods_supported = ["S256"];
       res.set("Cache-Control", "no-store").json(data);

@@ -1,6 +1,8 @@
 import { LARGE_FILE_IO_TIMEOUT_MS } from "../extension/write-file-rules.cjs";
 import { readFileOperation } from "./tools/files/file-device-operation.js";
-import { writeFileOperation } from "./tools/files/write-file-operation.js";
+import { editFileOperation } from "./tools/files/edit-file-operation.js";
+import type { EditFileInput } from "../extension/edit-file-rules.cjs";
+import { writeFileOperation, type TransferredWriteSource } from "./tools/files/write-file-operation.js";
 import { backgroundOperations } from "./job-operations.js";
 export type DeviceState = "offline" | "ready" | "unreachable";
 export type Device = {
@@ -12,6 +14,7 @@ type HubOptions = {
   now?: () => number;
   enableFileReads?: boolean;
   enableFileWrites?: boolean;
+  enableFileEdits?: boolean;
   jobStore?: DeviceJobStore;
   heartbeatTtl?: number;
   freshStatusMs?: number;
@@ -51,6 +54,7 @@ export function createHub(
     now = Date.now,
     enableFileReads = false,
     enableFileWrites = false,
+    enableFileEdits = false,
     jobStore,
     heartbeatTtl = 18000,
     freshStatusMs = 6500,
@@ -81,7 +85,7 @@ export function createHub(
   }
   const counts = { ...initialCounters };
   const jobs =
-    enableFileReads || enableFileWrites
+    enableFileReads || enableFileWrites || enableFileEdits
       ? createDeviceJobs(now, jobStore)
       : undefined;
   function activeDevice(account: string) {
@@ -194,12 +198,20 @@ export function createHub(
             account: string,
             path: string,
             text: string,
+            source: TransferredWriteSource = "transfer",
           ) {
             return runDeviceOperation(
               account,
-              writeFileOperation(path, text, true),
+              writeFileOperation(path, text, source),
               LARGE_FILE_IO_TIMEOUT_MS + 30_000,
             );
+          },
+        }
+      : {}),
+    ...(enableFileEdits
+      ? {
+          editDeviceFile(account: string, input: EditFileInput) {
+            return runDeviceOperation(account, editFileOperation(input));
           },
         }
       : {}),

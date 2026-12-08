@@ -51,8 +51,9 @@ const deviceStore = openDeviceStore(deviceStatePath, subjects, {
 });
 const enableFileReads = process.env.HOOSHIX_ENABLE_FILE_READS === "1";
 const enableFileWrites = process.env.HOOSHIX_ENABLE_FILE_WRITES === "1";
+const enableFileEdits = process.env.HOOSHIX_ENABLE_FILE_EDITS === "1";
 const jobStore =
-  enableFileReads || enableFileWrites
+  enableFileReads || enableFileWrites || enableFileEdits
     ? (await import("./device-job-store.js")).openDeviceJobStore(
         process.env.HOOSHIX_DEVICE_JOB_DB ||
           join(dirname(deviceStatePath), "jobs.sqlite"),
@@ -65,6 +66,7 @@ const hub = createHub(
     isAccountActive,
     enableFileReads,
     enableFileWrites,
+    enableFileEdits,
     ...(jobStore ? { jobStore } : {}),
     // Normal extension heartbeats are 27–33 seconds apart.
     heartbeatTtl: 100_000,
@@ -88,6 +90,7 @@ const mcp = createMcpServer({
   uploadDownloadHosts: config.uploadDownloadHosts,
   enableFileReads,
   enableFileWrites,
+  enableFileEdits,
 });
 attachIssuerDiscovery(mcp, {
   realm: config.realmPath,
@@ -95,6 +98,7 @@ attachIssuerDiscovery(mcp, {
   request: issuerRequest,
   enableFileReads,
   enableFileWrites,
+  enableFileEdits,
 });
 attachIdentityAdmission(mcp);
 // These counters are local only; the public Caddy routes do not forward this endpoint.

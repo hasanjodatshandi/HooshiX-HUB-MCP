@@ -15,6 +15,7 @@ import {
   createMcpAccess,
   MCP_FILES_READ_SCOPE,
   MCP_FILES_WRITE_SCOPE,
+  MCP_FILES_EDIT_SCOPE,
   type McpAccessOptions,
 } from "./mcp-access.js";
 
@@ -83,7 +84,8 @@ export function createMcpServer(
       const scopes = (res.locals.scopes as string[]).filter(
         (scope) =>
           (scope !== MCP_FILES_READ_SCOPE || options.enableFileReads) &&
-          (scope !== MCP_FILES_WRITE_SCOPE || options.enableFileWrites),
+          (scope !== MCP_FILES_WRITE_SCOPE || options.enableFileWrites) &&
+          (scope !== MCP_FILES_EDIT_SCOPE || options.enableFileEdits),
       );
       registerMcpTools(server, {
         subject,

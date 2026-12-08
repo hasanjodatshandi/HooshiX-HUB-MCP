@@ -9,12 +9,13 @@ import {
   attachmentDownloadRoot,
   defaultUploadDownloadHosts,
 } from "../../hub-config.js";
-import type { WriteFileResult } from "./write-file-operation.js";
+import type { TransferredWriteSource, WriteFileResult } from "./write-file-operation.js";
 
 type Write = (
   account: string,
   path: string,
   text: string,
+  source: TransferredWriteSource,
 ) => Promise<WriteFileResult | { error: "device_unavailable" }>;
 type Transfer = {
   id: string;
@@ -239,7 +240,7 @@ export function createFileTransfers(
           )
         )
           return invalid;
-        return await write(account, transfer.path, text);
+        return await write(account, transfer.path, text, "transfer");
       } finally {
         drop(account, transfer);
       }
@@ -264,7 +265,7 @@ export function createFileTransfers(
         if (text === undefined) return { error: "upload_unavailable" };
         if (!parseWriteFileInput({ path, text }, MAX_TRANSFER_BYTES))
           return invalid;
-        return await write(account, path, text);
+        return await write(account, path, text, "upload");
       } finally {
         drop(account, transfer);
       }
