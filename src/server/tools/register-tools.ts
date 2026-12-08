@@ -31,6 +31,9 @@ import type { openProjectStore } from "../project-store.js";
 import { projectCreateTool } from "./projects/project-create.js";
 import { projectContextTool } from "./projects/project-context.js";
 import { projectListTool } from "./projects/project-list.js";
+import { taskListTool } from "./projects/task-list.js";
+import { taskArchiveTool } from "./projects/task-archive.js";
+import { checkpointListTool } from "./projects/checkpoint-list.js";
 import { taskUpsertTool } from "./projects/task-upsert.js";
 import {
   projectMemoryGetTool,
@@ -83,6 +86,9 @@ export type McpTool = {
 
 // Only tools explicitly listed here can be registered.
 const tools: readonly McpTool[] = [
+  taskListTool,
+  taskArchiveTool,
+  checkpointListTool,
   deviceStatusTool,
   readFileTool,
   writeFileTool,
@@ -113,6 +119,9 @@ const tools: readonly McpTool[] = [
 
 // New tools are not automatically allowed in a project planning or design session.
 const planningTools = new Set<McpTool>([
+  taskListTool,
+  taskArchiveTool,
+  checkpointListTool,
   deviceStatusTool,
   readFileTool,
   listFilesTool,

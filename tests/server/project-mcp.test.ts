@@ -56,6 +56,226 @@ async function start(path: string) {
   };
 }
 
+test("MCP task archive is reversible and checkpoint history preserves older decisions", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hooshix-mcp-history-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, "projects.sqlite");
+  let hub = await start(dbPath);
+  let live = true;
+  const owner = await token("a", read, write);
+  const readonly = await token("a", read);
+  const other = await token("b", read, write);
+  const call = (name: string, args: object, bearer = owner) =>
+    hub.request(bearer, "tools/call", { name, arguments: args });
+  const result = async (name: string, args: object, bearer = owner) =>
+    (await call(name, args, bearer)).result?.structuredContent;
+  try {
+    const { project } = await result("project_create", {
+      name: "History",
+      goal: "Keep decisions",
+      requestId: "create-history",
+    });
+    const projectId: string = project.id;
+    let revision: number = project.revision;
+    const write = async (tool: string, args: object, requestId: string) => {
+      const out = await result(tool, {
+        ...args,
+        projectId,
+        expectedRevision: revision,
+        requestId,
+      });
+      assert.equal(out.revision, ++revision);
+      return out;
+    };
+    const first = await write(
+      "task_upsert",
+      { title: "Prerequisite", status: "todo" },
+      "first-task",
+    );
+    const dependent = await write(
+      "task_upsert",
+      { title: "Dependent", status: "todo", dependencyTaskId: first.id },
+      "second-task",
+    );
+    const archiveCall = {
+      projectId,
+      expectedRevision: revision,
+      requestId: "blocked-archive",
+      taskId: first.id,
+      archived: true,
+    };
+    assert.deepEqual(await result("task_archive", archiveCall), {
+      error: "conflict",
+    });
+    assert.deepEqual(await result("task_archive", archiveCall, other), {
+      error: "not_found",
+    });
+    assert.equal(
+      (await call("task_archive", archiveCall, readonly)).result.isError,
+      true,
+    );
+    const archiveArgs = {
+      projectId,
+      expectedRevision: revision,
+      requestId: "archive-second",
+      taskId: dependent.id,
+      archived: true,
+    };
+    const archived = await result("task_archive", archiveArgs);
+    assert.equal(archived.revision, ++revision);
+    assert.deepEqual(await result("task_archive", archiveArgs), archived);
+    assert.equal(
+      (await result("project_context", { projectId })).openTaskCount,
+      1,
+    );
+    assert.deepEqual(
+      (
+        await result("task_list", { projectId, state: "archived" }, readonly)
+      ).tasks.map((row: { id: string }) => row.id),
+      [dependent.id],
+    );
+    assert.deepEqual(
+      await result("task_upsert", {
+        ...archiveArgs,
+        expectedRevision: revision,
+        requestId: "edit-archived",
+        title: "Changed",
+        status: "done",
+        archived: undefined,
+      }),
+      { error: "conflict" },
+    );
+    await write(
+      "task_archive",
+      { taskId: first.id, archived: true },
+      "archive-first",
+    );
+    assert.deepEqual(
+      await result("task_archive", {
+        projectId,
+        expectedRevision: revision,
+        requestId: "restore-too-early",
+        taskId: dependent.id,
+        archived: false,
+      }),
+      { error: "conflict" },
+    );
+    await write(
+      "task_archive",
+      { taskId: first.id, archived: false },
+      "restore-first",
+    );
+    await write(
+      "task_archive",
+      { taskId: dependent.id, archived: false },
+      "restore-second",
+    );
+    const restored = await result("project_context", { projectId }, readonly);
+    assert.equal(restored.openTaskCount, 2);
+    assert.equal(
+      restored.tasks.find((row: { id: string }) => row.id === dependent.id)
+        .dependencyTaskId,
+      first.id,
+    );
+    for (let i = 0; i < 26; i++)
+      await write(
+        "task_upsert",
+        { title: "Done " + i, status: "done" },
+        "done-" + i,
+      );
+    const page = await result(
+      "task_list",
+      { projectId, status: "done" },
+      readonly,
+    );
+    assert.equal(page.tasks.length, 25);
+    const rest = await result(
+      "task_list",
+      { projectId, status: "done", cursor: page.nextCursor },
+      readonly,
+    );
+    assert.equal(rest.tasks.length, 1);
+    assert.equal(rest.nextCursor, null);
+    assert.equal(
+      new Set([...page.tasks, ...rest.tasks].map((row) => row.id)).size,
+      26,
+    );
+    for (let i = 1; i <= 6; i++)
+      await write(
+        "checkpoint_save",
+        {
+          summary: "Checkpoint " + i,
+          nextStep: "Step " + i,
+          decisions: ["Decision " + i],
+          blockers: ["Blocker " + i],
+        },
+        "checkpoint-" + i,
+      );
+    await write(
+      "task_archive",
+      { taskId: dependent.id, archived: true },
+      "archive-again",
+    );
+    assert.deepEqual(await result("task_list", { projectId }, other), {
+      error: "not_found",
+    });
+    assert.deepEqual(await result("checkpoint_list", { projectId }, other), {
+      error: "not_found",
+    });
+    const readGuide = await result("help", { goal: "plan" }, readonly);
+    assert.ok(
+      readGuide.tools.some((x: { name: string }) => x.name === "task_list"),
+    );
+    assert.ok(
+      !readGuide.tools.some((x: { name: string }) => x.name === "task_archive"),
+    );
+    assert.ok(
+      (await result("help", { goal: "resume" }, readonly)).tools.some(
+        (x: { name: string }) => x.name === "checkpoint_list",
+      ),
+    );
+    assert.equal(
+      (await result("help", { tool: "task_archive" })).tool.name,
+      "task_archive",
+    );
+    await hub.close();
+    live = false;
+    hub = await start(dbPath);
+    live = true;
+    const history = await result("checkpoint_list", { projectId }, readonly);
+    assert.deepEqual(
+      history.checkpoints.map((row: { summary: string }) => row.summary),
+      [
+        "Checkpoint 6",
+        "Checkpoint 5",
+        "Checkpoint 4",
+        "Checkpoint 3",
+        "Checkpoint 2",
+      ],
+    );
+    const older = await result(
+      "checkpoint_list",
+      { projectId, cursor: history.nextCursor },
+      readonly,
+    );
+    assert.equal(older.nextCursor, null);
+    assert.deepEqual(older.checkpoints[0].decisions, ["Decision 1"]);
+    assert.deepEqual(older.checkpoints[0].blockers, ["Blocker 1"]);
+    const latest = await result("project_context", { projectId }, readonly);
+    assert.equal(latest.checkpoint.id, history.checkpoints[0].id);
+    assert.equal(latest.openTaskCount, 1);
+    const afterRestart = await result(
+      "task_list",
+      { projectId, state: "archived" },
+      readonly,
+    );
+    assert.equal(afterRestart.tasks[0].id, dependent.id);
+    assert.equal(afterRestart.tasks[0].status, "todo");
+  } finally {
+    if (live) await hub.close();
+  }
+});
+
 test("project MCP tools require scopes and ownership, and retain the saved project after reopen", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "hooshix-mcp-projects-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

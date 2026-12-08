@@ -47,6 +47,12 @@ const definitions: Record<ProjectGoal, Workflow> = {
     steps: [
       resolve,
       {
+        when: "The user asks about an earlier decision or checkpoint",
+        tools: ["checkpoint_list"],
+        guidance:
+          "Read the saved history newest first. Fetch older pages only as needed; use the recorded summary and decisions rather than guessing why a change was made.",
+      },
+      {
         when: "The last checkpoint and open tasks do not answer the request",
         tools: ["project_memory_list", "project_memory_get"],
         guidance:
@@ -56,9 +62,21 @@ const definitions: Record<ProjectGoal, Workflow> = {
   },
   plan: {
     intent: "Plan the work, record a design decision, or save progress",
-    primary: ["task_upsert", "checkpoint_save"],
+    primary: ["task_upsert", "checkpoint_save", "task_list", "task_archive"],
     steps: [
       resolve,
+      {
+        when: "The user wants to see tasks, including completed or archived work",
+        tools: ["task_list"],
+        guidance:
+          "Filter by status or archive state, and keep the same filters across pages.",
+      },
+      {
+        when: "The user asks to archive or restore a specific task",
+        tools: ["task_archive"],
+        guidance:
+          "Use the exact task ID and latest project revision. Archive is reversible and does not change the task status.",
+      },
       {
         when: "The user asks to save or update work",
         tools: ["task_upsert"],

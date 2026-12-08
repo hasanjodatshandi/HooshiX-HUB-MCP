@@ -9,6 +9,7 @@ import type {
 } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 const projectId = "11111111-1111-4111-8111-111111111111";
+const taskId = "33333333-3333-4333-8333-333333333333";
 const memoryId = "22222222-2222-4222-8222-222222222222";
 const revision = {
   projectId,
@@ -49,6 +50,27 @@ const guides: Record<string, Guide> = {
     examples: [{ ...revision, title: "Review notes", status: "todo" }],
     notes:
       "Omit taskId to create; supply an existing taskId to update. Setting done does not delete the task. This tool cannot delete tasks.",
+  },
+  task_list: {
+    notes:
+      "The active list is non-archived and includes done tasks unless filtered. Use state archived or all to include archived items. Keep the same filters when passing nextCursor as cursor.",
+    examples: [
+      { projectId, status: "done" },
+      { projectId, state: "archived" },
+    ],
+  },
+  task_archive: {
+    notes:
+      "Set archived true to hide the task from open work, or false to restore it. This is not deletion. Restore a task before editing it. If an open task still depends on an unfinished task, resolve that dependency before archiving it.",
+    examples: [
+      { ...revision, taskId, archived: true },
+      { ...revision, taskId, archived: false },
+    ],
+  },
+  checkpoint_list: {
+    notes:
+      "Returns up to five checkpoints, newest first. For older entries, pass the numeric nextCursor as cursor until it is null. A newer decision does not erase the old one.",
+    examples: [{ projectId }, { projectId, cursor: 15 }],
   },
   checkpoint_save: {
     notes:

@@ -5,6 +5,10 @@ import { DatabaseSync } from "node:sqlite";
 import { installProjectMemories, projectMemories } from "./project-memories.js";
 import { migrateProjectRecords, projectRecords } from "./project-records.js";
 import {
+  installProjectTaskArchive,
+  projectHistory,
+} from "./project-history.js";
+import {
   migrateProjectWorkspaceModes,
   migrateProjectWorkspaces,
   projectWorkspaceBindings,
@@ -137,7 +141,10 @@ export function openProjectStore(path: string, now = Date.now) {
       migrateProjectWorkspaces(db);
       migrateProjectWorkspaceModes(db);
     });
-    write(() => installProjectMemories(db));
+    write(() => {
+      installProjectMemories(db);
+      installProjectTaskArchive(db);
+    });
     const columns = "id, name, goal, revision, created_at AS createdAt";
     const byRequest = db.prepare(
       `SELECT ${columns}, COALESCE(
@@ -218,6 +225,7 @@ export function openProjectStore(path: string, now = Date.now) {
       workspaces,
       memories,
       list: records.list,
+      ...projectHistory(db, records.mutate),
       upsertTask: records.upsert,
       saveCheckpoint: records.checkpoint,
       rename: records.rename,

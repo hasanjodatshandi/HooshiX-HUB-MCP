@@ -109,7 +109,9 @@ export function projectRecords(
     "UPDATE projects SET revision = ?, updated_at = ? WHERE owner = ? AND id = ?",
   );
   const task = db.prepare(
-    "SELECT dependency_id FROM project_tasks WHERE owner = ? AND project_id = ? AND id = ?",
+    `SELECT t.dependency_id, t.status, a.archived_at FROM project_tasks t
+    LEFT JOIN project_task_archive a ON (a.owner, a.project_id, a.task_id) = (t.owner, t.project_id, t.id)
+    WHERE t.owner = ? AND t.project_id = ? AND t.id = ?`,
   );
   const cycle = db.prepare(`WITH RECURSIVE chain(id) AS (
     SELECT ? UNION SELECT dependency_id FROM project_tasks JOIN chain
@@ -120,11 +122,14 @@ export function projectRecords(
     ON CONFLICT (owner, project_id, id) DO UPDATE SET title = excluded.title,
       status = excluded.status, dependency_id = excluded.dependency_id, updated_at = excluded.updated_at`);
   const openCount = db.prepare(
-    "SELECT count(*) AS n FROM project_tasks WHERE owner = ? AND project_id = ? AND status <> 'done'",
+    `SELECT count(*) AS n FROM project_tasks t WHERE t.owner = ? AND t.project_id = ? AND t.status <> 'done'
+    AND NOT EXISTS (SELECT 1 FROM project_task_archive a WHERE (a.owner, a.project_id, a.task_id) = (t.owner, t.project_id, t.id))`,
   );
   const openTasks =
     db.prepare(`SELECT id, title, status, dependency_id AS dependencyTaskId, updated_at AS updatedAt
-    FROM project_tasks WHERE owner = ? AND project_id = ? AND status <> 'done' ORDER BY updated_at DESC, id LIMIT 20`);
+    FROM project_tasks t WHERE t.owner = ? AND t.project_id = ? AND t.status <> 'done'
+      AND NOT EXISTS (SELECT 1 FROM project_task_archive a WHERE (a.owner, a.project_id, a.task_id) = (t.owner, t.project_id, t.id))
+    ORDER BY updated_at DESC, id LIMIT 20`);
   const putCheckpoint = db.prepare(
     "INSERT INTO project_checkpoints VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
@@ -252,17 +257,23 @@ export function projectRecords(
           ? task.get(owner, projectId, taskId)
           : undefined;
         if (taskId && !previous) return "not_found";
+        if (previous?.archived_at != null) return "conflict";
         const id = taskId ?? randomUUID();
         const dependency =
           dependencyTaskId === undefined
             ? (previous?.dependency_id ?? null)
             : dependencyTaskId;
-        if (
-          typeof dependency === "string" &&
-          (!task.get(owner, projectId, dependency) ||
-            cycle.get(dependency, owner, projectId, id))
-        )
-          return "invalid_input";
+        if (typeof dependency === "string") {
+          const prerequisite = task.get(owner, projectId, dependency);
+          if (
+            !prerequisite ||
+            cycle.get(dependency, owner, projectId, id) ||
+            (status !== "done" &&
+              prerequisite.archived_at != null &&
+              prerequisite.status !== "done")
+          )
+            return "invalid_input";
+        }
         putTask.run(owner, projectId, id, title, status, dependency, at);
         return id;
       });
