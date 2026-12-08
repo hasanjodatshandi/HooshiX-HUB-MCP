@@ -19,14 +19,24 @@
 برای افزودن ابزار، تعریف و ثبتش را در یک فایل زیر `src/server/tools/` بنویس و آن را به فهرست `register-tools.ts` اضافه کن. راه‌انداز هاب و لایهٔ MCP برای هر ابزار تغییر نمی‌کنند.
 
 کامنت‌های سورس و تست‌ها را انگلیسی بنویس. متن راهنما یا رابط کاربر با این قاعده تغییر نمی‌کند.
+
 cd /data/projects/experiments/HooshiX-HUB-MCP && bash scripts/recovery/deploy-hub-latest.sh --check
 bash scripts/recovery/deploy-hub-latest.sh --apply && bash scripts/recovery/recover-hub.sh --check-only
+
 (
   set -e
   cd /data/projects/experiments/HooshiX-HUB-MCP
   npm run build:extension
-  node scripts/package-native-vsix.ts 0.4.7 \
+  node scripts/package-native-vsix.ts 0.4.8 \
     "$HOME/.npm/_npx/18b214faff502c2e/node_modules/@vscode/vsce/vsce"
-  code --install-extension ./hooshix-0.4.7-linux-x64.vsix --force
+  code --install-extension ./hooshix-0.4.8-linux-x64.vsix --force
   code --list-extensions --show-versions | grep -i hooshix
 )
+
+cd /data/projects/experiments/HooshiX-HUB-MCP && bash scripts/recovery/recover-hub.sh
+
+- Name: HooshiX Hub
+- MCP Server URL: <https://hub.hooshix-agent.ir/mcp>
+- Authentication: OAuth
+- Client ID: hooshix-chatgpt
+- Client Secret: خالی
