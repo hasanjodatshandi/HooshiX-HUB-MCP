@@ -29,17 +29,24 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
     assert.ok(action, "Expected a registered command: " + name);
     return action();
   }
+  const secretListeners = new Set<(event: { key: string }) => void>();
   const context = {
     subscriptions: [],
     secrets: {
+      onDidChange(listener: (event: { key: string }) => void) {
+        secretListeners.add(listener);
+        return { dispose() { secretListeners.delete(listener); } };
+      },
       async get(key: string) {
         return saved.get(key);
       },
       async store(key: string, value: string) {
         saved.set(key, value);
+        for (const listener of secretListeners) listener({ key });
       },
       async delete(key: string) {
         saved.delete(key);
+        for (const listener of secretListeners) listener({ key });
       },
     },
   };

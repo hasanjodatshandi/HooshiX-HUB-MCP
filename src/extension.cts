@@ -57,6 +57,34 @@ let workFolder: string | undefined;
 let deviceJobs: AbortController | undefined;
 const activeDeviceJobs = new Set<Promise<void>>();
 const projectFolders = createLocalProjectFolders();
+let folderSecretWrites: Promise<void> = Promise.resolve();
+let projectFolderRestoreEpoch = 0;
+const projectNamespace = (token: string) =>
+  createHash("sha256").update(token).digest("hex");
+const savedProjectFoldersKey = (token: string) =>
+  secretKey + ":project-folders:" + projectNamespace(token);
+
+function queueFolderSecretWrite(action: () => Thenable<void>) {
+  const operation = folderSecretWrites.then(action);
+  folderSecretWrites = operation.catch(() => undefined);
+  return operation;
+}
+
+function persistProjectFolders(token: string) {
+  const snapshot = projectFolders.snapshot(projectNamespace(token));
+  return queueFolderSecretWrite(() =>
+    secrets.store(savedProjectFoldersKey(token), snapshot),
+  );
+}
+
+function forgetProjectFolders(token: string) {
+  projectFolderRestoreEpoch++;
+  projectFolders.clearAll();
+  return queueFolderSecretWrite(() =>
+    secrets.delete(savedProjectFoldersKey(token)),
+  );
+}
+
 const selectingProjects = new Set<string>();
 const workFolderSetting =
   "hooshix.device.workFolder:" + connectionConfig.origin;
@@ -114,7 +142,7 @@ async function clearSavedConnection() {
  * Does not decide whether an MCP request runs in the background.
  */
 function startDeviceJobs(token: string) {
-  const namespace = createHash("sha256").update(token).digest("hex");
+  const namespace = projectNamespace(token);
   const context = {
     workFolder,
     resolveProjectRead: async ({
@@ -276,6 +304,7 @@ async function pollDevice(token: string, step: number, failures = 0) {
         "HooshiX: connection expired; use Connect HooshiX.",
       );
       try {
+        await forgetProjectFolders(token).catch(() => undefined);
         await clearSavedConnection();
       } finally {
         disconnecting = false;
@@ -510,6 +539,15 @@ async function disconnectDevice() {
     "HooshiX: this VS Code stopped sending heartbeats.",
   );
   try {
+    const storedToken =
+      token ??
+      (await Promise.resolve(secrets.get(secretKey)).catch(() => undefined));
+    const foldersCleared = storedToken
+      ? await forgetProjectFolders(storedToken).then(
+          () => true,
+          () => false,
+        )
+      : true;
     const savedCleared = await clearSavedConnection();
     if (token) {
       try {
@@ -527,6 +565,10 @@ async function disconnectDevice() {
     } else {
       void vscode.window.showInformationMessage("HooshiX is not connected.");
     }
+    if (!foldersCleared)
+      void vscode.window.showWarningMessage(
+        "Saved project folders could not be removed from secure storage.",
+      );
     if (!savedCleared)
       void vscode.window.showWarningMessage(
         "Disconnected, but the saved connection could not be removed.",
@@ -569,6 +611,24 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     output,
     view,
+    secrets.onDidChange(({ key }) => {
+      const token = deviceToken;
+      if (!token || key !== savedProjectFoldersKey(token)) return;
+      void Promise.resolve(secrets.get(key)).then(
+        (raw) => {
+          if (!raw && deviceToken === token) {
+            projectFolderRestoreEpoch++;
+            projectFolders.clearAll();
+          }
+        },
+        () => {
+          if (deviceToken === token) {
+            projectFolderRestoreEpoch++;
+            projectFolders.clearAll();
+          }
+        },
+      );
+    }),
     vscode.commands.registerCommand("hooshixHub.connect", connectDevice),
     vscode.commands.registerCommand("hooshixHub.disconnect", disconnectDevice),
     vscode.commands.registerCommand(
@@ -576,10 +636,12 @@ export async function activate(context: vscode.ExtensionContext) {
       async () => {
         const token = deviceToken;
         const selectionGeneration = generation;
+        const selectionFolderEpoch = projectFolderRestoreEpoch;
         const current = () =>
           token &&
           token === deviceToken &&
           generation === selectionGeneration &&
+          selectionFolderEpoch === projectFolderRestoreEpoch &&
           localWorkspaceAllowed();
         if (!token || !current()) {
           void vscode.window.showWarningMessage(
@@ -650,7 +712,7 @@ export async function activate(context: vscode.ExtensionContext) {
           )
             return;
           if (!current()) return;
-          const namespace = createHash("sha256").update(token).digest("hex");
+          const namespace = projectNamespace(token);
           const folderGrantId = await projectFolders.select(
             namespace,
             projectId,
@@ -665,12 +727,28 @@ export async function activate(context: vscode.ExtensionContext) {
               folderGrantId,
               chosenMode.value,
             );
+            if (
+              !current() ||
+              !projectFolders.confirm(namespace, projectId, folderGrantId)
+            )
+              return;
+            try {
+              await persistProjectFolders(token);
+            } catch {
+              if (current())
+                void vscode.window.showWarningMessage(
+                  "The project folder is linked for this session, but could not be saved for restart.",
+                );
+              return;
+            }
             if (current())
               void vscode.window.showInformationMessage(
                 "HooshiX project folder linked.",
               );
           } catch {
             projectFolders.clear(namespace, projectId);
+            if (current())
+              await persistProjectFolders(token).catch(() => undefined);
             if (current())
               void vscode.window.showWarningMessage(
                 "HooshiX could not confirm the project folder. No local grant remains active.",
@@ -736,9 +814,22 @@ export async function activate(context: vscode.ExtensionContext) {
       "hooshixHub.disableLocalTools",
       async () => {
         ++folderRevision;
+        const token =
+          deviceToken ??
+          (await Promise.resolve(secrets.get(secretKey)).catch(
+            () => undefined,
+          ));
+        projectFolderRestoreEpoch++;
         projectFolders.clearAll();
         workFolder = undefined;
         stopDeviceJobs();
+        if (token) {
+          await forgetProjectFolders(token).catch(() => {
+            void vscode.window.showWarningMessage(
+              "Local tools stopped, but saved project folders could not be removed.",
+            );
+          });
+        }
         await context.workspaceState.update(workFolderSetting, {
           mode: "disabled",
         } satisfies DeviceWorkFolderChoice);
@@ -754,9 +845,16 @@ export async function activate(context: vscode.ExtensionContext) {
     );
   await refreshWorkFolder();
   const step = generation;
+  const restoreEpoch = projectFolderRestoreEpoch;
   try {
     const token = await secrets.get(secretKey);
     if (!token || step !== generation) return;
+    const saved = await Promise.resolve(
+      secrets.get(savedProjectFoldersKey(token)),
+    ).catch(() => undefined);
+    if (step !== generation || !localWorkspaceAllowed()) return;
+    if (restoreEpoch === projectFolderRestoreEpoch)
+      projectFolders.restore(projectNamespace(token), saved);
     deviceToken = token;
     startDeviceJobs(token);
     updateState("checking", "HooshiX: checking the saved device connection.");
