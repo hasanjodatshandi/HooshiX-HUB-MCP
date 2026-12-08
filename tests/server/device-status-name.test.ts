@@ -13,13 +13,13 @@ function registeredName() {
   return name;
 }
 
-test("the status tool keeps the legacy name only when the launcher asks for it", () => {
+test("the status tool always registers device_status, even with a legacy environment", () => {
   const previous = process.env.HOOSHIX_LEGACY_STATUS_NAME;
   try {
     delete process.env.HOOSHIX_LEGACY_STATUS_NAME;
     assert.equal(registeredName(), "device_status");
     process.env.HOOSHIX_LEGACY_STATUS_NAME = "1";
-    assert.equal(registeredName(), "preview_status");
+    assert.equal(registeredName(), "device_status");
   } finally {
     if (previous === undefined) delete process.env.HOOSHIX_LEGACY_STATUS_NAME;
     else process.env.HOOSHIX_LEGACY_STATUS_NAME = previous;

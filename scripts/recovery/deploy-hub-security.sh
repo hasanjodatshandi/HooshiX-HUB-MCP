@@ -67,16 +67,6 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$stage/out" "$stage/device"
 cp -a -- out/server out/mcp-server.js out/mcp-access.js out/device-job-config.json "$stage/out/"
-# Keep the already-installed ChatGPT app's tool name in this release.
-python3 - "$stage/out/server/tools/device-status.js" <<'PY2'
-from pathlib import Path
-import sys
-p=Path(sys.argv[1])
-s=p.read_text()
-a='registerTool("device_status",'
-assert s.count(a)==1
-p.write_text(s.replace(a,'registerTool("preview_status",',1))
-PY2
 ln -s -- "$live/node_modules" "$stage/node_modules"
 cp -- "$live/package.json" "$stage/package.json"
 printf '%s\n' '{"version":1,"devices":[],"claims":[]}' >"$stage/device/state.json"

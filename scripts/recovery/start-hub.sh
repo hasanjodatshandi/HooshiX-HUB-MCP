@@ -41,8 +41,6 @@ export HOOSHIX_ENABLE_PROJECTS=1
 # Keep the user-selected default, but allow a deployment rollback to restore the previous mode.
 export HOOSHIX_ENABLE_PROJECT_WORKSPACES="${HOOSHIX_ENABLE_PROJECT_WORKSPACES:-1}"
 export HOOSHIX_HUB_TOOL_STATE_DIR="$state/devices"
-# Preserve the tool name used by the currently installed ChatGPT connection.
-export HOOSHIX_LEGACY_STATUS_NAME=1
 if [[ -f "$state/public-accounts.enabled" && ! -L "$state/public-accounts.enabled" &&
     "$(stat -c '%a:%u' "$state/public-accounts.enabled")" == "600:$EUID" ]]; then
     export HOOSHIX_PUBLIC_ACCOUNTS=1

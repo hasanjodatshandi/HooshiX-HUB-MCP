@@ -106,6 +106,7 @@ const planningTools = new Set<McpTool>([
   projectListTool,
   taskUpsertTool,
   checkpointSaveTool,
+  terminalTool,
 ]);
 
 export function registerMcpTools(server: McpServer, context: ToolContext) {

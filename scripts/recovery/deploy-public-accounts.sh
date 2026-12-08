@@ -14,7 +14,6 @@ flag="$state/public-accounts.enabled"
 [[ -f "$live/out/server/start-hub.js" && -d "$live/node_modules" ]]
 [[ -f out/server/account-access.js ]]
 grep -q HOOSHIX_PUBLIC_ACCOUNTS out/server/start-hub.js
-grep -q HOOSHIX_LEGACY_STATUS_NAME out/server/start-hub.js
 bash scripts/recovery/recover-hub.sh --check-only
 oldpid=$(ss -Hltnp 'sport = :45895' | sed -n 's/.*"node[^"]*",pid=\([0-9][0-9]*\).*/\1/p')
 [[ $oldpid =~ ^[0-9]+$ ]]
@@ -86,7 +85,7 @@ v.update(devicePort=45914,mcpPort=45915)
 dst.write_text(json.dumps(v))
 PY
 [[ -z $(ss -Hltn '( sport = :45914 or sport = :45915 )') ]]
-HOOSHIX_HUB_CONFIG_FILE="$stage/runtime.json" HOOSHIX_PILOT_DEVICE_STATE="$stage/device/state.json" HOOSHIX_HUB_TOOL_STATE_DIR="$stage/device" HOOSHIX_PUBLIC_ACCOUNTS=1 HOOSHIX_LEGACY_STATUS_NAME=1 node "$stage/out/server/start-hub.js" >"$stage/check.log" 2>&1 &
+HOOSHIX_HUB_CONFIG_FILE="$stage/runtime.json" HOOSHIX_PILOT_DEVICE_STATE="$stage/device/state.json" HOOSHIX_HUB_TOOL_STATE_DIR="$stage/device" HOOSHIX_PUBLIC_ACCOUNTS=1 node "$stage/out/server/start-hub.js" >"$stage/check.log" 2>&1 &
 relay_pid=$!
 ok=0
 for _ in {1..12}; do
@@ -108,10 +107,8 @@ import sys
 p=Path(sys.argv[1])
 s=p.read_text()
 a='export HOOSHIX_HUB_TOOL_STATE_DIR="$state/devices"'
-assert s.count(a)==1 and 'HOOSHIX_LEGACY_STATUS_NAME' not in s
+assert s.count(a)==1
 p.write_text(s.replace(a,a+'''
-# Preserve the tool name used by the currently installed ChatGPT connection.
-export HOOSHIX_LEGACY_STATUS_NAME=1
 if [[ -f "$state/public-accounts.enabled" && ! -L "$state/public-accounts.enabled" &&
       "$(stat -c '%a:%u' "$state/public-accounts.enabled")" == "600:$EUID" ]]; then
   export HOOSHIX_PUBLIC_ACCOUNTS=1
@@ -135,7 +132,6 @@ public_https
 newpid=$(ss -Hltnp 'sport = :45895' | sed -n 's/.*"node[^"]*",pid=\([0-9][0-9]*\).*/\1/p')
 [[ $newpid =~ ^[0-9]+$ && $newpid != "$oldpid" ]]
 grep -zFxq 'HOOSHIX_PUBLIC_ACCOUNTS=1' "/proc/$newpid/environ"
-grep -zFxq 'HOOSHIX_LEGACY_STATUS_NAME=1' "/proc/$newpid/environ"
 [[ $(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 -X POST http://127.0.0.1:45895/mcp) == 401 ]]
 changed=0
-echo 'PUBLIC_ACCOUNTS_DEPLOYED; OLD_TOOL_NAME_RETAINED; HUB_HEALTHY'
+echo 'PUBLIC_ACCOUNTS_DEPLOYED; HUB_HEALTHY'

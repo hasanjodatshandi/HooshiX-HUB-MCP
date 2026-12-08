@@ -78,9 +78,8 @@ chmod 600 "$stage/device/state.json" "$stage/device/revoked-accounts"
 node_modules/.bin/tsc -p tsconfig.json --outDir "$stage/out"
 [[ -f "$stage/out/server/start-hub.js" && -f "$stage/out/mcp-server.js" ]] ||
 fail 'The staged build is incomplete.'
-# An existing ChatGPT connection still calls the legacy tool name; keep that path deployed.
-grep -q HOOSHIX_LEGACY_STATUS_NAME "$stage/out/server/tools/device-status.js" ||
-fail 'The staged build does not support HOOSHIX_LEGACY_STATUS_NAME.'
+grep -Fq '"device_status"' "$stage/out/server/tools/device-status.js" ||
+fail 'The staged build does not register device_status.'
 /usr/bin/python3 - ops/hub-runtime.json "$stage/runtime.json" <<'PY'
 import json, sys
 from pathlib import Path
@@ -211,15 +210,13 @@ healthy || fail 'The updated hub is not answering public health checks.'
 newpid=$(ss -Hltnp 'sport = :45895' | sed -n 's/.*"node[^"]*",pid=\([0-9][0-9]*\).*/\1/p')
 [[ $newpid =~ ^[0-9]+$ && $newpid != "$oldpid" && -O /proc/$newpid ]] ||
   fail 'The new hub process was not found.'
-tr '\000' '\n' <"/proc/$newpid/environ" | grep -qx 'HOOSHIX_LEGACY_STATUS_NAME=1' ||
-  fail 'The new hub did not inherit the legacy status tool name.'
 grep -zFxq "HOOSHIX_ENABLE_PROJECT_WORKSPACES=$project_workspaces" "/proc/$newpid/environ" ||
   fail 'The new hub did not inherit the requested project workspace mode.'
 if [[ $project_workspaces == 1 ]]; then
   binding_route_is_protected || fail 'The project binding route is not protected.'
 fi
-grep -q HOOSHIX_LEGACY_STATUS_NAME "$live/out/server/tools/device-status.js" ||
-  fail 'The deployed code does not read HOOSHIX_LEGACY_STATUS_NAME.'
+grep -Fq '"device_status"' "$live/out/server/tools/device-status.js" ||
+  fail 'The deployed code does not register device_status.'
 [[ $(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 -X POST http://127.0.0.1:45895/mcp) == 401 ]] ||
   fail 'The deployed MCP endpoint did not reject an unauthenticated request.'
 changed=0
