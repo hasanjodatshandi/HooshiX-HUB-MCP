@@ -132,6 +132,13 @@ test("project-scoped MCP tools require both scopes and project memory remains re
     }
     for (const name of ["read_file", "write_file", "list_files", "edit_file", "delete_file", "terminal_shell_command"])
       assert.ok(!allowed.includes(name), name);
+    const fileHelp = await call(yes, "tools/call", { name: "help", arguments: { goal: "files" } });
+    assert.equal(fileHelp.structuredContent.workflow.available, true);
+    const guidedFiles = fileHelp.structuredContent.tools.map((tool: { name: string }) => tool.name);
+    assert.ok(guidedFiles.includes("project_read_file"));
+    assert.ok(guidedFiles.includes("project_edit_file"));
+    assert.ok(!guidedFiles.includes("read_file"));
+    assert.ok(!guidedFiles.includes("terminal_shell_command"));
     const memory = await call(yes, "tools/call", { name: "project_context", arguments: { projectId } });
     assert.equal(memory.structuredContent.project.id, projectId);
     const read = await call(yes, "tools/call", { name: "project_read_file", arguments: { projectId, path: "note.txt" } });

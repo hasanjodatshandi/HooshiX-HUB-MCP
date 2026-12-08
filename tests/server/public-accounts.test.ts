@@ -77,7 +77,7 @@ test("حساب تازه با دو توکن معتبر جداگانه، فقط و
     const list = await (await callMcp(mcpToken, "tools/list")).json();
     assert.deepEqual(
       list.result.tools.map((tool: { name: string }) => tool.name),
-      ["device_status"],
+      ["device_status", "help"],
     );
     const state = async (token: string) =>
       (

@@ -106,13 +106,17 @@ export const projectMemoryUpdateTool: McpTool = {
       "project_memory_update",
       {
         description:
-          "Update the title, content, or both for a specific saved project note when requested. Read the current project revision first.",
-        inputSchema: z.strictObject({
-          ...projectWriteInput,
-          memoryId,
-          title: title.optional(),
-          content: content.optional(),
-        }),
+          "Update a specific saved project note. Supply at least one of title or content; omitted fields stay unchanged. Read the current project revision first.",
+        inputSchema: z
+          .strictObject({
+            ...projectWriteInput,
+            memoryId,
+            title: title.optional(),
+            content: content.optional(),
+          })
+          .meta({
+            anyOf: [{ required: ["title"] }, { required: ["content"] }],
+          }),
         annotations: {
           readOnlyHint: false,
           destructiveHint: false,

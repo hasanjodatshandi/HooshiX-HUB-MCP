@@ -69,7 +69,7 @@ test("protected MCP advertises its issuer, rejects unauthorized requests and lis
       (await list.json()).result.tools.map(
         (tool: { name: string }) => tool.name,
       ),
-      ["device_status"],
+      ["device_status", "help"],
     );
     const state = await request(approved, "tools/call", {
       name: "device_status",

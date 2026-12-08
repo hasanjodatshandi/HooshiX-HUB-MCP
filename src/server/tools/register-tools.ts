@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { createHub } from "../hub.js";
+import { createDocumentedTools } from "./help.js";
 import {
   isProjectPlanningMode,
   toolPolicy,
@@ -77,7 +78,7 @@ export type ToolContext = {
 export type McpTool = {
   audience: ToolAudience;
   scope?: string;
-  register(server: McpServer, context: ToolContext): void;
+  register(server: Pick<McpServer, "registerTool">, context: ToolContext): void;
 };
 
 // Only tools explicitly listed here can be registered.
@@ -131,6 +132,7 @@ const planningTools = new Set<McpTool>([
 
 export function registerMcpTools(server: McpServer, context: ToolContext) {
   const mode = context.projectWorkflowMode;
+  const guide = createDocumentedTools(server);
   for (const tool of tools) {
     // When project bindings are enabled, generic device file tools cannot bypass them.
     if (
@@ -154,7 +156,8 @@ export function registerMcpTools(server: McpServer, context: ToolContext) {
       (!tool.scope || context.scopes?.includes(tool.scope)) &&
       toolPolicy(tool.audience, context).kind === "allow"
     ) {
-      tool.register(server, context);
+      tool.register(guide.registrar, context);
     }
   }
+  if (toolPolicy("authenticated", context).kind === "allow") guide.addHelp();
 }

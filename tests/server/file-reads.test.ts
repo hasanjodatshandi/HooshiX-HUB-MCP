@@ -62,7 +62,7 @@ test("file reads require a separate scope and return through the enrolled device
     const basic = "mcp:status:read";
     const fileScope = basic + " mcp:files:read";
     const statusOnly = await rpc("alice", basic, "tools/list");
-    assert.deepEqual(statusOnly.result.tools.map((tool: {name: string}) => tool.name), ["device_status"]);
+    assert.deepEqual(statusOnly.result.tools.map((tool: {name: string}) => tool.name), ["device_status", "help"]);
     const fileTools = await rpc("alice", fileScope, "tools/list");
     assert.ok(fileTools.result.tools.some((tool: {name: string}) => tool.name === "read_file"));
     await writeFile(join(root, "README.md"), "fixture from Alice");
@@ -103,7 +103,7 @@ test("file reads require a separate scope and return through the enrolled device
     assert.equal(lastReply.nextOffset, null);
     const fileOnly = await rpc("alice", fileScope, "tools/list");
     assert.deepEqual(fileOnly.result.tools.map((tool: {name: string}) => tool.name).sort(),
-      ["device_status", "read_file"]);
+      ["device_status", "help", "read_file"]);
     assert.equal(hub.submitBackgroundJob?.("alice", readFileOperation("README.md", 0, 32_768)), undefined);
     await assert.rejects(fileReader.readApprovedFile(root, "missing.md"));
     await assert.rejects(fileReader.readApprovedFile(root, ".env"));

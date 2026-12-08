@@ -13,7 +13,7 @@ export const taskUpsertTool: McpTool = {
       "task_upsert",
       {
         description:
-          "Use when asked to add a task to a HooshiX project or change an existing task. Supply taskId to update. This records a task; it does not run it.",
+          "Use when asked to add a task to a HooshiX project or change an existing task. Supply taskId to update. This records a task; it does not run or delete it. Setting done marks completion, not deletion.",
         inputSchema: z.strictObject({
           ...projectWriteInput,
           taskId: z.uuid().optional(),

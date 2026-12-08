@@ -13,7 +13,7 @@ export const checkpointSaveTool: McpTool = {
       "checkpoint_save",
       {
         description:
-          "Use when a meaningful decision was made or work pauses, to save a short resume point for the HooshiX project. Appends a checkpoint. Do not copy the full chat or secrets.",
+          "Use when a meaningful decision was made or work pauses, to save a short resume point for the HooshiX project. Appends a new checkpoint. To correct a decision or next step, save a new one; existing checkpoints are not edited or deleted. Do not copy the full chat or secrets.",
         inputSchema: z.strictObject({
           ...projectWriteInput,
           summary: z.string().min(1).max(3000),

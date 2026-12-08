@@ -215,6 +215,11 @@ test("project memories support scoped CRUD, replay, and durable readback", async
     assert.equal(listed.memories[0].title, input.title);
     assert.ok(!("content" in listed.memories[0]));
     assert.equal(listed.nextCursor, null);
+    const emptyUpdate = (await call("project_memory_update", {
+      projectId, memoryId, expectedRevision: 2, requestId: "empty-update",
+    })).result;
+    assert.equal(emptyUpdate.isError, true);
+    assert.deepEqual(emptyUpdate.structuredContent, { error: "invalid_input" });
     const updated = (await call("project_memory_update", {
       projectId, memoryId, content: "Updated note", expectedRevision: 2, requestId: "update",
     })).result.structuredContent;
@@ -236,4 +241,53 @@ test("project memories support scoped CRUD, replay, and durable readback", async
     assert.deepEqual((await call("project_memory_get", { projectId, memoryId })).result.structuredContent, { error: "not_found" });
     assert.deepEqual((await call("project_memory_list", { projectId })).result.structuredContent.memories, []);
   } finally { await reopened.close(); }
+});
+
+test("help matches the MCP tool list and explains only the allowed inputs", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hooshix-mcp-help-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const hub = await start(join(dir, "projects.sqlite"));
+  try {
+    const owner = await token("a", read, write);
+    const readonly = await token("a", read);
+    const call = (bearer: string, args: object) =>
+      hub.request(bearer, "tools/call", { name: "help", arguments: args });
+    for (const bearer of [owner, readonly]) {
+      const actual = (await hub.request(bearer, "tools/list")).result.tools;
+      const result = (await call(bearer, {})).result.structuredContent;
+      assert.deepEqual(result.tools.map((x: { name: string }) => x.name), actual.map((x: { name: string }) => x.name));
+      assert.ok(result.tools.every((t: { inputSchema?: unknown }) => t.inputSchema));
+    }
+    const options = (await call(owner, {})).result.structuredContent.goals;
+    assert.deepEqual(options.map((x: { goal: string }) => x.goal), ["create", "resume", "plan", "memory", "files"]);
+    const memoryGuide = (await call(readonly, { goal: "memory" })).result.structuredContent;
+    assert.equal(memoryGuide.workflow.goal, "memory");
+    assert.equal(memoryGuide.workflow.available, true);
+    assert.ok(memoryGuide.tools.some((x: { name: string }) => x.name === "project_memory_get"));
+    assert.ok(!memoryGuide.tools.some((x: { name: string }) => x.name === "project_memory_create"));
+    assert.ok(!JSON.stringify(memoryGuide.workflow.steps).includes("project_memory_delete"));
+    const noFiles = (await call(owner, { goal: "files" })).result.structuredContent;
+    assert.equal(noFiles.workflow.available, false);
+    assert.deepEqual(noFiles.tools, []);
+    const mixed = (await call(owner, { goal: "plan", tool: "task_upsert" })).result;
+    assert.equal(mixed.isError, true);
+    assert.deepEqual(mixed.structuredContent, { error: "invalid_input" });
+    const answer = (await call(owner, { tool: "project_memory_update" })).result.structuredContent.tool;
+    assert.equal(answer.name, "project_memory_update");
+    assert.ok(answer.inputSchema.required.includes("memoryId"));
+    assert.ok(answer.inputSchema.required.includes("expectedRevision"));
+    assert.ok(!answer.inputSchema.required.includes("content"));
+    assert.equal(answer.inputSchema.properties.content.type, "string");
+    const alternatives = [{ required: ["title"] }, { required: ["content"] }];
+    assert.deepEqual(answer.inputSchema.anyOf, alternatives);
+    const listed = (await hub.request(owner, "tools/list")).result.tools;
+    assert.deepEqual(listed.find((x: { name: string }) => x.name === answer.name).inputSchema.anyOf, alternatives);
+    const planning = (await call(owner, { goal: "plan" })).result.structuredContent;
+    assert.match(JSON.stringify(planning.workflow), /task deletion is not supported/);
+    assert.match(JSON.stringify(planning.workflow), /old record is not edited or deleted/);
+    assert.equal(answer.examples[0].content, "Write reports in both languages.");
+    const hidden = (await call(readonly, { tool: "project_memory_delete" })).result;
+    assert.equal(hidden.isError, true);
+    assert.deepEqual(hidden.structuredContent, { error: "tool_not_available" });
+  } finally { await hub.close(); }
 });

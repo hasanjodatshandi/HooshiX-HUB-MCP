@@ -112,7 +112,7 @@ export function createMcpServer(
       );
       const projectInstructions =
         services.projects && scopes.includes(PROJECTS_READ_SCOPE)
-          ? "HooshiX project memory lives on the hub and does not require the device, file tools, or a help tool. For a project name supplied by the user, use project_context with projectName as entered; do not substitute a remembered or guessed ID. If project_context or project_list reports ambiguity, ask the user to select a project and stop until they answer. If no project is found, report that; do not search the web, scan the work folder, or create a project as a fallback. Only change a project when the user requests it."
+          ? "HooshiX project memory lives on the hub and does not require the device, file tools, or help. Use only the tools needed for the user’s goal. For extra guidance, help accepts a tool name or a goal: create, resume, plan, memory, or files. Help is optional; never search for it on the web. For a project name supplied by the user, use project_context with projectName as entered; do not substitute a remembered or guessed ID. If project_context or project_list reports ambiguity, ask the user to select a project and stop until they answer. If no project is found, report that; do not search the web, scan the work folder, or create a project as a fallback. Only change a project when the user requests it."
           : undefined;
       const server = new McpServer(
         { name: "hooshix-hub-mcp", version: "0.0.1" },

@@ -100,16 +100,9 @@ test(
         (await rpc(scope, "tools/list", {}, port)).result.tools.map(
           (t: { name: string }) => t.name,
         );
-      assert.deepEqual(await names(read), ["device_status"]);
-      assert.deepEqual(await names(write), [
-        "device_status",
-        "write_file",
-        "write_file_transfer",
-        "write_uploaded_file",
-      ]);
-      assert.deepEqual(await names(write, disabledAddress.port), [
-        "device_status",
-      ]);
+      assert.deepEqual(await names(read), ["device_status", "help"]);
+      assert.deepEqual(await names(write), ["device_status", "write_file", "write_file_transfer", "write_uploaded_file", "help"]);
+      assert.deepEqual(await names(write, disabledAddress.port), ["device_status", "help"]);
       const post = (path: string, key: string, body?: object) =>
         fetch(origin + path, {
           method: "POST",
@@ -176,10 +169,8 @@ test(
       });
       assert.equal(await readFile(join(root, input.path), "utf8"), input.text);
       const edit = basic + " mcp:files:edit";
-      assert.deepEqual(await names(edit), ["device_status", "edit_file"]);
-      assert.deepEqual(await names(edit, disabledAddress.port), [
-        "device_status",
-      ]);
+      assert.deepEqual(await names(edit), ["device_status", "edit_file", "help"]);
+      assert.deepEqual(await names(edit, disabledAddress.port), ["device_status", "help"]);
       const insertion = {
         path: input.path,
         text: "!",
@@ -304,10 +295,8 @@ test(
       );
 
       const del = basic + " mcp:files:delete";
-      assert.deepEqual(await names(del), ["device_status", "delete_file"]);
-      assert.deepEqual(await names(del, disabledAddress.port), [
-        "device_status",
-      ]);
+      assert.deepEqual(await names(del), ["device_status", "delete_file", "help"]);
+      assert.deepEqual(await names(del, disabledAddress.port), ["device_status", "help"]);
       const fixture = "delete-fixture.txt";
       await writeFile(join(root, fixture), "temporary fixture");
       const pendingDelete = rpc(del, "tools/call", {
@@ -344,10 +333,8 @@ test(
       });
       await assert.rejects(readFile(join(root, fixture)), { code: "ENOENT" });
       const list = basic + " mcp:files:list";
-      assert.deepEqual(await names(list), ["device_status", "list_files"]);
-      assert.deepEqual(await names(list, disabledAddress.port), [
-        "device_status",
-      ]);
+      assert.deepEqual(await names(list), ["device_status", "list_files", "help"]);
+      assert.deepEqual(await names(list, disabledAddress.port), ["device_status", "help"]);
       await mkdir(join(root, "docs/sub/child"), { recursive: true });
       await writeFile(
         join(root, "docs/sub/example.txt"),
@@ -395,13 +382,8 @@ test(
         expectedList,
       );
       const terminal = basic + " mcp:terminal:shell";
-      assert.deepEqual(await names(terminal), [
-        "device_status",
-        "terminal_shell_command",
-      ]);
-      assert.deepEqual(await names(terminal, disabledAddress.port), [
-        "device_status",
-      ]);
+      assert.deepEqual(await names(terminal), ["device_status", "terminal_shell_command", "help"]);
+      assert.deepEqual(await names(terminal, disabledAddress.port), ["device_status", "help"]);
       const command = "sudo id";
       const pendingTerminal = rpc(terminal, "tools/call", {
         name: "terminal_shell_command",
