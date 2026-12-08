@@ -1,6 +1,11 @@
 import { LARGE_FILE_IO_TIMEOUT_MS } from "../extension/write-file-rules.cjs";
 import { readFileOperation } from "./tools/files/file-device-operation.js";
-import { parseTerminalText } from "../extension/terminal.cjs";
+import {
+  parseTerminalResult,
+  parseTerminalText,
+  TERMINAL_COMMAND_TIMEOUT_MS,
+  type TerminalResult,
+} from "../extension/terminal.cjs";
 import type {
   ListFilesInput,
   ListFilesResult,
@@ -259,24 +264,15 @@ export function createHub(
           async runTerminalLs(account: string, input: unknown) {
             const parsed = parseTerminalText(input);
             if (!parsed) return { error: "invalid_input" } as const;
-            const list = listFilesOperation({ path: "." });
-            return runDeviceOperation<
-              ListFilesResult | { error: "unsupported_command" }
-            >(account, {
-              ...list,
-              name: "terminal_command",
-              input: parsed,
-              parseResult(reply) {
-                if (
-                  reply &&
-                  typeof reply === "object" &&
-                  "error" in reply &&
-                  reply.error === "unsupported_command"
-                )
-                  return { error: "unsupported_command" };
-                return list.parseResult(reply);
+            return runDeviceOperation<TerminalResult>(
+              account,
+              {
+                name: "terminal_shell_command",
+                input: parsed,
+                parseResult: parseTerminalResult,
               },
-            });
+              TERMINAL_COMMAND_TIMEOUT_MS + 5_000,
+            );
           },
         }
       : {}),

@@ -1,5 +1,5 @@
 use super::{bad_input, open_ancestors, parse_path};
-use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
+use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::fs::{DirBuilder, Metadata, OpenOptions};
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;

@@ -9,10 +9,16 @@ export type TerminalResult =
       exitCode: number | null;
       timedOut: boolean;
     }
-  | { error: "unsupported_command" | "spawn_failed" | "timeout" };
+  | {
+      error:
+        | "invalid_input"
+        | "unsupported_command"
+        | "spawn_failed"
+        | "timeout";
+    };
 
-const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
-const DEFAULT_TIMEOUT_MS = 300_000;
+const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
+export const TERMINAL_COMMAND_TIMEOUT_MS = 1000_000;
 
 export function parseTerminalText(raw: unknown) {
   if (
@@ -25,14 +31,40 @@ export function parseTerminalText(raw: unknown) {
   }
 
   const { cmd } = raw as { cmd: unknown };
-  return { cmd };
+  return typeof cmd === "string" ? { cmd } : undefined;
+}
+
+export function parseTerminalResult(raw: unknown): TerminalResult | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const result = raw as Record<string, unknown>;
+  if ("error" in result) {
+    return result.error === "invalid_input" ||
+      result.error === "unsupported_command" ||
+      result.error === "spawn_failed" ||
+      result.error === "timeout"
+      ? { error: result.error }
+      : undefined;
+  }
+  if (
+    typeof result.stdout !== "string" ||
+    typeof result.stderr !== "string" ||
+    (result.exitCode !== null && typeof result.exitCode !== "number") ||
+    typeof result.timedOut !== "boolean"
+  )
+    return undefined;
+  return {
+    stdout: result.stdout,
+    stderr: result.stderr,
+    exitCode: result.exitCode,
+    timedOut: result.timedOut,
+  };
 }
 
 function executeShellCommand(
   cmd: string,
   options: { timeoutMs?: number; cwd?: string } = {},
 ): Promise<TerminalResult> {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs ?? TERMINAL_COMMAND_TIMEOUT_MS;
   const isWindows = process.platform === "win32";
 
   // روی ویندوز cmd.exe، روی یونیکس/مک sh
@@ -129,7 +161,12 @@ export const terminalShellCommandDeviceJob: DeviceJobHandler = {
 
     log("Request received from ChatGPT via the hub");
 
-    const result = await executeShellCommand(job.operation.input as string);
+    const parsed = parseTerminalText(job.operation.input);
+    const result = parsed
+      ? await executeShellCommand(parsed.cmd, {
+          ...(context.workFolder ? { cwd: context.workFolder } : {}),
+        })
+      : { error: "invalid_input" as const };
 
     log(
       "error" in result

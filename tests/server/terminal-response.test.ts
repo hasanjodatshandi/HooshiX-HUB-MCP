@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
 import test from "node:test";
 
 import terminalModule from "../../out/extension/terminal.cjs";
@@ -8,7 +9,7 @@ const handler =
   (terminalModule as any).default ??
   terminalModule;
 
-function makeContext(workFolder: string = "/tmp/work") {
+function makeContext(workFolder: string = tmpdir()) {
   const logs: string[] = [];
   return {
     workFolder,
@@ -28,7 +29,7 @@ test("run() خروجی موفق را به درستی برمی‌گرداند (st
   // که کاملاً بی‌خطر است و دقیقاً رفتار واقعی را می‌سنجد.
   const job = {
     id: "job-success",
-    operation: { input: "echo hello-from-test" },
+    operation: { input: { cmd: "sudo -n echo hello-from-test" } },
   };
 
   const out = await handler.run(job, ctx);
@@ -52,7 +53,7 @@ test("run() کد خروج غیرصفر و stderr را حفظ می‌کند", asy
 
   const job = {
     id: "job-fail",
-    operation: { input: cmd },
+    operation: { input: { cmd } },
   };
 
   const out = await handler.run(job, ctx);
@@ -73,7 +74,7 @@ test("run() خروجی بیش از حد را کوتاه می‌کند (truncatio
 
   const job = {
     id: "job-big",
-    operation: { input: cmd },
+    operation: { input: { cmd } },
   };
 
   const out = await handler.run(job, ctx);
@@ -92,7 +93,7 @@ test("run() نتیجه را داخل result قرار می‌دهد، نه Promis
   const job = {
     id: "job-await-check",
     operation: {
-      input: process.platform === "win32" ? "echo test" : "echo test",
+      input: { cmd: "echo test" },
     },
   };
 
