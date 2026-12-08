@@ -20,7 +20,7 @@ import {
   createConnectionView,
   type ConnectionState,
 } from "./extension/connection-view.cjs";
-import { executeSudoEcho, SUDO_ECHO_COMMAND } from "./extension/terminal.cjs";
+import { executeSudoCommand } from "./extension/terminal.cjs";
 
 const connectionConfig = require("./connection-config.json") as {
   issuer: string;
@@ -129,9 +129,10 @@ function startDeviceJobs(token: string) {
         // Recheck the connection and approved folder before publishing a new file.
         canWrite: () => isCurrent() && workFolder === context.workFolder,
         // A modal approval can take time; recheck before running the privileged command.
-        runSudoEcho: async () =>
+        runSudoCommand: async (command: string) =>
           isCurrent() && workFolder === context.workFolder
-            ? runApprovedSudoEcho(
+            ? runApprovedSudo(
+                command,
                 () => isCurrent() && workFolder === context.workFolder,
               )
             : { error: "sudo_cancelled" },
@@ -315,15 +316,23 @@ function waitForTerminalShellIntegration(
   });
 }
 
-async function runApprovedSudoEcho(
+// Keep the approval prompt on one short line so the request cannot hide text.
+function commandPreview(command: string) {
+  const flat = command.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
+  return flat.length > 300 ? flat.slice(0, 300) + "…" : flat;
+}
+
+async function runApprovedSudo(
+  command: string,
   stillAllowed: () => boolean = localWorkspaceAllowed,
 ) {
   if (!stillAllowed()) return { error: "sudo_cancelled" };
   const approval = await vscode.window.showWarningMessage(
-    `A device request wants to run: ${SUDO_ECHO_COMMAND}`,
+    `A device request wants to run: ${commandPreview(command)}`,
     {
       modal: true,
-      detail: "The command will run in a visible local VS Code terminal.",
+      detail:
+        "The command will run with sudo in a visible local VS Code terminal after you enter your password.",
     },
     "Run command",
   );
@@ -359,7 +368,7 @@ async function runApprovedSudoEcho(
       };
     },
   };
-  return executeSudoEcho(terminal, shellIntegration, () =>
+  return executeSudoCommand(command, terminal, shellIntegration, () =>
     vscode.window.showInputBox({
       title: "sudo authentication",
       prompt: "Enter your sudo password. It stays in this VS Code window.",

@@ -22,7 +22,6 @@ export type TerminalResult =
 export const TERMINAL_MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = TERMINAL_MAX_OUTPUT_BYTES;
 export const TERMINAL_COMMAND_TIMEOUT_MS = 1000_000;
-export const SUDO_ECHO_COMMAND = "sudo echo hello-from-test";
 const SUDO_PROMPT_MARKER = "__HOOSHIX_SUDO_PASSWORD_REQUIRED__";
 
 export interface SudoTerminalInput {
@@ -55,19 +54,34 @@ export function parseTerminalText(raw: unknown) {
   return typeof cmd === "string" ? { cmd } : undefined;
 }
 
-export async function executeSudoEcho(
+/**
+ * Runs the exact requested command through the shell. The sudo prompt is
+ * selected with SUDO_PROMPT so the command text is not rewritten.
+ */
+export function shellCommandFor(command: string) {
+  return process.platform === "win32"
+    ? {
+        executable: process.env.ComSpec || "cmd.exe",
+        args: ["/d", "/s", "/c", command],
+      }
+    : {
+        executable: "/bin/sh",
+        args: [
+          "-c",
+          "export SUDO_PROMPT='" + SUDO_PROMPT_MARKER + "'; " + command,
+        ],
+      };
+}
+
+export async function executeSudoCommand(
+  command: string,
   terminal: SudoTerminalInput,
   integration: SudoShellIntegration,
   requestPassword: () => PromiseLike<string | undefined>,
   timeoutMs = TERMINAL_COMMAND_TIMEOUT_MS,
 ): Promise<TerminalResult> {
-  const execution = integration.executeCommand("sudo", [
-    "-p",
-    SUDO_PROMPT_MARKER,
-    "--",
-    "echo",
-    "hello-from-test",
-  ]);
+  const { executable, args } = shellCommandFor(command);
+  const execution = integration.executeCommand(executable, args);
   let transcript = "";
   let passwordForRedaction: string | undefined;
   let promptsHandled = 0;
@@ -276,11 +290,9 @@ export const terminalShellCommandDeviceJob: DeviceJobHandler = {
     const result = !parsed
       ? { error: "invalid_input" as const }
       : isSudoCommand(parsed.cmd)
-        ? parsed.cmd === SUDO_ECHO_COMMAND
-          ? context.runSudoEcho
-            ? await context.runSudoEcho()
-            : { error: "interactive_terminal_unavailable" as const }
-          : { error: "unsupported_command" as const }
+        ? context.runSudoCommand
+          ? await context.runSudoCommand(parsed.cmd)
+          : { error: "interactive_terminal_unavailable" as const }
         : await executeShellCommand(parsed.cmd, {
             ...(context.workFolder ? { cwd: context.workFolder } : {}),
           });

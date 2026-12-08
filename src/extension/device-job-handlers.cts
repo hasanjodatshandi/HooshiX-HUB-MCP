@@ -21,7 +21,7 @@ export type DeviceJob = {
 export type DeviceJobContext = {
   workFolder: string | undefined;
   log(line: string): void;
-  runSudoEcho?: () => Promise<Record<string, unknown>>;
+  runSudoCommand?: (command: string) => Promise<Record<string, unknown>>;
   canWrite?: () => boolean;
   hasUnsavedChanges?: (path: string) => boolean;
 };

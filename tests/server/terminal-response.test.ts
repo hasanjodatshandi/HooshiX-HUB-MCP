@@ -55,14 +55,22 @@ test("رمز sudo فقط به ترمینال محلی فرستاده و از ن�
   };
   const integration = {
     executeCommand(executable: string, args: string[]) {
-      assert.equal(executable, "sudo");
-      assert.equal(args[0], "-p");
-      promptMarker = args[1]!;
-      assert.deepEqual(args.slice(2), [
-        "--",
-        "echo",
-        "hello-from-test",
-      ]);
+      assert.equal(
+        executable,
+        process.platform === "win32"
+          ? process.env.ComSpec || "cmd.exe"
+          : "/bin/sh",
+      );
+      const script = args.at(-1)!;
+      const marker = /__HOOSHIX_SUDO_PASSWORD_REQUIRED__/.exec(script);
+      assert.ok(marker);
+      promptMarker = marker[0];
+      assert.equal(
+        script,
+        "export SUDO_PROMPT='" +
+          promptMarker +
+          "'; sudo echo hello-from-test",
+      );
       return {
         async *read() {
           yield promptMarker;
@@ -74,7 +82,8 @@ test("رمز sudo فقط به ترمینال محلی فرستاده و از ن�
   };
   const requestPassword = async () => "local-test-password";
 
-  const result = await (terminalModule as any).executeSudoEcho(
+  const result = await (terminalModule as any).executeSudoCommand(
+    "sudo echo hello-from-test",
     terminal,
     integration,
     requestPassword,
@@ -97,7 +106,9 @@ test("لغو ورود رمز، اجرای sudo را با Ctrl+C متوقف می�
   const terminal = { sendText: (text: string) => sent.push(text) };
   const integration = {
     executeCommand(_executable: string, args: string[]) {
-      promptMarker = args[1]!;
+      promptMarker = /__HOOSHIX_SUDO_PASSWORD_REQUIRED__/.exec(
+        args.at(-1)!,
+      )![0];
       return {
         async *read() {
           yield promptMarker;
@@ -107,7 +118,8 @@ test("لغو ورود رمز، اجرای sudo را با Ctrl+C متوقف می�
     },
   };
 
-  const result = await (terminalModule as any).executeSudoEcho(
+  const result = await (terminalModule as any).executeSudoCommand(
+    "sudo echo hello-from-test",
     terminal,
     integration,
     async () => undefined,
@@ -116,6 +128,58 @@ test("لغو ورود رمز، اجرای sudo را با Ctrl+C متوقف می�
 
   assert.deepEqual(result, { error: "sudo_cancelled" });
   assert.deepEqual(sent, ["\u0003"]);
+});
+
+test("هر فرمان sudo با متن خودش اجرا می‌شود، نه یک فرمان نمونه", async () => {
+  let script = "";
+  const integration = {
+    executeCommand(_executable: string, args: string[]) {
+      script = args.at(-1)!;
+      return {
+        async *read() {},
+        exitCode: Promise.resolve(0),
+      };
+    },
+  };
+  const result = await (terminalModule as any).executeSudoCommand(
+    "sudo systemctl restart nginx",
+    { sendText() {} },
+    integration,
+    async () => "fixture-password",
+    500,
+  );
+  assert.equal(
+    script,
+    "export SUDO_PROMPT='__HOOSHIX_SUDO_PASSWORD_REQUIRED__'; sudo systemctl restart nginx",
+  );
+  assert.equal("error" in result, false);
+});
+
+test("run() هر فرمان sudo را بدون تغییر به مسیر تأییدشده می‌فرستد", async () => {
+  const commands: string[] = [];
+  const out = await handler.run(
+    { id: "job-sudo", operation: { input: { cmd: "sudo id" } } },
+    {
+      ...makeContext(),
+      runSudoCommand: async (command: string) => {
+        commands.push(command);
+        return {
+          stdout: "uid=0(root)\n",
+          stderr: "",
+          exitCode: 0,
+          timedOut: false,
+        };
+      },
+    },
+  );
+  assert.ok(out);
+  assert.deepEqual(commands, ["sudo id"]);
+  assert.deepEqual(out.result, {
+    stdout: "uid=0(root)\n",
+    stderr: "",
+    exitCode: 0,
+    timedOut: false,
+  });
 });
 
 test("run() کد خروج غیرصفر و stderr را حفظ می‌کند", async () => {
