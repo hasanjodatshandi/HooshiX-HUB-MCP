@@ -18,12 +18,12 @@ test("MCP writes require scope and feature flag and route only to the enrolled d
   const issuer = "https://issuer.example.test";
   const resource = "https://hub.example.test/mcp";
   const hub = createHub({ alice: "fixture-a", bob: "fixture-b" }, {
-    enableFileWrites: true, enableFileEdits: true, jobStore: openDeviceJobStore(dbPath),
+    enableFileWrites: true, enableFileEdits: true, enableFileDeletes: true, jobStore: openDeviceJobStore(dbPath),
     verifyPairToken: async name => name === "fixture-a" ? "alice" : name === "fixture-b" ? "bob" : null,
   });
   const origin = await hub.listen();
   const options = { issuer, resource, allowedSubjects: ["alice", "bob"], resolveKey: async () => keys.publicKey, services: { hub } };
-  const enabled = createMcpServer({ ...options, enableFileWrites: true, enableFileEdits: true }).listen(0, "127.0.0.1");
+  const enabled = createMcpServer({ ...options, enableFileWrites: true, enableFileEdits: true, enableFileDeletes: true }).listen(0, "127.0.0.1");
   const disabled = createMcpServer({ ...options, enableFileReads: true }).listen(0, "127.0.0.1");
   try {
     await Promise.all([once(enabled, "listening"), once(disabled, "listening")]);
@@ -131,6 +131,23 @@ test("MCP writes require scope and feature flag and route only to the enrolled d
     await checkEdit({ at: "position", line: 5, column: 1 }, "?", { error: "invalid_position" }, finalText);
 
 
+    const del = basic + " mcp:files:delete";
+    assert.deepEqual(await names(del), ["device_status", "delete_file"]);
+    assert.deepEqual(await names(del, disabledAddress.port), ["device_status"]);
+    const fixture = "delete-fixture.txt";
+    await writeFile(join(root, fixture), "temporary fixture");
+    const pendingDelete = rpc(del, "tools/call", { name: "delete_file", arguments: { path: fixture } });
+    const { job: deleteJob } = await (await post("/jobs/next", alice)).json();
+    assert.equal(deleteJob.operation.name, "delete_file");
+    assert.equal(deleteJob.operation.input.path, fixture);
+    assert.ok(deleteJob.operation.input.expiresAt > Date.now());
+    assert.equal((await post("/jobs/result", bob, { id: deleteJob.id, deleted: true })).status, 404);
+    const deletion = await handlers.executeDeviceJob(deleteJob, { workFolder: root, canWrite: () => true, log() {} });
+    assert.ok(deletion);
+    assert.deepEqual(deletion.result, { deleted: true });
+    assert.equal((await post("/jobs/result", alice, { id: deleteJob.id, ...deletion.result })).status, 200);
+    assert.deepEqual((await pendingDelete).result.structuredContent, { deleted: true });
+    await assert.rejects(readFile(join(root, fixture)), { code: "ENOENT" });
     const transfer = (args: object) => rpc(write, "tools/call", { name: "write_file_transfer", arguments: args });
     const chunks = ["a".repeat(4096), "متن"];
     const total = chunks.reduce((n, text) => n + Buffer.byteLength(text), 0);

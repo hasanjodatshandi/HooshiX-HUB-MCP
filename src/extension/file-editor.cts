@@ -1,3 +1,4 @@
+import { mutateViaNativeHelper } from "./native-file-mutation-bridge.cjs";
 import { formatJobLog } from "./job-log.cjs";
 import {
   closeSync,
@@ -201,6 +202,39 @@ export function editApprovedFile(
   }
 }
 
+async function editApprovedFileOnDevice(
+  root: string,
+  raw: unknown,
+  canWrite: () => boolean,
+  dirty: (path: string) => boolean = () => false,
+): Promise<EditFileResult> {
+  if (process.platform !== "darwin" && process.platform !== "win32")
+    return editApprovedFile(root, raw, canWrite, dirty);
+  const input = parseEditFileInput(raw);
+  if (!input) return { error: "invalid_input" };
+  let denied: EditFileResult | undefined;
+  const status = await mutateViaNativeHelper({
+    mode: "edit", root, input, canWrite, deadline: Date.now() + 15_000,
+    prepare(snapshot, path) {
+      if (dirty(path)) { denied = { error: "file_has_unsaved_changes" }; return; }
+      const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(snapshot);
+      if (!parseWriteFileInput({ path: input.path, text }, MAX_EDIT_FILE_BYTES)) return;
+      const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+      const result = insertAtPosition(text.slice(bom.length), input.text, input.position);
+      if ("error" in result) { denied = result; return; }
+      const updated = bom + result.text;
+      if (!parseWriteFileInput({ path: input.path, text: updated }, MAX_EDIT_FILE_BYTES)) {
+        denied = { error: "invalid_input" }; return;
+      }
+      return Buffer.from(updated);
+    },
+  });
+  return denied ?? (status === "EDITED"
+    ? { edited: true, bytesInserted: input.bytes }
+    : { error: status === "CHANGED" ? "file_changed" :
+        status === "INVALID" ? "invalid_input" : "file_unavailable" });
+}
+
 export const editFileDeviceJob: DeviceJobHandler = {
   name: "edit_file",
   enabled: ({ workFolder }) => !!workFolder,
@@ -211,7 +245,7 @@ export const editFileDeviceJob: DeviceJobHandler = {
     const path = parseWriteFileInput({ path: rawPath, text: "" })?.path ?? "[invalid path]";
     const started = Date.now();
     context.log(formatJobLog("edit_file", "Request received from ChatGPT via the hub", job.id, "file", path));
-    const result = editApprovedFile(
+    const result = await editApprovedFileOnDevice(
       context.workFolder,
       job.operation.input,
       context.canWrite ?? (() => false),

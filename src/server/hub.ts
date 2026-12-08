@@ -1,5 +1,6 @@
 import { LARGE_FILE_IO_TIMEOUT_MS } from "../extension/write-file-rules.cjs";
 import { readFileOperation } from "./tools/files/file-device-operation.js";
+import { deleteFileOperation } from "./tools/files/delete-file-operation.js";
 import { editFileOperation } from "./tools/files/edit-file-operation.js";
 import type { EditFileInput } from "../extension/edit-file-rules.cjs";
 import { writeFileOperation, type TransferredWriteSource } from "./tools/files/write-file-operation.js";
@@ -15,6 +16,7 @@ type HubOptions = {
   enableFileReads?: boolean;
   enableFileWrites?: boolean;
   enableFileEdits?: boolean;
+  enableFileDeletes?: boolean;
   jobStore?: DeviceJobStore;
   heartbeatTtl?: number;
   freshStatusMs?: number;
@@ -55,6 +57,7 @@ export function createHub(
     enableFileReads = false,
     enableFileWrites = false,
     enableFileEdits = false,
+    enableFileDeletes = false,
     jobStore,
     heartbeatTtl = 18000,
     freshStatusMs = 6500,
@@ -85,7 +88,7 @@ export function createHub(
   }
   const counts = { ...initialCounters };
   const jobs =
-    enableFileReads || enableFileWrites || enableFileEdits
+    enableFileReads || enableFileWrites || enableFileEdits || enableFileDeletes
       ? createDeviceJobs(now, jobStore)
       : undefined;
   function activeDevice(account: string) {
@@ -212,6 +215,13 @@ export function createHub(
       ? {
           editDeviceFile(account: string, input: EditFileInput) {
             return runDeviceOperation(account, editFileOperation(input));
+          },
+        }
+      : {}),
+    ...(enableFileDeletes
+      ? {
+          deleteDeviceFile(account: string, path: string) {
+            return runDeviceOperation(account, deleteFileOperation(path, now() + 30_000), 40_000);
           },
         }
       : {}),

@@ -1,3 +1,5 @@
+mod mutation;
+
 use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::{
     ambient_authority,
@@ -146,6 +148,41 @@ fn create(
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let mut out = io::stdout().lock();
+    if let [mode, root, path, stage, deadline] = args.as_slice() {
+        let status = match (
+            mode.to_str(),
+            path.to_str(),
+            stage.to_str(),
+            deadline.to_str(),
+        ) {
+            (Some(mode), Some(path), Some(stage), Some(deadline)) => deadline
+                .parse::<u128>()
+                .map_err(|_| bad_input())
+                .and_then(|deadline| {
+                    mutation::run(
+                        mode,
+                        Path::new(root),
+                        path,
+                        stage,
+                        deadline,
+                        &mut io::stdin().lock(),
+                        &mut out,
+                    )
+                }),
+            _ => Err(bad_input()),
+        };
+        let _ = writeln!(
+            out,
+            "{}",
+            match status {
+                Ok(status) => status,
+                Err(e) if e.kind() == io::ErrorKind::InvalidInput => "INVALID",
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => "CHANGED",
+                _ => "UNAVAILABLE",
+            }
+        );
+        return;
+    }
     let outcome = match args.as_slice() {
         [root, path, stage] => match (path.to_str(), stage.to_str()) {
             (Some(path), Some(stage)) => create(

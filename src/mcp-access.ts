@@ -10,10 +10,12 @@ export interface McpAccessOptions {
   enableFileReads?: boolean;
   enableFileWrites?: boolean;
   enableFileEdits?: boolean;
+  enableFileDeletes?: boolean;
 }
 export const MCP_STATUS_SCOPE = "mcp:status:read";
 export const MCP_FILES_READ_SCOPE = "mcp:files:read";
 export const MCP_FILES_WRITE_SCOPE = "mcp:files:write";
+export const MCP_FILES_DELETE_SCOPE = "mcp:files:delete";
 export const MCP_FILES_EDIT_SCOPE = "mcp:files:edit";
 /**
  * Requires a valid HTTPS URL with no username, password, query, or fragment.
@@ -65,6 +67,7 @@ export function createMcpAccess(options: McpAccessOptions) {
       ...(options.enableFileReads ? [MCP_FILES_READ_SCOPE] : []),
       ...(options.enableFileWrites ? [MCP_FILES_WRITE_SCOPE] : []),
       ...(options.enableFileEdits ? [MCP_FILES_EDIT_SCOPE] : []),
+      ...(options.enableFileDeletes ? [MCP_FILES_DELETE_SCOPE] : []),
     ]),
   });
   const challenge = (
