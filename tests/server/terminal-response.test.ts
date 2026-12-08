@@ -29,7 +29,7 @@ test("run() خروجی موفق را به درستی برمی‌گرداند (st
   // که کاملاً بی‌خطر است و دقیقاً رفتار واقعی را می‌سنجد.
   const job = {
     id: "job-success",
-    operation: { input: { cmd: "sudo -n echo hello-from-test" } },
+    operation: { input: { cmd: "echo hello-from-test" } },
   };
 
   const out = await handler.run(job, ctx);
@@ -41,6 +41,79 @@ test("run() خروجی موفق را به درستی برمی‌گرداند (st
   assert.equal(out.result.timedOut, false);
   assert.match(out.result.stdout, /hello-from-test/);
   assert.equal(out.result.stderr, "");
+});
+
+test("رمز sudo فقط به ترمینال محلی فرستاده و از نتیجه حذف می‌شود", async () => {
+  const sent: string[] = [];
+  let promptMarker = "";
+  const terminal = {
+    sendText(text: string) {
+      sent.push(text);
+    },
+  };
+  const integration = {
+    executeCommand(executable: string, args: string[]) {
+      assert.equal(executable, "sudo");
+      assert.equal(args[0], "-p");
+      promptMarker = args[1]!;
+      assert.deepEqual(args.slice(2), [
+        "--",
+        "echo",
+        "hello-from-test",
+      ]);
+      return {
+        async *read() {
+          yield promptMarker;
+          yield "local-test-password\\nhello-from-test\\n";
+        },
+        exitCode: Promise.resolve(0),
+      };
+    },
+  };
+  const requestPassword = async () => "local-test-password";
+
+  const result = await (terminalModule as any).executeSudoEcho(
+    terminal,
+    integration,
+    requestPassword,
+    500,
+  );
+
+  assert.deepEqual(sent, ["local-test-password"]);
+  assert.deepEqual(result, {
+    stdout: "[redacted]\\nhello-from-test\\n",
+    stderr: "",
+    exitCode: 0,
+    timedOut: false,
+  });
+  assert.equal(JSON.stringify(result).includes("local-test-password"), false);
+});
+
+test("لغو ورود رمز، اجرای sudo را با Ctrl+C متوقف می‌کند", async () => {
+  const sent: string[] = [];
+  let promptMarker = "";
+  const terminal = { sendText: (text: string) => sent.push(text) };
+  const integration = {
+    executeCommand(_executable: string, args: string[]) {
+      promptMarker = args[1]!;
+      return {
+        async *read() {
+          yield promptMarker;
+        },
+        exitCode: Promise.resolve(130),
+      };
+    },
+  };
+
+  const result = await (terminalModule as any).executeSudoEcho(
+    terminal,
+    integration,
+    async () => undefined,
+    500,
+  );
+
+  assert.deepEqual(result, { error: "sudo_cancelled" });
+  assert.deepEqual(sent, ["\u0003"]);
 });
 
 test("run() کد خروج غیرصفر و stderr را حفظ می‌کند", async () => {
@@ -66,11 +139,11 @@ test("run() کد خروج غیرصفر و stderr را حفظ می‌کند", asy
 
 test("run() خروجی بیش از حد را کوتاه می‌کند (truncation)", async () => {
   const ctx = makeContext();
-  // 4 مگابایت + کمی بیشتر برای تست کوتاه‌سازی
+  const outputSize = 10 * 1024 * 1024 + 1;
   const cmd =
     process.platform === "win32"
-      ? 'powershell -Command "\\"x\\" * 4194305"'
-      : "python3 -c \"print('x' * 4194305)\"";
+      ? `powershell -Command "\\"x\\" * ${outputSize}"`
+      : `python3 -c "print('x' * ${outputSize})"`;
 
   const job = {
     id: "job-big",

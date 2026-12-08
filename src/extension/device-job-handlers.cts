@@ -9,7 +9,10 @@ import { listFilesDeviceJob } from "./directory-lister.cjs";
 import { deleteFileDeviceJob } from "./file-deleter.cjs";
 import { editFileDeviceJob } from "./file-editor.cjs";
 import { readFileDeviceJob } from "./file-reader.cjs";
-import { writeFileDeviceJob, writeTransferredFileDeviceJob } from "./file-writer.cjs";
+import {
+  writeFileDeviceJob,
+  writeTransferredFileDeviceJob,
+} from "./file-writer.cjs";
 
 export type DeviceJob = {
   id: string;
@@ -18,6 +21,7 @@ export type DeviceJob = {
 export type DeviceJobContext = {
   workFolder: string | undefined;
   log(line: string): void;
+  runSudoEcho?: () => Promise<Record<string, unknown>>;
   canWrite?: () => boolean;
   hasUnsavedChanges?: (path: string) => boolean;
 };

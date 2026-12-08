@@ -20,6 +20,7 @@ import {
   createConnectionView,
   type ConnectionState,
 } from "./extension/connection-view.cjs";
+import { executeSudoEcho, SUDO_ECHO_COMMAND } from "./extension/terminal.cjs";
 
 const connectionConfig = require("./connection-config.json") as {
   issuer: string;
@@ -127,9 +128,13 @@ function startDeviceJobs(token: string) {
         ...context,
         // Recheck the connection and approved folder before publishing a new file.
         canWrite: () => isCurrent() && workFolder === context.workFolder,
-        hasUnsavedChanges: (path) => vscode.workspace.textDocuments.some(
-          (doc) => doc.uri.scheme === "file" && doc.uri.fsPath === path && doc.isDirty,
-        ),
+        hasUnsavedChanges: (path) =>
+          vscode.workspace.textDocuments.some(
+            (doc) =>
+              doc.uri.scheme === "file" &&
+              doc.uri.fsPath === path &&
+              doc.isDirty,
+          ),
       });
       if (!execution) return;
       if (!isCurrent()) {
@@ -274,6 +279,84 @@ async function pairInBrowser(signal: AbortSignal) {
 
 function localWorkspaceAllowed() {
   return !vscode.env.remoteName && vscode.workspace.isTrusted;
+}
+
+function waitForTerminalShellIntegration(
+  terminal: vscode.Terminal,
+  timeoutMs = 10_000,
+): Promise<vscode.TerminalShellIntegration | undefined> {
+  if (terminal.shellIntegration)
+    return Promise.resolve(terminal.shellIntegration);
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let subscription: vscode.Disposable | undefined;
+    const finish = (integration?: vscode.TerminalShellIntegration) => {
+      if (timer) clearTimeout(timer);
+      subscription?.dispose();
+      resolve(integration);
+    };
+    subscription = vscode.window.onDidChangeTerminalShellIntegration(
+      (event) => {
+        if (event.terminal === terminal) finish(event.shellIntegration);
+      },
+    );
+    if (terminal.shellIntegration) {
+      finish(terminal.shellIntegration);
+      return;
+    }
+    timer = setTimeout(() => finish(), timeoutMs);
+  });
+}
+
+async function runApprovedSudoEcho() {
+  if (!localWorkspaceAllowed()) return { error: "sudo_cancelled" };
+  const approval = await vscode.window.showWarningMessage(
+    `A device request wants to run: ${SUDO_ECHO_COMMAND}`,
+    {
+      modal: true,
+      detail: "The command will run in a visible local VS Code terminal.",
+    },
+    "Run command",
+  );
+  if (approval !== "Run command") return { error: "sudo_cancelled" };
+
+  const terminal = vscode.window.createTerminal({
+    name: "HooshiX sudo command",
+    ...(workFolder ? { cwd: workFolder } : {}),
+  });
+  terminal.show();
+  const integration = await waitForTerminalShellIntegration(terminal);
+  if (!integration) {
+    terminal.dispose();
+    return { error: "interactive_terminal_unavailable" };
+  }
+  const shellIntegration = {
+    executeCommand(executable: string, args: string[]) {
+      const execution = integration.executeCommand(executable, args);
+      let subscription: vscode.Disposable | undefined;
+      const exitCode = new Promise<number | undefined>((resolve) => {
+        subscription = vscode.window.onDidEndTerminalShellExecution((event) => {
+          if (event.terminal !== terminal || event.execution !== execution)
+            return;
+          subscription?.dispose();
+          resolve(event.exitCode);
+        });
+      });
+      return {
+        read: () => execution.read(),
+        exitCode,
+        dispose: () => subscription?.dispose(),
+      };
+    },
+  };
+  return executeSudoEcho(terminal, shellIntegration, () =>
+    vscode.window.showInputBox({
+      title: "sudo authentication",
+      prompt: "Enter your sudo password. It stays in this VS Code window.",
+      password: true,
+      ignoreFocusOut: true,
+    }),
+  );
 }
 
 /**

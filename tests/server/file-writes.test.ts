@@ -402,7 +402,16 @@ test(
       assert.deepEqual(await names(terminal, disabledAddress.port), [
         "device_status",
       ]);
-      const command = "echo hub-terminal-test";
+      const forbiddenSudo = await rpc(terminal, "tools/call", {
+        name: "terminal_shell_command",
+        arguments: { cmd: "sudo id" },
+      });
+      assert.equal(forbiddenSudo.result.isError, true);
+      assert.equal(
+        forbiddenSudo.result.content[0].text,
+        "unsupported_command",
+      );
+      const command = "sudo echo hello-from-test";
       const pendingTerminal = rpc(terminal, "tools/call", {
         name: "terminal_shell_command",
         arguments: { cmd: command },
@@ -414,17 +423,28 @@ test(
         name: "terminal_shell_command",
         input: { cmd: command },
       });
+      let sudoPromptRequests = 0;
       const terminalResult = await handlers.executeDeviceJob(terminalJob, {
         workFolder: root,
         canWrite: () => true,
         log() {},
+        runSudoEcho: async () => {
+          sudoPromptRequests++;
+          return {
+            stdout: "hello-from-test\n",
+            stderr: "",
+            exitCode: 0,
+            timedOut: false,
+          };
+        },
       });
+      assert.equal(sudoPromptRequests, 1);
       assert.ok(
         terminalResult &&
           "stdout" in terminalResult.result &&
           typeof terminalResult.result.stdout === "string",
       );
-      assert.match(terminalResult.result.stdout, /hub-terminal-test/);
+      assert.match(terminalResult.result.stdout, /hello-from-test/);
       assert.equal(
         (
           await post("/jobs/result", alice, {

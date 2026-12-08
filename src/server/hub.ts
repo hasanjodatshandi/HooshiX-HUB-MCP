@@ -3,6 +3,8 @@ import { readFileOperation } from "./tools/files/file-device-operation.js";
 import {
   parseTerminalResult,
   parseTerminalText,
+  isSudoCommand,
+  SUDO_ECHO_COMMAND,
   TERMINAL_COMMAND_TIMEOUT_MS,
   type TerminalResult,
 } from "../extension/terminal.cjs";
@@ -264,6 +266,8 @@ export function createHub(
           async runTerminalLs(account: string, input: unknown) {
             const parsed = parseTerminalText(input);
             if (!parsed) return { error: "invalid_input" } as const;
+            if (isSudoCommand(parsed.cmd) && parsed.cmd !== SUDO_ECHO_COMMAND)
+              return { error: "unsupported_command" } as const;
             return runDeviceOperation<TerminalResult>(
               account,
               {

@@ -13,12 +13,32 @@ export type TerminalResult =
       error:
         | "invalid_input"
         | "unsupported_command"
+        | "sudo_cancelled"
+        | "interactive_terminal_unavailable"
         | "spawn_failed"
         | "timeout";
     };
 
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 export const TERMINAL_COMMAND_TIMEOUT_MS = 1000_000;
+export const SUDO_ECHO_COMMAND = "sudo echo hello-from-test";
+const SUDO_PROMPT_MARKER = "__HOOSHIX_SUDO_PASSWORD_REQUIRED__";
+
+export interface SudoTerminalInput {
+  sendText(text: string, addNewLine?: boolean): void;
+}
+
+export interface SudoShellExecution {
+  read(): AsyncIterable<string>;
+  exitCode: PromiseLike<number | undefined>;
+  dispose?(): void;
+}
+
+export interface SudoShellIntegration {
+  executeCommand(executable: string, args: string[]): SudoShellExecution;
+}
+
+export const isSudoCommand = (command: string) => /\bsudo\b/i.test(command);
 
 export function parseTerminalText(raw: unknown) {
   if (
@@ -34,15 +54,105 @@ export function parseTerminalText(raw: unknown) {
   return typeof cmd === "string" ? { cmd } : undefined;
 }
 
+export async function executeSudoEcho(
+  terminal: SudoTerminalInput,
+  integration: SudoShellIntegration,
+  requestPassword: () => PromiseLike<string | undefined>,
+  timeoutMs = TERMINAL_COMMAND_TIMEOUT_MS,
+): Promise<TerminalResult> {
+  const execution = integration.executeCommand("sudo", [
+    "-p",
+    SUDO_PROMPT_MARKER,
+    "--",
+    "echo",
+    "hello-from-test",
+  ]);
+  let transcript = "";
+  let passwordForRedaction: string | undefined;
+  let promptsHandled = 0;
+  let cancelled = false;
+  const outputTask = (async () => {
+    for await (const chunk of execution.read()) {
+      transcript += chunk;
+      const promptCount = transcript.split(SUDO_PROMPT_MARKER).length - 1;
+      while (promptsHandled < promptCount) {
+        promptsHandled++;
+        if (promptsHandled > 3) {
+          cancelled = true;
+          terminal.sendText("\u0003", false);
+          break;
+        }
+        let password: string | undefined;
+        try {
+          password = await requestPassword();
+        } catch {
+          password = undefined;
+        }
+        if (password === undefined) {
+          cancelled = true;
+          terminal.sendText("\u0003", false);
+          break;
+        }
+        passwordForRedaction = password;
+        terminal.sendText(password, true);
+        password = undefined;
+      }
+    }
+  })();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = Symbol("timed out");
+  const exitCode = await Promise.race([
+    Promise.resolve(execution.exitCode),
+    new Promise<typeof timedOut>((resolve) => {
+      timeout = setTimeout(() => {
+        terminal.sendText("\u0003", false);
+        resolve(timedOut);
+      }, timeoutMs);
+    }),
+  ]);
+  if (timeout) clearTimeout(timeout);
+  if (exitCode === timedOut) {
+    execution.dispose?.();
+    void outputTask.catch(() => undefined);
+    return { error: "timeout" };
+  }
+  try {
+    await outputTask;
+  } catch {
+    return { error: "spawn_failed" };
+  }
+  if (cancelled) return { error: "sudo_cancelled" };
+  const stdout = transcript
+    .split(SUDO_PROMPT_MARKER)
+    .join("")
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\u009b[0-?]*[ -/]*[@-~]/g, "");
+  return {
+    stdout: passwordForRedaction
+      ? stdout.split(passwordForRedaction).join("[redacted]")
+      : stdout,
+    stderr: "",
+    exitCode: typeof exitCode === "number" ? exitCode : null,
+    timedOut: false,
+  };
+}
+
 export function parseTerminalResult(raw: unknown): TerminalResult | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const result = raw as Record<string, unknown>;
   if ("error" in result) {
     return result.error === "invalid_input" ||
       result.error === "unsupported_command" ||
+      result.error === "sudo_cancelled" ||
+      result.error === "interactive_terminal_unavailable" ||
       result.error === "spawn_failed" ||
       result.error === "timeout"
-      ? { error: result.error }
+      ? {
+          error: result.error as Extract<
+            TerminalResult,
+            { error: string }
+          >["error"],
+        }
       : undefined;
   }
   if (
@@ -162,11 +272,17 @@ export const terminalShellCommandDeviceJob: DeviceJobHandler = {
     log("Request received from ChatGPT via the hub");
 
     const parsed = parseTerminalText(job.operation.input);
-    const result = parsed
-      ? await executeShellCommand(parsed.cmd, {
-          ...(context.workFolder ? { cwd: context.workFolder } : {}),
-        })
-      : { error: "invalid_input" as const };
+    const result = !parsed
+      ? { error: "invalid_input" as const }
+      : isSudoCommand(parsed.cmd)
+        ? parsed.cmd === SUDO_ECHO_COMMAND
+          ? context.runSudoEcho
+            ? await context.runSudoEcho()
+            : { error: "interactive_terminal_unavailable" as const }
+          : { error: "unsupported_command" as const }
+        : await executeShellCommand(parsed.cmd, {
+            ...(context.workFolder ? { cwd: context.workFolder } : {}),
+          });
 
     log(
       "error" in result
