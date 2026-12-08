@@ -258,7 +258,12 @@ test("help matches the MCP tool list and explains only the allowed inputs", asyn
       assert.deepEqual(result.tools.map((x: { name: string }) => x.name), actual.map((x: { name: string }) => x.name));
       assert.ok(result.tools.every((t: { inputSchema?: unknown }) => t.inputSchema));
     }
-    const options = (await call(owner, {})).result.structuredContent.goals;
+    const overview = (await call(owner, {})).result.structuredContent;
+    const options = overview.goals;
+    const modeRules = overview.rules.join(" ");
+    assert.match(modeRules, /Select Project Folder/);
+    assert.match(modeRules, /Plan to decide what to do.*Design to decide how to do it/);
+    assert.match(modeRules, /Plan and Design.*do not grant access.*Execute.*approved folder/);
     assert.deepEqual(options.map((x: { goal: string }) => x.goal), ["create", "resume", "plan", "memory", "files"]);
     const memoryGuide = (await call(readonly, { goal: "memory" })).result.structuredContent;
     assert.equal(memoryGuide.workflow.goal, "memory");

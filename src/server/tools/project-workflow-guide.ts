@@ -69,7 +69,7 @@ const definitions: Record<ProjectGoal, Workflow> = {
         when: "A decision, blocker, or resume point needs to be saved",
         tools: ["checkpoint_save"],
         guidance:
-          "Save a short summary and next action, not the full conversation. Correct a previous decision or next step by appending a new checkpoint; the old record is not edited or deleted. Planning or design does not authorize file changes.",
+          "Save a short summary and next action, not the full conversation. Correct a previous decision or next step by appending a new checkpoint; the old record is not edited or deleted. Choose Plan to organize tasks and Design to capture how the work should be done. Neither mode grants access through project file tools.",
       },
     ],
   },
@@ -119,7 +119,7 @@ const definitions: Record<ProjectGoal, Workflow> = {
         when: "The path is unknown or the user requests file content",
         tools: ["project_list_files", "project_read_file"],
         guidance:
-          "Use relative paths, the same project ID, and the approved Execute folder. Do not substitute generic device tools if access fails.",
+          "The user must first choose Execute for this project in VS Code via HooshiX: Select Project Folder. Use the same project ID and relative paths inside its approved folder. Do not substitute generic device tools if access fails.",
       },
       {
         when: "The user requests a file change",

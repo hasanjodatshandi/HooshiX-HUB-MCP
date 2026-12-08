@@ -142,6 +142,8 @@ const guides: Record<string, Guide> = {
 };
 
 const rules = [
+  "Choose the mode per project in VS Code via HooshiX: Select Project Folder. Choose Plan to decide what to do and record tasks; choose Design to decide how to do it and record technical decisions.",
+  "Plan and Design both support project metadata on the Hub but do not grant access through project file tools. Choose Execute to work with files inside that project’s approved folder, subject to the connection’s tool permissions and any required local confirmations.",
   "Pick the shortest workflow that matches the user’s goal. These are conditional choices, not steps to run for every request.",
   "This guide describes only tools available to the current authenticated connection. Help neither grants access nor runs operations.",
   "Examples use placeholders. Resolve the real project and revision before changes; never invent IDs, files, or credentials.",
