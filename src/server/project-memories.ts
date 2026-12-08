@@ -43,6 +43,11 @@ export function projectMemories(
   const get =
     db.prepare(`SELECT id, title, content, created_at AS createdAt, updated_at AS updatedAt
     FROM project_memories WHERE owner = ? AND project_id = ? AND id = ?`);
+  // Read the note and its optimistic save revision from the same database snapshot.
+  const getVersioned = db.prepare(`SELECT m.id, m.title, m.content,
+    m.created_at AS createdAt, m.updated_at AS updatedAt, p.revision
+    FROM project_memories m JOIN projects p ON p.owner = m.owner AND p.id = m.project_id
+    WHERE m.owner = ? AND m.project_id = ? AND m.id = ?`);
   const page =
     db.prepare(`SELECT id, title, created_at AS createdAt, updated_at AS updatedAt
     FROM project_memories WHERE owner = ? AND project_id = ? AND id > ? ORDER BY id LIMIT 26`);
@@ -59,6 +64,11 @@ export function projectMemories(
   return {
     get(owner: string, projectId: string, memoryId: string) {
       return get.get(owner, projectId, memoryId) as Memory | undefined;
+    },
+    getVersioned(owner: string, projectId: string, memoryId: string) {
+      return getVersioned.get(owner, projectId, memoryId) as
+        | (Memory & { revision: number })
+        | undefined;
     },
     list(owner: string, projectId: string, cursor = "") {
       if (!owns.get(owner, projectId)) return { kind: "not_found" } as const;

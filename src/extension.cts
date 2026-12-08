@@ -650,7 +650,11 @@ export async function activate(context: vscode.ExtensionContext) {
     workFolder = root;
     if (deviceToken) startDeviceJobs(deviceToken);
   }
-  view = createConnectionView(() => state);
+  view = createConnectionView(
+    () => state,
+    () => deviceToken,
+    device,
+  );
   context.subscriptions.push(
     output,
     view,

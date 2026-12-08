@@ -42,6 +42,7 @@ type HubOptions = {
   bindProjectFolder?: import("./project-device-binding.js").BindDeviceProject;
   confirmProjectFolder?: import("./project-device-binding.js").BindDeviceProject;
   listDeviceProjects?: import("./project-device-binding.js").ListDeviceProjects;
+  deviceProjectMemories?: import("./project-device-binding.js").DeviceProjectMemories;
   heartbeatTtl?: number;
   freshStatusMs?: number;
   verifyPairToken?: (token: string) => Promise<string | null>;
@@ -90,6 +91,7 @@ export function createHub(
     bindProjectFolder,
     confirmProjectFolder,
     listDeviceProjects,
+    deviceProjectMemories,
     projectExecution,
     skipProjectFileConfirmation = false,
     heartbeatTtl = 18000,
@@ -187,6 +189,7 @@ export function createHub(
       ...(bindProjectFolder ? { bindProjectFolder } : {}),
       ...(confirmProjectFolder ? { confirmProjectFolder } : {}),
       ...(listDeviceProjects ? { listDeviceProjects } : {}),
+      ...(deviceProjectMemories ? { deviceProjectMemories } : {}),
       canAccess,
       members,
       devices,

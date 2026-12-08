@@ -11,6 +11,24 @@ export class DeviceRequestError extends Error {
   }
 }
 
+const itemId = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const isItemId = (value: unknown): value is string =>
+  typeof value === "string" && itemId.test(value);
+function parseMemoryHeader(value: unknown): { id: string; title: string } {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("id" in value) ||
+    !isItemId(value.id) ||
+    !("title" in value) ||
+    typeof value.title !== "string" ||
+    value.title.length < 1 ||
+    value.title.length > 240
+  )
+    throw new Error("Invalid project memory.");
+  return { id: value.id, title: value.title };
+}
+
 export function createDeviceClient(origin: string, identityIssuer: string) {
   const url = new URL(origin);
   if (
@@ -74,6 +92,10 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
         job?: unknown;
         ok?: unknown;
         projects?: unknown;
+        memories?: unknown;
+        memory?: unknown;
+        revision?: unknown;
+        id?: unknown;
         nextCursor?: unknown;
       };
     } finally {
@@ -108,11 +130,20 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
         throw error;
       }
     },
-    async listFolderProjects(token: string, cursor?: string) {
-      const page = await send("/project-folders/bind", token, {
-        action: "list",
-        ...(cursor ? { cursor } : {}),
-      });
+    async listFolderProjects(
+      token: string,
+      cursor?: string,
+      signal?: AbortSignal,
+    ) {
+      const page = await send(
+        "/project-folders/bind",
+        token,
+        {
+          action: "list",
+          ...(cursor ? { cursor } : {}),
+        },
+        signal,
+      );
       const id = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
       if (
         !page ||
@@ -142,6 +173,91 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
       if (page.nextCursor !== null && page.nextCursor !== projects.at(-1)?.id)
         throw new Error("Invalid next project page.");
       return { projects, nextCursor: page.nextCursor };
+    },
+    async listProjectMemories(
+      token: string,
+      projectId: string,
+      cursor?: string,
+      signal?: AbortSignal,
+    ) {
+      const page = await send(
+        "/project-folders/bind",
+        token,
+        {
+          action: "list_memories",
+          projectId,
+          ...(cursor ? { cursor } : {}),
+        },
+        signal,
+      );
+      if (!Array.isArray(page?.memories) || page.memories.length > 25)
+        throw new Error("Invalid project memory list.");
+      const memories = page.memories.map(parseMemoryHeader);
+      if (
+        page.nextCursor !== null &&
+        (!isItemId(page.nextCursor) ||
+          page.nextCursor !== memories.at(-1)?.id ||
+          page.nextCursor === cursor)
+      )
+        throw new Error("Invalid next memory page.");
+      return { memories, nextCursor: page.nextCursor };
+    },
+    async getProjectMemory(
+      token: string,
+      projectId: string,
+      memoryId: string,
+      signal?: AbortSignal,
+    ) {
+      const { memory } = await send(
+        "/project-folders/bind",
+        token,
+        {
+          action: "get_memory",
+          projectId,
+          memoryId,
+        },
+        signal,
+      );
+      const header = parseMemoryHeader(memory);
+      if (
+        header.id !== memoryId ||
+        !memory ||
+        typeof memory !== "object" ||
+        !("content" in memory) ||
+        typeof memory.content !== "string" ||
+        Buffer.byteLength(memory.content) > 16_384 ||
+        !("revision" in memory) ||
+        typeof memory.revision !== "number" ||
+        !Number.isSafeInteger(memory.revision) ||
+        memory.revision < 1
+      )
+        throw new Error("Invalid project memory content.");
+      return { ...header, content: memory.content, revision: memory.revision };
+    },
+    async updateProjectMemory(
+      token: string,
+      input: {
+        projectId: string;
+        memoryId: string;
+        expectedRevision: number;
+        requestId: string;
+        content: string;
+      },
+      signal?: AbortSignal,
+    ) {
+      const result = await send(
+        "/project-folders/bind",
+        token,
+        { action: "update_memory", ...input },
+        signal,
+      );
+      if (
+        result?.id !== input.memoryId ||
+        typeof result.revision !== "number" ||
+        result.revision !== input.expectedRevision + 1
+      )
+        throw new Error("Project memory save was not confirmed.");
+      return result.revision;
     },
     async bindProjectFolder(
       token: string,

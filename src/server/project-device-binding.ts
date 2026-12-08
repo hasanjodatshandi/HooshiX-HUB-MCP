@@ -23,7 +23,21 @@ export type ListDeviceProjects = (
     }
   | { kind: "invalid_input" };
 
+export type DeviceProjectMemories = {
+  list: ReturnType<
+    typeof import("./project-memories.js").projectMemories
+  >["list"];
+  get: ReturnType<
+    typeof import("./project-memories.js").projectMemories
+  >["getVersioned"];
+  update: ReturnType<
+    typeof import("./project-memories.js").projectMemories
+  >["update"];
+};
+
 const id = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const isId = (value: unknown): value is string =>
+  typeof value === "string" && id.test(value);
 
 // Derive a noncredential identifier from the authenticated registration on the hub.
 export function projectDeviceId(keyHash: string): string {
@@ -43,24 +57,83 @@ export async function bindDeviceProjectFolder(
   bind: BindDeviceProject | undefined,
   confirm?: BindDeviceProject,
   list?: ListDeviceProjects,
+  memories?: DeviceProjectMemories,
 ) {
   if (!bind) return reply(404, { error: "not_found" });
   if (!device || !current()) return reply(401, { error: "unauthorized" });
   if (!request.headers["content-type"]?.startsWith("application/json"))
     return reply(400, { error: "invalid_input" });
   let input: unknown;
+  let size = 0;
   try {
-    let size = 0;
     const chunks: Buffer[] = [];
     for await (const chunk of request) {
       size += chunk.length;
-      if (size > 512) return reply(400, { error: "invalid_input" });
+      // JSON can encode one input byte in up to six escaped bytes.
+      if (size > (memories ? 6 * 16_384 + 512 : 512))
+        return reply(400, { error: "invalid_input" });
       chunks.push(chunk);
     }
     input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
     return reply(400, { error: "invalid_input" });
   }
+  if (
+    input &&
+    typeof input === "object" &&
+    "action" in input &&
+    input.action === "update_memory"
+  ) {
+    const { projectId, memoryId, content, expectedRevision, requestId } =
+      input as Record<string, unknown>;
+    if (
+      !isId(projectId) ||
+      !isId(memoryId) ||
+      !isId(requestId) ||
+      typeof expectedRevision !== "number" ||
+      !Number.isSafeInteger(expectedRevision) ||
+      expectedRevision < 1 ||
+      typeof content !== "string" ||
+      !content.trim() ||
+      content.includes("\\0") ||
+      Buffer.byteLength(content) > 16_384 ||
+      Object.keys(input).some(
+        (key) =>
+          ![
+            "action",
+            "projectId",
+            "memoryId",
+            "content",
+            "expectedRevision",
+            "requestId",
+          ].includes(key),
+      )
+    )
+      return reply(400, { error: "invalid_input" });
+    if (!current()) return reply(401, { error: "unauthorized" });
+    if (!memories) return reply(404, { error: "not_found" });
+    try {
+      const result = memories.update(device.account, {
+        projectId,
+        memoryId,
+        content,
+        expectedRevision,
+        requestId,
+      });
+      if (result.kind === "ok") return reply(200, result.value);
+      return reply(
+        result.kind === "conflict"
+          ? 409
+          : result.kind === "not_found"
+            ? 404
+            : 400,
+        { error: result.kind },
+      );
+    } catch {
+      return reply(503, { error: "project_storage_unavailable" });
+    }
+  }
+  if (size > 512) return reply(400, { error: "invalid_input" });
   if (
     input &&
     typeof input === "object" &&
@@ -83,6 +156,52 @@ export async function bindDeviceProjectFolder(
         projects: page.projects.map(({ id, name }) => ({ id, name })),
         nextCursor: page.nextCursor,
       });
+    } catch {
+      return reply(503, { error: "project_storage_unavailable" });
+    }
+  }
+  if (
+    input &&
+    typeof input === "object" &&
+    "action" in input &&
+    (input.action === "list_memories" || input.action === "get_memory")
+  ) {
+    const listing = input.action === "list_memories";
+    const projectId = "projectId" in input ? input.projectId : undefined;
+    const cursor = "cursor" in input ? input.cursor : undefined;
+    const memoryId = "memoryId" in input ? input.memoryId : undefined;
+    if (
+      !isId(projectId) ||
+      Object.keys(input).some(
+        (key) =>
+          key !== "action" &&
+          key !== "projectId" &&
+          key !== (listing ? "cursor" : "memoryId"),
+      ) ||
+      (listing ? cursor !== undefined && !isId(cursor) : !isId(memoryId))
+    )
+      return reply(400, { error: "invalid_input" });
+    if (!current()) return reply(401, { error: "unauthorized" });
+    if (!memories) return reply(404, { error: "not_found" });
+    try {
+      // The paired device sets the owner for both reads; the body never supplies it.
+      if (listing) {
+        const page = memories.list(
+          device.account,
+          projectId,
+          typeof cursor === "string" ? cursor : undefined,
+        );
+        if (page.kind !== "ok") return reply(404, { error: "not_found" });
+        return reply(200, {
+          memories: page.memories,
+          nextCursor: page.nextCursor,
+        });
+      }
+      if (!isId(memoryId)) return reply(400, { error: "invalid_input" });
+      const memory = memories.get(device.account, projectId, memoryId);
+      return memory
+        ? reply(200, { memory })
+        : reply(404, { error: "not_found" });
     } catch {
       return reply(503, { error: "project_storage_unavailable" });
     }

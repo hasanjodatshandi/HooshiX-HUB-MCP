@@ -99,6 +99,10 @@ const hub = createHub(
           confirmProjectFolder: projectStore.workspaces.confirmsBinding,
           listDeviceProjects: (owner, cursor) =>
             projectStore.list(owner, "", cursor),
+          deviceProjectMemories: {
+            ...projectStore.memories,
+            get: projectStore.memories.getVersioned,
+          },
           projectExecution: projectStore.workspaces,
           skipProjectFileConfirmation: skipProjectFileConfirmation === "1",
         }

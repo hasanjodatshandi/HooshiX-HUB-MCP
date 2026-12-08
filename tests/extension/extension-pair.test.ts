@@ -50,7 +50,7 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
       },
     },
   };
-  type Sidebar = { getChildren(): { label: string; command?: { command: string } }[] };
+  type Sidebar = { getChildren(): Promise<{ label: string; command?: { command: string } }[]> };
   let provider: Sidebar | undefined;
   let refreshes = 0,
     pollAttempts = 0;
@@ -61,10 +61,10 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
     assert.ok(provider, "Expected the sidebar provider to be registered");
     return provider;
   };
-  const label = () => sidebar().getChildren()[0]?.label;
+  const label = async () => (await sidebar().getChildren())[0]?.label;
   const waitForLabel = async (expected: string) => {
-    for (let i = 0; i < 100 && label() !== expected; i++) await sleep(40);
-    assert.equal(label(), expected);
+    for (let i = 0; i < 100 && (await label()) !== expected; i++) await sleep(40);
+    assert.equal(await label(), expected);
   };
   const api = {
     EventEmitter: class {
@@ -74,6 +74,7 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
       }
       dispose() {}
     },
+    TreeItemCollapsibleState: { Collapsed: 1, Expanded: 2 },
     TreeItem: class {
       readonly label: string;
       constructor(label: string) {
@@ -187,14 +188,14 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
     }
     assert.ok(extension);
     await extension.activate(context);
-    assert.equal(label(), "Status: Disconnected");
+    assert.equal(await label(), "Status: Disconnected");
     assert.deepEqual(
-      sidebar()
-        .getChildren()
-        .slice(1)
+      (await sidebar().getChildren())
+        .slice(1, 3)
         .map((item) => item.command?.command),
       ["hooshixHub.connect", "hooshixHub.disconnect"],
     );
+    assert.deepEqual((await sidebar().getChildren()).slice(3).map((item) => item.label), ["Projects", "Project Memories"]);
     assert.deepEqual(await status(), { state: "offline" });
     await runCommand("hooshixHub.connect");
     assert.equal(verifiedLogins, 1);
@@ -213,7 +214,7 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
     assert.ok(normal >= 27_000 && normal <= 33_000);
     assert.ok(grace > 0 && grace <= 50_000);
     assert.ok(reset >= 2_000 && reset <= 3_000);
-    assert.equal(label(), "Status: Connected");
+    assert.equal(await label(), "Status: Connected");
     extension.deactivate();
     assert.ok(saved.has(secretKey));
     await extension.activate(context);
@@ -227,7 +228,7 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
     }
     assert.deepEqual(reply, { state: "ready" });
     await runCommand("hooshixHub.disconnect");
-    assert.equal(label(), "Status: Disconnected");
+    assert.equal(await label(), "Status: Disconnected");
     assert.equal(saved.has(secretKey), false);
     assert.ok(notices.includes("Disconnected from HooshiX."));
     assert.deepEqual(await status(), { state: "offline" });
