@@ -33,7 +33,7 @@ export function createMcpServer(
     uploadDownloadHosts?: readonly string[];
   },
 ) {
-  const access = createMcpAccess(options);
+  const access = createMcpAccess({ ...options, enableProjects: !!options.services?.projects });
   // Share one transfer manager across requests so chunks can belong to the same transfer.
   const writeTransferredFile =
     options.services?.hub?.writeTransferredDeviceFile;

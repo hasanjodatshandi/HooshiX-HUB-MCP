@@ -13,6 +13,7 @@ export interface McpAccessOptions {
   enableFileDeletes?: boolean;
   enableFileListings?: boolean;
   enableTerminal?: boolean;
+  enableProjects?: boolean;
 }
 export const MCP_STATUS_SCOPE = "mcp:status:read";
 export const MCP_FILES_READ_SCOPE = "mcp:files:read";
@@ -74,6 +75,7 @@ export function createMcpAccess(options: McpAccessOptions) {
       ...(options.enableFileDeletes ? [MCP_FILES_DELETE_SCOPE] : []),
       ...(options.enableFileListings ? [MCP_FILES_LIST_SCOPE] : []),
       ...(options.enableTerminal ? [MCP_TERMINAL_SCOPE] : []),
+      ...(options.enableProjects ? ["mcp:projects:read", "mcp:projects:write"] : []),
     ]),
   });
   const challenge = (

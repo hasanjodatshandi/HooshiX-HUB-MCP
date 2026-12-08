@@ -11,9 +11,16 @@ import { deleteFileTool } from "./files/delete-file.js";
 import { editFileTool } from "./files/edit-file.js";
 import { writeFileTool } from "./files/write-file.js";
 import { backgroundJobsToolset } from "./background-jobs.js";
+import type { openProjectStore } from "../project-store.js";
+import { projectCreateTool } from "./projects/project-create.js";
+import { projectContextTool } from "./projects/project-context.js";
+import { projectListTool } from "./projects/project-list.js";
+import { taskUpsertTool } from "./projects/task-upsert.js";
+import { checkpointSaveTool } from "./projects/checkpoint-save.js";
 
 export type ToolServices = {
   fileTransfers?: FileTransfers;
+  projects?: ReturnType<typeof openProjectStore>;
   hub?: Pick<ReturnType<typeof createHub>, "localOrigin" | "statusCredential" | "readDeviceFile" | "writeDeviceFile" | "writeTransferredDeviceFile" | "editDeviceFile" | "deleteDeviceFile" | "listDeviceFiles" | "runTerminal" | "submitBackgroundJob" | "backgroundJobResult" | "readyBackgroundJobs">;
 };
 
@@ -30,7 +37,7 @@ export type McpTool = {
 };
 
 // Only tools explicitly listed here can be registered.
-const tools: readonly McpTool[] = [deviceStatusTool, readFileTool, writeFileTool, fileTransferTool, uploadedFileWriteTool, editFileTool, deleteFileTool, listFilesTool, terminalTool, backgroundJobsToolset];
+const tools: readonly McpTool[] = [deviceStatusTool, readFileTool, writeFileTool, fileTransferTool, uploadedFileWriteTool, editFileTool, deleteFileTool, listFilesTool, terminalTool, backgroundJobsToolset, projectCreateTool, projectContextTool, projectListTool, taskUpsertTool, checkpointSaveTool];
 
 export function registerMcpTools(server: McpServer, context: ToolContext) {
   for (const tool of tools) {

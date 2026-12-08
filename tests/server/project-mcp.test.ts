@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { generateKeyPair, SignJWT } from "jose";
+import { createMcpServer } from "../../out/mcp-server.js";
+import { openProjectStore } from "../../out/server/project-store.js";
+
+const resource = "https://resource.invalid/mcp";
+const issuer = "https://issuer.invalid";
+const { publicKey, privateKey } = await generateKeyPair("ES256");
+const read = "mcp:projects:read";
+const write = "mcp:projects:write";
+async function token(subject: string, ...scopes: string[]) {
+  return new SignJWT({ scope: ["mcp:status:read", ...scopes].join(" ") })
+    .setProtectedHeader({ alg: "ES256", typ: "at+jwt" })
+    .setIssuer(issuer).setAudience(resource).setSubject(subject)
+    .setIssuedAt().setExpirationTime("2 minutes").sign(privateKey);
+}
+
+async function start(path: string) {
+  const store = openProjectStore(path);
+  const app = createMcpServer({
+    issuer, resource, allowedSubjects: ["a", "b"], resolveKey: async () => publicKey,
+    services: { projects: store },
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve, reject) => {
+    server.once("listening", resolve); server.once("error", reject);
+  });
+  const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  return {
+    async request(bearer: string, method: string, params: object = {}) {
+      const response = await fetch(url + "/mcp", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + bearer,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        signal: AbortSignal.timeout(3000),
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    },
+    async metadata() {
+      return (await fetch(url + "/.well-known/oauth-protected-resource/mcp")).json();
+    },
+    async close() {
+      try { await new Promise<void>((resolve) => server.close(() => resolve())); }
+      finally { store.close(); }
+    },
+  };
+}
+
+test("project MCP tools require scopes and ownership, and retain the saved project after reopen", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hooshix-mcp-projects-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "projects.sqlite");
+  const owner = await token("a", read, write);
+  const readOnly = await token("a", read);
+  const other = await token("b", read, write);
+  const input = { name: "نمونه", goal: "ادامه بعد از راه‌اندازی دوباره", requestId: "create-a" };
+  let id = "";
+  const first = await start(path);
+  try {
+    assert.deepEqual((await first.metadata()).scopes_supported, ["mcp:status:read", read, write]);
+    const visible = await first.request(readOnly, "tools/list");
+    const names = visible.result.tools.map((tool: { name: string }) => tool.name);
+    assert.ok(names.includes("project_context"));
+    assert.ok(!names.includes("project_create"));
+    const denied = await first.request(readOnly, "tools/call", { name: "project_create", arguments: input });
+    assert.ok(denied.error || denied.result?.isError);
+    const created = await first.request(owner, "tools/call", { name: "project_create", arguments: input });
+    assert.notEqual(created.result?.isError, true);
+    id = created.result.structuredContent.project.id;
+    assert.ok(id);
+    const listed = await first.request(owner, "tools/call", { name: "project_list", arguments: { query: input.name } });
+    assert.equal(listed.result.structuredContent.projects[0].id, id);
+    const args = { projectId: id, title: "First task", status: "todo", expectedRevision: 1, requestId: "task-a" };
+    const callTask = (bearer: string, value: object) => first.request(bearer, "tools/call", { name: "task_upsert", arguments: value });
+    const forbidden = await callTask(other, args);
+    assert.deepEqual(forbidden.result.structuredContent, { error: "not_found" });
+    const ended = await callTask(readOnly, args);
+    assert.ok(ended.error || ended.result?.isError);
+    const task = await callTask(owner, args);
+    assert.equal(task.result.structuredContent.revision, 2);
+    assert.deepEqual((await callTask(owner, args)).result.structuredContent, task.result.structuredContent);
+    const taskId = task.result.structuredContent.id;
+    assert.deepEqual((await callTask(owner, { ...args, title: "different" })).result.structuredContent, { error: "conflict" });
+    const [left, right] = await Promise.all([
+      callTask(owner, { ...args, title: "Second task", expectedRevision: 2, requestId: "task-b", dependencyTaskId: taskId }),
+      callTask(owner, { ...args, title: "Should not overwrite", taskId, expectedRevision: 2, requestId: "task-c" }),
+    ]);
+    const results = [left.result.structuredContent, right.result.structuredContent];
+    assert.equal(results.filter((v) => v.error === "conflict").length, 1);
+    assert.equal(results.filter((v) => v.revision === 3).length, 1);
+    const now = await first.request(owner, "tools/call", { name: "project_context", arguments: { projectId: id } });
+    if (now.result.structuredContent.tasks.length === 1) {
+      const second = await callTask(owner, { ...args, title: "Second task", expectedRevision: 3, requestId: "task-reconcile", dependencyTaskId: taskId });
+      assert.equal(second.result.structuredContent.revision, 4);
+    }
+    const current = await first.request(owner, "tools/call", { name: "project_context", arguments: { projectId: id } });
+    const checkpoint = {
+      projectId: id, expectedRevision: current.result.structuredContent.project.revision, requestId: "checkpoint-a",
+      summary: "Milestone one", nextStep: "Continue the second task", decisions: ["Keep the same plan"],
+    };
+    const save = await first.request(owner, "tools/call", { name: "checkpoint_save", arguments: checkpoint });
+    assert.ok(save.result.structuredContent.id);
+    assert.deepEqual((await first.request(owner, "tools/call", { name: "checkpoint_save", arguments: checkpoint })).result.structuredContent,
+      save.result.structuredContent);
+  } finally { await first.close(); }
+  const second = await start(path);
+  try {
+    const saved = await second.request(readOnly, "tools/call", { name: "project_context", arguments: { projectId: id } });
+    assert.equal(saved.result.structuredContent.project.goal, input.goal);
+    assert.equal(saved.result.structuredContent.openTaskCount, 2);
+    assert.equal(saved.result.structuredContent.checkpoint.nextStep, "Continue the second task");
+    assert.deepEqual(saved.result.structuredContent.checkpoint.decisions, ["Keep the same plan"]);
+    const hiddenList = await second.request(other, "tools/call", { name: "project_list", arguments: {} });
+    assert.deepEqual(hiddenList.result.structuredContent.projects, []);
+    const hidden = await second.request(other, "tools/call", { name: "project_context", arguments: { projectId: id } });
+    assert.equal(hidden.result.isError, true);
+    assert.deepEqual(hidden.result.structuredContent, { error: "not_found" });
+    const retry = await second.request(owner, "tools/call", { name: "project_create", arguments: input });
+    assert.equal(retry.result.structuredContent.project.id, id);
+  } finally { await second.close(); }
+});
