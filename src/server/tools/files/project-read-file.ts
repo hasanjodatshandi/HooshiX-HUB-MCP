@@ -41,6 +41,7 @@ export const projectReadFileTool: McpTool = {
           return {
             isError: true,
             content: [{ type: "text", text: result.error }],
+            structuredContent: { error: result.error },
           };
         return {
           content: [{ type: "text", text: result.text }],

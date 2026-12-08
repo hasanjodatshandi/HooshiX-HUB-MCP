@@ -16,19 +16,27 @@ const write = "mcp:projects:write";
 async function token(subject: string, ...scopes: string[]) {
   return new SignJWT({ scope: ["mcp:status:read", ...scopes].join(" ") })
     .setProtectedHeader({ alg: "ES256", typ: "at+jwt" })
-    .setIssuer(issuer).setAudience(resource).setSubject(subject)
-    .setIssuedAt().setExpirationTime("2 minutes").sign(privateKey);
+    .setIssuer(issuer)
+    .setAudience(resource)
+    .setSubject(subject)
+    .setIssuedAt()
+    .setExpirationTime("2 minutes")
+    .sign(privateKey);
 }
 
 async function start(path: string) {
   const store = openProjectStore(path);
   const app = createMcpServer({
-    issuer, resource, allowedSubjects: ["a", "b"], resolveKey: async () => publicKey,
+    issuer,
+    resource,
+    allowedSubjects: ["a", "b"],
+    resolveKey: async () => publicKey,
     services: { projects: store },
   });
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve, reject) => {
-    server.once("listening", resolve); server.once("error", reject);
+    server.once("listening", resolve);
+    server.once("error", reject);
   });
   const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
   return {
@@ -47,11 +55,16 @@ async function start(path: string) {
       return response.json();
     },
     async metadata() {
-      return (await fetch(url + "/.well-known/oauth-protected-resource/mcp")).json();
+      return (
+        await fetch(url + "/.well-known/oauth-protected-resource/mcp")
+      ).json();
     },
     async close() {
-      try { await new Promise<void>((resolve) => server.close(() => resolve())); }
-      finally { store.close(); }
+      try {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      } finally {
+        store.close();
+      }
     },
   };
 }
@@ -283,86 +296,211 @@ test("project MCP tools require scopes and ownership, and retain the saved proje
   const owner = await token("a", read, write);
   const readOnly = await token("a", read);
   const other = await token("b", read, write);
-  const input = { name: "نمونه", goal: "ادامه بعد از راه‌اندازی دوباره", requestId: "create-a" };
+  const input = {
+    name: "نمونه",
+    goal: "ادامه بعد از راه‌اندازی دوباره",
+    requestId: "create-a",
+  };
   let id = "";
   const first = await start(path);
   try {
-    assert.deepEqual((await first.metadata()).scopes_supported, ["mcp:status:read", read, write]);
+    assert.deepEqual((await first.metadata()).scopes_supported, [
+      "mcp:status:read",
+      read,
+      write,
+    ]);
     const visible = await first.request(readOnly, "tools/list");
-    const names = visible.result.tools.map((tool: { name: string }) => tool.name);
+    const names = visible.result.tools.map(
+      (tool: { name: string }) => tool.name,
+    );
     assert.ok(names.includes("project_context"));
     assert.ok(!names.includes("project_create"));
-    const denied = await first.request(readOnly, "tools/call", { name: "project_create", arguments: input });
+    const denied = await first.request(readOnly, "tools/call", {
+      name: "project_create",
+      arguments: input,
+    });
     assert.ok(denied.error || denied.result?.isError);
-    const created = await first.request(owner, "tools/call", { name: "project_create", arguments: input });
+    const created = await first.request(owner, "tools/call", {
+      name: "project_create",
+      arguments: input,
+    });
     assert.notEqual(created.result?.isError, true);
     id = created.result.structuredContent.project.id;
     assert.ok(id);
-    const listed = await first.request(owner, "tools/call", { name: "project_list", arguments: { query: input.name } });
+    const listed = await first.request(owner, "tools/call", {
+      name: "project_list",
+      arguments: { query: input.name },
+    });
     assert.equal(listed.result.structuredContent.projects[0].id, id);
-    const args = { projectId: id, title: "First task", status: "todo", expectedRevision: 1, requestId: "task-a" };
-    const callTask = (bearer: string, value: object) => first.request(bearer, "tools/call", { name: "task_upsert", arguments: value });
+    const args = {
+      projectId: id,
+      title: "First task",
+      status: "todo",
+      expectedRevision: 1,
+      requestId: "task-a",
+    };
+    const callTask = (bearer: string, value: object) =>
+      first.request(bearer, "tools/call", {
+        name: "task_upsert",
+        arguments: value,
+      });
     const forbidden = await callTask(other, args);
-    assert.deepEqual(forbidden.result.structuredContent, { error: "not_found" });
+    assert.deepEqual(forbidden.result.structuredContent, {
+      error: "not_found",
+    });
     const ended = await callTask(readOnly, args);
     assert.ok(ended.error || ended.result?.isError);
     const task = await callTask(owner, args);
     assert.equal(task.result.structuredContent.revision, 2);
-    assert.deepEqual((await callTask(owner, args)).result.structuredContent, task.result.structuredContent);
+    assert.deepEqual(
+      (await callTask(owner, args)).result.structuredContent,
+      task.result.structuredContent,
+    );
     const taskId = task.result.structuredContent.id;
-    assert.deepEqual((await callTask(owner, { ...args, title: "different" })).result.structuredContent, { error: "conflict" });
+    assert.deepEqual(
+      (await callTask(owner, { ...args, title: "different" })).result
+        .structuredContent,
+      { error: "conflict" },
+    );
     const [left, right] = await Promise.all([
-      callTask(owner, { ...args, title: "Second task", expectedRevision: 2, requestId: "task-b", dependencyTaskId: taskId }),
-      callTask(owner, { ...args, title: "Should not overwrite", taskId, expectedRevision: 2, requestId: "task-c" }),
+      callTask(owner, {
+        ...args,
+        title: "Second task",
+        expectedRevision: 2,
+        requestId: "task-b",
+        dependencyTaskId: taskId,
+      }),
+      callTask(owner, {
+        ...args,
+        title: "Should not overwrite",
+        taskId,
+        expectedRevision: 2,
+        requestId: "task-c",
+      }),
     ]);
-    const results = [left.result.structuredContent, right.result.structuredContent];
+    const results = [
+      left.result.structuredContent,
+      right.result.structuredContent,
+    ];
     assert.equal(results.filter((v) => v.error === "conflict").length, 1);
     assert.equal(results.filter((v) => v.revision === 3).length, 1);
-    const now = await first.request(owner, "tools/call", { name: "project_context", arguments: { projectId: id } });
+    const now = await first.request(owner, "tools/call", {
+      name: "project_context",
+      arguments: { projectId: id },
+    });
     if (now.result.structuredContent.tasks.length === 1) {
-      const second = await callTask(owner, { ...args, title: "Second task", expectedRevision: 3, requestId: "task-reconcile", dependencyTaskId: taskId });
+      const second = await callTask(owner, {
+        ...args,
+        title: "Second task",
+        expectedRevision: 3,
+        requestId: "task-reconcile",
+        dependencyTaskId: taskId,
+      });
       assert.equal(second.result.structuredContent.revision, 4);
     }
-    const current = await first.request(owner, "tools/call", { name: "project_context", arguments: { projectId: id } });
+    const current = await first.request(owner, "tools/call", {
+      name: "project_context",
+      arguments: { projectId: id },
+    });
     const checkpoint = {
-      projectId: id, expectedRevision: current.result.structuredContent.project.revision, requestId: "checkpoint-a",
-      summary: "Milestone one", nextStep: "Continue the second task", decisions: ["Keep the same plan"],
+      projectId: id,
+      expectedRevision: current.result.structuredContent.project.revision,
+      requestId: "checkpoint-a",
+      summary: "Milestone one",
+      nextStep: "Continue the second task",
+      decisions: ["Keep the same plan"],
     };
-    const save = await first.request(owner, "tools/call", { name: "checkpoint_save", arguments: checkpoint });
+    const save = await first.request(owner, "tools/call", {
+      name: "checkpoint_save",
+      arguments: checkpoint,
+    });
     assert.ok(save.result.structuredContent.id);
-    assert.deepEqual((await first.request(owner, "tools/call", { name: "checkpoint_save", arguments: checkpoint })).result.structuredContent,
-      save.result.structuredContent);
-    const rename = { projectId: id, expectedRevision: save.result.structuredContent.revision,
-      requestId: "rename-fixture", name: "پروژه یک" };
-    const callRename = (bearer: string, input: object) => first.request(bearer, "tools/call", { name: "project_rename", arguments: input });
+    assert.deepEqual(
+      (
+        await first.request(owner, "tools/call", {
+          name: "checkpoint_save",
+          arguments: checkpoint,
+        })
+      ).result.structuredContent,
+      save.result.structuredContent,
+    );
+    const rename = {
+      projectId: id,
+      expectedRevision: save.result.structuredContent.revision,
+      requestId: "rename-fixture",
+      name: "پروژه یک",
+    };
+    const callRename = (bearer: string, input: object) =>
+      first.request(bearer, "tools/call", {
+        name: "project_rename",
+        arguments: input,
+      });
     const readOnlyDenied = await callRename(readOnly, rename);
     assert.ok(readOnlyDenied.error || readOnlyDenied.result?.isError);
-    assert.deepEqual((await callRename(other, rename)).result.structuredContent, { error: "not_found" });
-    assert.deepEqual((await callRename(owner, { ...rename, expectedRevision: 1 })).result.structuredContent, { error: "conflict" });
+    assert.deepEqual(
+      (await callRename(other, rename)).result.structuredContent,
+      { error: "not_found" },
+    );
+    assert.deepEqual(
+      (await callRename(owner, { ...rename, expectedRevision: 1 })).result
+        .structuredContent,
+      { error: "conflict" },
+    );
     const renamed = (await callRename(owner, rename)).result.structuredContent;
     assert.equal(renamed.id, id);
     assert.equal(renamed.revision, rename.expectedRevision + 1);
-    assert.deepEqual((await callRename(owner, rename)).result.structuredContent, renamed);
-    assert.deepEqual((await callRename(owner, { ...rename, name: "پروژه دو" })).result.structuredContent, { error: "conflict" });
-    const listRenamed = await first.request(owner, "tools/call", { name: "project_list", arguments: { query: rename.name } });
+    assert.deepEqual(
+      (await callRename(owner, rename)).result.structuredContent,
+      renamed,
+    );
+    assert.deepEqual(
+      (await callRename(owner, { ...rename, name: "پروژه دو" })).result
+        .structuredContent,
+      { error: "conflict" },
+    );
+    const listRenamed = await first.request(owner, "tools/call", {
+      name: "project_list",
+      arguments: { query: rename.name },
+    });
     assert.equal(listRenamed.result.structuredContent.projects[0].id, id);
-  } finally { await first.close(); }
+  } finally {
+    await first.close();
+  }
   const second = await start(path);
   try {
-    const saved = await second.request(readOnly, "tools/call", { name: "project_context", arguments: { projectId: id } });
+    const saved = await second.request(readOnly, "tools/call", {
+      name: "project_context",
+      arguments: { projectId: id },
+    });
     assert.equal(saved.result.structuredContent.project.goal, input.goal);
     assert.equal(saved.result.structuredContent.project.name, "پروژه یک");
     assert.equal(saved.result.structuredContent.openTaskCount, 2);
-    assert.equal(saved.result.structuredContent.checkpoint.nextStep, "Continue the second task");
-    assert.deepEqual(saved.result.structuredContent.checkpoint.decisions, ["Keep the same plan"]);
-    const hiddenList = await second.request(other, "tools/call", { name: "project_list", arguments: {} });
+    assert.equal(
+      saved.result.structuredContent.checkpoint.nextStep,
+      "Continue the second task",
+    );
+    assert.deepEqual(saved.result.structuredContent.checkpoint.decisions, [
+      "Keep the same plan",
+    ]);
+    const hiddenList = await second.request(other, "tools/call", {
+      name: "project_list",
+      arguments: {},
+    });
     assert.deepEqual(hiddenList.result.structuredContent.projects, []);
-    const hidden = await second.request(other, "tools/call", { name: "project_context", arguments: { projectId: id } });
+    const hidden = await second.request(other, "tools/call", {
+      name: "project_context",
+      arguments: { projectId: id },
+    });
     assert.equal(hidden.result.isError, true);
     assert.deepEqual(hidden.result.structuredContent, { error: "not_found" });
-    const retry = await second.request(owner, "tools/call", { name: "project_create", arguments: input });
+    const retry = await second.request(owner, "tools/call", {
+      name: "project_create",
+      arguments: input,
+    });
     assert.equal(retry.result.structuredContent.project.id, id);
-  } finally { await second.close(); }
+  } finally {
+    await second.close();
+  }
 });
 
 test("ambiguous HooshiX titles return choices without opening a project", async (t) => {
@@ -375,32 +513,57 @@ test("ambiguous HooshiX titles return choices without opening a project", async 
     const call = (name: string, value: object, bearer = owner) =>
       hub.request(bearer, "tools/call", { name, arguments: value });
     const create = (name: string, requestId: string, bearer = owner) =>
-      call("project_create", { name, requestId, goal: "private fixture detail" }, bearer);
+      call(
+        "project_create",
+        { name, requestId, goal: "private fixture detail" },
+        bearer,
+      );
     const first = await create("تست حافظهٔ هوشیکس", "first");
     const id = first.result.structuredContent.project.id;
     const second = await create("تست حافظهٔ هوشیکس - نمونهٔ دوم", "second");
     await create("تست حافظهٔ حساب دیگر", "other", other);
     const init = await hub.request(owner, "initialize", {
-      protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" },
+      protocolVersion: "2025-03-26",
+      capabilities: {},
+      clientInfo: { name: "test", version: "1" },
     });
     assert.match(init.result.instructions, /reports ambiguity, ask the user/);
-    const byName = (projectName: string) => call("project_context", { projectName });
+    const byName = (projectName: string) =>
+      call("project_context", { projectName });
     const ambiguity = (await byName("تست حافظه")).result;
     assert.equal(ambiguity.isError, true);
     assert.deepEqual(ambiguity.structuredContent, {
       error: "ambiguous_project",
       choices: [
         { id, name: "تست حافظهٔ هوشیکس" },
-        { id: second.result.structuredContent.project.id, name: "تست حافظهٔ هوشیکس - نمونهٔ دوم" },
+        {
+          id: second.result.structuredContent.project.id,
+          name: "تست حافظهٔ هوشیکس - نمونهٔ دوم",
+        },
       ].sort((a, b) => a.id.localeCompare(b.id)),
       moreMatches: false,
     });
-    assert.equal((await call("project_list", { query: "تست حافظه" })).result.structuredContent.matchStatus, "ambiguous");
-    assert.equal((await byName("تست حافظهٔ هوشیکس")).result.structuredContent.project.id, id);
-    assert.deepEqual((await byName("چتر آبی ۷۴۱")).result.structuredContent, { error: "not_found" });
+    assert.equal(
+      (await call("project_list", { query: "تست حافظه" })).result
+        .structuredContent.matchStatus,
+      "ambiguous",
+    );
+    assert.equal(
+      (await byName("تست حافظهٔ هوشیکس")).result.structuredContent.project.id,
+      id,
+    );
+    assert.deepEqual((await byName("چتر آبی ۷۴۱")).result.structuredContent, {
+      error: "not_found",
+    });
     await create("تست حافظهٔ هوشیکس", "duplicate-exact");
-    assert.equal((await byName("تست حافظهٔ هوشیکس")).result.structuredContent.choices.length, 2);
-  } finally { await hub.close(); }
+    assert.equal(
+      (await byName("تست حافظهٔ هوشیکس")).result.structuredContent.choices
+        .length,
+      2,
+    );
+  } finally {
+    await hub.close();
+  }
 });
 
 test("project memories support scoped CRUD, replay, and durable readback", async (t) => {
@@ -411,56 +574,120 @@ test("project memories support scoped CRUD, replay, and durable readback", async
   const readonly = await token("a", read);
   const other = await token("b", read, write);
   const open = await start(dbPath);
-  let projectId = "", memoryId = "";
+  let projectId = "",
+    memoryId = "";
   try {
     const call = (name: string, value: object, bearer = owner) =>
       open.request(bearer, "tools/call", { name, arguments: value });
-    const createProject = (name: string) => call("project_create", { name, goal: "Fixture", requestId: name });
-    projectId = (await createProject("First")).result.structuredContent.project.id;
-    const second = (await createProject("Second")).result.structuredContent.project.id;
-    const input = { projectId, title: "Preference", content: "Store a short note", expectedRevision: 1, requestId: "note-first" };
+    const createProject = (name: string) =>
+      call("project_create", { name, goal: "Fixture", requestId: name });
+    projectId = (await createProject("First")).result.structuredContent.project
+      .id;
+    const second = (await createProject("Second")).result.structuredContent
+      .project.id;
+    const input = {
+      projectId,
+      title: "Preference",
+      content: "Store a short note",
+      expectedRevision: 1,
+      requestId: "note-first",
+    };
     const denied = await call("project_memory_create", input, readonly);
     assert.ok(denied.error || denied.result?.isError);
-    const created = (await call("project_memory_create", input)).result.structuredContent;
+    const created = (await call("project_memory_create", input)).result
+      .structuredContent;
     assert.equal(created.revision, 2);
     memoryId = created.id;
     assert.ok(memoryId);
-    assert.deepEqual((await call("project_memory_create", input)).result.structuredContent, created);
-    assert.deepEqual((await call("project_memory_create", { ...input, content: "different" })).result.structuredContent,
-      { error: "conflict" });
-    assert.deepEqual((await call("project_memory_get", { projectId, memoryId }, other)).result.structuredContent, { error: "not_found" });
-    assert.deepEqual((await call("project_memory_get", { projectId: second, memoryId })).result.structuredContent, { error: "not_found" });
-    const listed = (await call("project_memory_list", { projectId }, readonly)).result.structuredContent;
+    assert.deepEqual(
+      (await call("project_memory_create", input)).result.structuredContent,
+      created,
+    );
+    assert.deepEqual(
+      (await call("project_memory_create", { ...input, content: "different" }))
+        .result.structuredContent,
+      { error: "conflict" },
+    );
+    assert.deepEqual(
+      (await call("project_memory_get", { projectId, memoryId }, other)).result
+        .structuredContent,
+      { error: "not_found" },
+    );
+    assert.deepEqual(
+      (await call("project_memory_get", { projectId: second, memoryId })).result
+        .structuredContent,
+      { error: "not_found" },
+    );
+    const listed = (await call("project_memory_list", { projectId }, readonly))
+      .result.structuredContent;
     assert.equal(listed.memories[0].id, memoryId);
     assert.equal(listed.memories[0].title, input.title);
     assert.ok(!("content" in listed.memories[0]));
     assert.equal(listed.nextCursor, null);
-    const emptyUpdate = (await call("project_memory_update", {
-      projectId, memoryId, expectedRevision: 2, requestId: "empty-update",
-    })).result;
+    const emptyUpdate = (
+      await call("project_memory_update", {
+        projectId,
+        memoryId,
+        expectedRevision: 2,
+        requestId: "empty-update",
+      })
+    ).result;
     assert.equal(emptyUpdate.isError, true);
     assert.deepEqual(emptyUpdate.structuredContent, { error: "invalid_input" });
-    const updated = (await call("project_memory_update", {
-      projectId, memoryId, content: "Updated note", expectedRevision: 2, requestId: "update",
-    })).result.structuredContent;
+    const updated = (
+      await call("project_memory_update", {
+        projectId,
+        memoryId,
+        content: "Updated note",
+        expectedRevision: 2,
+        requestId: "update",
+      })
+    ).result.structuredContent;
     assert.equal(updated.revision, 3);
-  } finally { await open.close(); }
+  } finally {
+    await open.close();
+  }
   const reopened = await start(dbPath);
   try {
     const call = (name: string, value: object, bearer = owner) =>
       reopened.request(bearer, "tools/call", { name, arguments: value });
-    const got = (await call("project_memory_get", { projectId, memoryId }, readonly)).result.structuredContent.memory;
+    const got = (
+      await call("project_memory_get", { projectId, memoryId }, readonly)
+    ).result.structuredContent.memory;
     assert.equal(got.title, "Preference");
     assert.equal(got.content, "Updated note");
-    const input = { projectId, memoryId, expectedRevision: 3, requestId: "delete" };
-    assert.deepEqual((await call("project_memory_delete", input, other)).result.structuredContent, { error: "not_found" });
-    const removed = (await call("project_memory_delete", input)).result.structuredContent;
+    const input = {
+      projectId,
+      memoryId,
+      expectedRevision: 3,
+      requestId: "delete",
+    };
+    assert.deepEqual(
+      (await call("project_memory_delete", input, other)).result
+        .structuredContent,
+      { error: "not_found" },
+    );
+    const removed = (await call("project_memory_delete", input)).result
+      .structuredContent;
     assert.equal(removed.id, memoryId);
     assert.equal(removed.revision, 4);
-    assert.deepEqual((await call("project_memory_delete", input)).result.structuredContent, removed);
-    assert.deepEqual((await call("project_memory_get", { projectId, memoryId })).result.structuredContent, { error: "not_found" });
-    assert.deepEqual((await call("project_memory_list", { projectId })).result.structuredContent.memories, []);
-  } finally { await reopened.close(); }
+    assert.deepEqual(
+      (await call("project_memory_delete", input)).result.structuredContent,
+      removed,
+    );
+    assert.deepEqual(
+      (await call("project_memory_get", { projectId, memoryId })).result
+        .structuredContent,
+      { error: "not_found" },
+    );
+    assert.deepEqual(
+      (await call("project_memory_list", { projectId })).result
+        .structuredContent.memories,
+      [],
+    );
+  } finally {
+    await reopened.close();
+  }
 });
 
 test("help matches the MCP tool list and explains only the allowed inputs", async (t) => {
@@ -475,29 +702,59 @@ test("help matches the MCP tool list and explains only the allowed inputs", asyn
     for (const bearer of [owner, readonly]) {
       const actual = (await hub.request(bearer, "tools/list")).result.tools;
       const result = (await call(bearer, {})).result.structuredContent;
-      assert.deepEqual(result.tools.map((x: { name: string }) => x.name), actual.map((x: { name: string }) => x.name));
-      assert.ok(result.tools.every((t: { inputSchema?: unknown }) => t.inputSchema));
+      assert.deepEqual(
+        result.tools.map((x: { name: string }) => x.name),
+        actual.map((x: { name: string }) => x.name),
+      );
+      assert.ok(
+        result.tools.every((t: { inputSchema?: unknown }) => t.inputSchema),
+      );
     }
     const overview = (await call(owner, {})).result.structuredContent;
     const options = overview.goals;
     const modeRules = overview.rules.join(" ");
     assert.match(modeRules, /Select Project Folder/);
-    assert.match(modeRules, /Plan to decide what to do.*Design to decide how to do it/);
-    assert.match(modeRules, /Plan and Design.*do not grant access.*Execute.*approved folder/);
-    assert.deepEqual(options.map((x: { goal: string }) => x.goal), ["create", "resume", "plan", "memory", "files"]);
-    const memoryGuide = (await call(readonly, { goal: "memory" })).result.structuredContent;
+    assert.match(
+      modeRules,
+      /Plan to decide what to do.*Design to decide how to do it/,
+    );
+    assert.match(
+      modeRules,
+      /Plan and Design.*do not grant access.*Execute.*approved folder/,
+    );
+    assert.deepEqual(
+      options.map((x: { goal: string }) => x.goal),
+      ["create", "resume", "plan", "memory", "files"],
+    );
+    const memoryGuide = (await call(readonly, { goal: "memory" })).result
+      .structuredContent;
     assert.equal(memoryGuide.workflow.goal, "memory");
     assert.equal(memoryGuide.workflow.available, true);
-    assert.ok(memoryGuide.tools.some((x: { name: string }) => x.name === "project_memory_get"));
-    assert.ok(!memoryGuide.tools.some((x: { name: string }) => x.name === "project_memory_create"));
-    assert.ok(!JSON.stringify(memoryGuide.workflow.steps).includes("project_memory_delete"));
-    const noFiles = (await call(owner, { goal: "files" })).result.structuredContent;
+    assert.ok(
+      memoryGuide.tools.some(
+        (x: { name: string }) => x.name === "project_memory_get",
+      ),
+    );
+    assert.ok(
+      !memoryGuide.tools.some(
+        (x: { name: string }) => x.name === "project_memory_create",
+      ),
+    );
+    assert.ok(
+      !JSON.stringify(memoryGuide.workflow.steps).includes(
+        "project_memory_delete",
+      ),
+    );
+    const noFiles = (await call(owner, { goal: "files" })).result
+      .structuredContent;
     assert.equal(noFiles.workflow.available, false);
     assert.deepEqual(noFiles.tools, []);
-    const mixed = (await call(owner, { goal: "plan", tool: "task_upsert" })).result;
+    const mixed = (await call(owner, { goal: "plan", tool: "task_upsert" }))
+      .result;
     assert.equal(mixed.isError, true);
     assert.deepEqual(mixed.structuredContent, { error: "invalid_input" });
-    const answer = (await call(owner, { tool: "project_memory_update" })).result.structuredContent.tool;
+    const answer = (await call(owner, { tool: "project_memory_update" })).result
+      .structuredContent.tool;
     assert.equal(answer.name, "project_memory_update");
     assert.ok(answer.inputSchema.required.includes("memoryId"));
     assert.ok(answer.inputSchema.required.includes("expectedRevision"));
@@ -506,13 +763,30 @@ test("help matches the MCP tool list and explains only the allowed inputs", asyn
     const alternatives = [{ required: ["title"] }, { required: ["content"] }];
     assert.deepEqual(answer.inputSchema.anyOf, alternatives);
     const listed = (await hub.request(owner, "tools/list")).result.tools;
-    assert.deepEqual(listed.find((x: { name: string }) => x.name === answer.name).inputSchema.anyOf, alternatives);
-    const planning = (await call(owner, { goal: "plan" })).result.structuredContent;
-    assert.match(JSON.stringify(planning.workflow), /task deletion is not supported/);
-    assert.match(JSON.stringify(planning.workflow), /old record is not edited or deleted/);
-    assert.equal(answer.examples[0].content, "Write reports in both languages.");
-    const hidden = (await call(readonly, { tool: "project_memory_delete" })).result;
+    assert.deepEqual(
+      listed.find((x: { name: string }) => x.name === answer.name).inputSchema
+        .anyOf,
+      alternatives,
+    );
+    const planning = (await call(owner, { goal: "plan" })).result
+      .structuredContent;
+    assert.match(
+      JSON.stringify(planning.workflow),
+      /task deletion is not supported/,
+    );
+    assert.match(
+      JSON.stringify(planning.workflow),
+      /old record is not edited or deleted/,
+    );
+    assert.equal(
+      answer.examples[0].content,
+      "Write reports in both languages.",
+    );
+    const hidden = (await call(readonly, { tool: "project_memory_delete" }))
+      .result;
     assert.equal(hidden.isError, true);
     assert.deepEqual(hidden.structuredContent, { error: "tool_not_available" });
-  } finally { await hub.close(); }
+  } finally {
+    await hub.close();
+  }
 });

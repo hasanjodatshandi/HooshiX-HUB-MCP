@@ -4,13 +4,14 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { makeFixtureRpc } from "./final-project-file-mcp-fixture.ts";
 import { createHub } from "../../out/server/hub.js";
 import { openProjectStore } from "../../out/server/project-store.js";
 import { createLocalProjectFolders } from "../../out/extension/project-folders.cjs";
 import { executeDeviceJob } from "../../out/extension/device-job-handlers.cjs";
 import { parseEditFileInput } from "../../out/extension/edit-file-rules.cjs";
 
-test("Execute creates a confirmed file only in its own project; Design remains nonwriting", { timeout: 8000 }, async (t) => {
+test("Execute creates a confirmed file only in its own project; Design remains nonwriting", { timeout: 14000 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "hooshix-execute-"));
   const aRoot = join(root, "first");
   const bRoot = join(root, "second");
@@ -43,11 +44,13 @@ test("Execute creates a confirmed file only in its own project; Design remains n
     assert.equal((await post("/poll", device)).status, 200);
     assert.equal((await post("/project-folders/bind", device, { projectId: left, folderGrantId: grantA, mode: "execute" })).status, 200);
     assert.equal((await post("/project-folders/bind", device, { projectId: right, folderGrantId: grantB, mode: "design" })).status, 200);
+    const mcp = await makeFixtureRpc({ services: { projects: store, hub } });
+    t.after(mcp.close);
     const write = hub.writeProjectFile!;
     assert.deepEqual(await write("owner", right, "note.txt", "B"), { error: "project_execution_required" });
     assert.deepEqual(await write("other", left, "note.txt", "X"), { error: "project_execution_required" });
     async function run(approved: boolean) {
-      const result = write("owner", left, "note.txt", "A");
+      const result = mcp.call("project_write_file", { projectId: left, path: "note.txt", text: "A" });
       const next = await (await post("/jobs/next", device)).json();
       assert.equal(next.job.operation.name, "project_write_file");
       const ran = await executeDeviceJob(next.job, {
@@ -75,7 +78,9 @@ test("Execute creates a confirmed file only in its own project; Design remains n
     assert.deepEqual(await read("owner", right, "note.txt", 0, 32768), { error: "project_execution_required" });
     assert.deepEqual(await read("other", left, "note.txt", 0, 32768), { error: "project_execution_required" });
     async function readThroughDevice(path: string, revoke = false) {
-      const pending = read("owner", left, path, 0, 32768);
+      const pending = path === "note.txt"
+        ? mcp.call("project_read_file", { projectId: left, path })
+        : read("owner", left, path, 0, 32768);
       const next = await (await post("/jobs/next", device)).json();
       assert.equal(next.job.operation.name, "project_read_file");
       let checks = 0;
@@ -123,18 +128,18 @@ test("Execute creates a confirmed file only in its own project; Design remains n
       return pending;
     }
     await writeFile(join(bRoot, "second-only.txt"), "B");
-    assert.deepEqual(await runProjectJob(list("owner", left, { path: "." }), "project_list_files"),
+    assert.deepEqual(await runProjectJob(mcp.call("project_list_files", { projectId: left, path: "." }), "project_list_files"),
       { entries: [{ name: "note.txt", kind: "file" }], nextCursor: null });
-    assert.deepEqual(await runProjectJob(edit("owner", left, insertion), "project_edit_file"), { error: "approval_denied" });
+    assert.deepEqual(await runProjectJob(mcp.call("project_edit_file", { projectId: left, path: "note.txt", text: " updated", position: { at: "end" } }), "project_edit_file"), { error: "approval_denied" });
     assert.equal(await readFile(join(aRoot, "note.txt"), "utf8"), "A");
-    assert.deepEqual(await runProjectJob(edit("owner", left, insertion), "project_edit_file", true), { edited: true, bytesInserted: 8 });
+    assert.deepEqual(await runProjectJob(mcp.call("project_edit_file", { projectId: left, path: "note.txt", text: " updated", position: { at: "end" } }), "project_edit_file", true), { edited: true, bytesInserted: 8 });
     assert.equal(await readFile(join(aRoot, "note.txt"), "utf8"), "A updated");
     assert.equal(await readFile(join(bRoot, "note.txt"), "utf8"), "B");
     const remove = hub.deleteProjectFile!;
     assert.deepEqual(await remove("owner", right, "note.txt"), { error: "project_execution_required" });
     assert.deepEqual(await remove("other", left, "note.txt"), { error: "project_execution_required" });
     async function removeThroughDevice(decision: "deny" | "stale" | "dirty" | "approve") {
-      const pending = remove("owner", left, "note.txt");
+      const pending = mcp.call("project_delete_file", { projectId: left, path: "note.txt" });
       const next = await (await post("/jobs/next", device)).json();
       assert.equal(next.job.operation.name, "project_delete_file");
       const ran = await executeDeviceJob(next.job, {
@@ -158,6 +163,27 @@ test("Execute creates a confirmed file only in its own project; Design remains n
     assert.equal(await readFile(join(aRoot, "note.txt"), "utf8"), "A updated");
     assert.deepEqual(await removeThroughDevice("approve"), { deleted: true });
     assert.deepEqual(await readdir(aRoot), []);
+    assert.equal(await readFile(join(bRoot, "note.txt"), "utf8"), "B");
+    const cases = [
+      ["project_read_file", { path: "note.txt" }], ["project_list_files", { path: "." }],
+      ["project_write_file", { path: "note.txt", text: "B" }],
+      ["project_edit_file", { path: "note.txt", text: "B", position: { at: "end" } }],
+      ["project_delete_file", { path: "note.txt" }],
+    ] as const;
+    for (const mode of ["design", "plan"] as const) {
+      if (mode === "plan") {
+        const planGrant = await picker.select("local", right, bRoot, "plan");
+        assert.ok(planGrant);
+        assert.equal((await post("/project-folders/bind", device, { projectId: right, folderGrantId: planGrant, mode })).status, 200);
+      }
+      for (const [tool, args] of cases)
+        assert.deepEqual(await mcp.call(tool, { ...args, projectId: right }), { error: "project_execution_required" }, tool + " " + mode);
+    }
+    for (const [tool, args] of cases) {
+      assert.deepEqual(await mcp.call(tool, { ...args, projectId: left }, "other"), { error: "project_execution_required" });
+      if (tool !== "project_read_file" && tool !== "project_list_files")
+        assert.ok((await mcp.call(tool, { ...args, projectId: left }, "readonly")).error);
+    }
     assert.equal(await readFile(join(bRoot, "note.txt"), "utf8"), "B");
     const replacement = key();
     assert.equal((await post("/pair/oauth", "test-pair", { deviceKey: replacement })).status, 200);

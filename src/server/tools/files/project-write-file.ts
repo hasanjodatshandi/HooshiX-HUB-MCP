@@ -47,7 +47,11 @@ export const projectWriteFileTool: McpTool = {
           ? await write(subject, projectId, file.path, file.text)
           : { error: "invalid_input" };
         return "error" in result
-          ? { isError: true, content: [{ type: "text", text: result.error }] }
+          ? {
+              isError: true,
+              content: [{ type: "text", text: result.error }],
+              structuredContent: { error: result.error },
+            }
           : {
               content: [{ type: "text", text: "Project file created." }],
               structuredContent: result,
