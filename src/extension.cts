@@ -25,6 +25,10 @@ import {
 } from "./extension/device-client.cjs";
 import { createDeviceLogin } from "./extension/device-login.cjs";
 import {
+  healthyHeartbeatDelay,
+  heartbeatFailure,
+} from "./extension/heartbeat-policy.cjs";
+import {
   createConnectionView,
   type ConnectionState,
 } from "./extension/connection-view.cjs";
@@ -50,6 +54,8 @@ let view: ReturnType<typeof createConnectionView>;
 let browserLogin: AbortController | undefined;
 let deviceToken: string | undefined;
 let polling: ReturnType<typeof setTimeout> | undefined;
+let heartbeatGrace: ReturnType<typeof setTimeout> | undefined;
+let wakeDeviceJobRetry: (() => void) | undefined;
 let generation = 0;
 let pairing = false;
 let disconnecting = false;
@@ -256,11 +262,22 @@ function startDeviceJobs(token: string) {
             break;
           const retry =
             error instanceof DeviceRequestError ? error.retryAfterMs : 0;
-          await sleep(
-            Math.min(2_147_483_647, Math.max(15_000, retry)),
-            undefined,
-            { signal },
-          );
+          const retryWait = new AbortController();
+          const wake = () => retryWait.abort();
+          const limited =
+            error instanceof DeviceRequestError && error.status === 429;
+          if (!limited) wakeDeviceJobRetry = wake;
+          try {
+            await sleep(
+              Math.min(2_147_483_647, Math.max(15_000, retry)),
+              undefined,
+              { signal: AbortSignal.any([signal, retryWait.signal]) },
+            );
+          } catch {
+            if (signal.aborted) break;
+          } finally {
+            if (wakeDeviceJobRetry === wake) wakeDeviceJobRetry = undefined;
+          }
         }
       }
     } catch {
@@ -282,21 +299,34 @@ function stopDeviceJobs() {
 }
 
 // A successful heartbeat resets the retry streak; jitter spreads requests across clients.
-async function pollDevice(token: string, step: number, failures = 0) {
+async function pollDevice(
+  token: string,
+  step: number,
+  failures = 0,
+  lastConfirmed?: number,
+) {
   const isCurrent = () => token === deviceToken && step === generation;
   if (!isCurrent()) return;
-  let delay = 27_000 + Math.floor(Math.random() * 6_001);
+  let delay = healthyHeartbeatDelay();
   let nextFailures = 0;
   try {
     await device.poll(token);
     if (!isCurrent()) return;
     if (state !== "connected")
       updateState("connected", "HooshiX: heartbeat confirmed by the hub.");
-    if (failures > 0) startDeviceJobs(token);
+    lastConfirmed = performance.now();
+    if (heartbeatGrace) clearTimeout(heartbeatGrace);
+    heartbeatGrace = undefined;
+    if (failures > 0) {
+      wakeDeviceJobRetry?.();
+      startDeviceJobs(token);
+    }
   } catch (error) {
     if (!isCurrent()) return;
     if (error instanceof DeviceRequestError && error.status === 401) {
       stopDeviceJobs();
+      if (heartbeatGrace) clearTimeout(heartbeatGrace);
+      heartbeatGrace = undefined;
       deviceToken = undefined;
       disconnecting = true;
       updateState(
@@ -311,23 +341,34 @@ async function pollDevice(token: string, step: number, failures = 0) {
       }
       return;
     }
-    if (state !== "retrying")
-      updateState(
-        "retrying",
-        "HooshiX: heartbeat did not reach the hub; retrying.",
-      );
-    nextFailures = Math.min(failures + 1, 4);
-    const backoff = Math.min(300_000, 45_000 * 2 ** (nextFailures - 1));
-    delay = backoff - Math.floor(Math.random() * 5_001);
-    if (error instanceof DeviceRequestError && error.status === 429)
-      delay = Math.min(
-        2_147_483_647,
-        Math.max(delay, error.retryAfterMs + Math.floor(Math.random() * 5_001)),
-      );
+    const rateLimit =
+      error instanceof DeviceRequestError && error.status === 429
+        ? error.retryAfterMs
+        : 0;
+    const failure = heartbeatFailure(
+      failures,
+      lastConfirmed,
+      performance.now(),
+      rateLimit,
+    );
+    delay = failure.delay;
+    nextFailures = failure.streak;
+    const showRetrying = () => {
+      heartbeatGrace = undefined;
+      if (isCurrent() && state !== "retrying")
+        updateState(
+          "retrying",
+          "HooshiX: heartbeat did not reach the hub; retrying.",
+        );
+    };
+    if (heartbeatGrace) clearTimeout(heartbeatGrace);
+    if (state === "connected" && failure.graceRemaining > 0)
+      heartbeatGrace = setTimeout(showRetrying, failure.graceRemaining);
+    else showRetrying();
   }
   if (isCurrent())
     polling = setTimeout(
-      () => void pollDevice(token, step, nextFailures),
+      () => void pollDevice(token, step, nextFailures, lastConfirmed),
       delay,
     );
 }
@@ -519,6 +560,8 @@ function stopPolling() {
   browserLogin?.abort();
   if (polling) clearTimeout(polling);
   polling = undefined;
+  if (heartbeatGrace) clearTimeout(heartbeatGrace);
+  heartbeatGrace = undefined;
   const token = deviceToken;
   deviceToken = undefined;
   return token;
