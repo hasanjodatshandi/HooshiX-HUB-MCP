@@ -1,5 +1,6 @@
 import { LARGE_FILE_IO_TIMEOUT_MS } from "../extension/write-file-rules.cjs";
 import { readFileOperation } from "./tools/files/file-device-operation.js";
+import { parseTerminalText, type TerminalLsResult } from "../extension/terminal.cjs";
 import { listFilesOperation } from "./tools/files/list-files-operation.js";
 import type { ListFilesInput } from "../extension/list-files-rules.cjs";
 import { deleteFileOperation } from "./tools/files/delete-file-operation.js";
@@ -20,6 +21,7 @@ type HubOptions = {
   enableFileEdits?: boolean;
   enableFileDeletes?: boolean;
   enableFileListings?: boolean;
+  enableTerminalLs?: boolean;
   jobStore?: DeviceJobStore;
   heartbeatTtl?: number;
   freshStatusMs?: number;
@@ -62,6 +64,7 @@ export function createHub(
     enableFileEdits = false,
     enableFileDeletes = false,
     enableFileListings = false,
+    enableTerminalLs = false,
     jobStore,
     heartbeatTtl = 18000,
     freshStatusMs = 6500,
@@ -92,7 +95,7 @@ export function createHub(
   }
   const counts = { ...initialCounters };
   const jobs =
-    enableFileReads || enableFileWrites || enableFileEdits || enableFileDeletes || enableFileListings
+    enableFileReads || enableFileWrites || enableFileEdits || enableFileDeletes || enableFileListings || enableTerminalLs
       ? createDeviceJobs(now, jobStore)
       : undefined;
   function activeDevice(account: string) {
@@ -233,6 +236,25 @@ export function createHub(
       ? {
           listDeviceFiles(account: string, input: ListFilesInput) {
             return runDeviceOperation(account, listFilesOperation(input));
+          },
+        }
+      : {}),
+    ...(enableTerminalLs
+      ? {
+          async runTerminalLs(account: string, input: unknown) {
+            const parsed = parseTerminalText(input);
+            if (!parsed) return { error: "invalid_input" } as const;
+            const list = listFilesOperation({ path: "." });
+            return runDeviceOperation<TerminalLsResult>(account, {
+              ...list,
+              name: "terminal_command",
+              input: parsed,
+              parseResult(reply) {
+                if (reply && typeof reply === "object" && "error" in reply &&
+                    reply.error === "unsupported_command") return { error: "unsupported_command" };
+                return list.parseResult(reply);
+              },
+            });
           },
         }
       : {}),

@@ -12,10 +12,12 @@ export interface McpAccessOptions {
   enableFileEdits?: boolean;
   enableFileDeletes?: boolean;
   enableFileListings?: boolean;
+  enableTerminalLs?: boolean;
 }
 export const MCP_STATUS_SCOPE = "mcp:status:read";
 export const MCP_FILES_READ_SCOPE = "mcp:files:read";
 export const MCP_FILES_WRITE_SCOPE = "mcp:files:write";
+export const MCP_TERMINAL_SCOPE = "mcp:terminal:shell";
 export const MCP_FILES_LIST_SCOPE = "mcp:files:list";
 export const MCP_FILES_DELETE_SCOPE = "mcp:files:delete";
 export const MCP_FILES_EDIT_SCOPE = "mcp:files:edit";
@@ -71,6 +73,7 @@ export function createMcpAccess(options: McpAccessOptions) {
       ...(options.enableFileEdits ? [MCP_FILES_EDIT_SCOPE] : []),
       ...(options.enableFileDeletes ? [MCP_FILES_DELETE_SCOPE] : []),
       ...(options.enableFileListings ? [MCP_FILES_LIST_SCOPE] : []),
+      ...(options.enableTerminalLs ? [MCP_TERMINAL_SCOPE] : []),
     ]),
   });
   const challenge = (

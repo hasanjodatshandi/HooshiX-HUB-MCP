@@ -54,8 +54,9 @@ const enableFileWrites = process.env.HOOSHIX_ENABLE_FILE_WRITES === "1";
 const enableFileEdits = process.env.HOOSHIX_ENABLE_FILE_EDITS === "1";
 const enableFileDeletes = process.env.HOOSHIX_ENABLE_FILE_DELETES === "1";
 const enableFileListings = process.env.HOOSHIX_ENABLE_FILE_LISTINGS === "1";
+const enableTerminalLs = process.env.HOOSHIX_ENABLE_TERMINAL_LS === "1";
 const jobStore =
-  enableFileReads || enableFileWrites || enableFileEdits || enableFileDeletes || enableFileListings
+  enableFileReads || enableFileWrites || enableFileEdits || enableFileDeletes || enableFileListings || enableTerminalLs
     ? (await import("./device-job-store.js")).openDeviceJobStore(
         process.env.HOOSHIX_DEVICE_JOB_DB ||
           join(dirname(deviceStatePath), "jobs.sqlite"),
@@ -71,6 +72,7 @@ const hub = createHub(
     enableFileEdits,
     enableFileDeletes,
     enableFileListings,
+    enableTerminalLs,
     ...(jobStore ? { jobStore } : {}),
     // Normal extension heartbeats are 27–33 seconds apart.
     heartbeatTtl: 100_000,
@@ -97,6 +99,7 @@ const mcp = createMcpServer({
   enableFileEdits,
   enableFileDeletes,
   enableFileListings,
+  enableTerminalLs,
 });
 attachIssuerDiscovery(mcp, {
   realm: config.realmPath,
@@ -107,6 +110,7 @@ attachIssuerDiscovery(mcp, {
   enableFileEdits,
   enableFileDeletes,
   enableFileListings,
+  enableTerminalLs,
 });
 attachIdentityAdmission(mcp);
 // These counters are local only; the public Caddy routes do not forward this endpoint.

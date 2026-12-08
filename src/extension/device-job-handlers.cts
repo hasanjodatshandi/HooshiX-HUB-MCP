@@ -4,6 +4,7 @@
  * by operation name. To add a job, implement its handler in its own file,
  * import it here, and add it to the handlers array. Do not edit the job loop.
  */
+import { terminalLsDeviceJob } from "./terminal.cjs";
 import { listFilesDeviceJob } from "./directory-lister.cjs";
 import { deleteFileDeviceJob } from "./file-deleter.cjs";
 import { editFileDeviceJob } from "./file-editor.cjs";
@@ -41,6 +42,7 @@ const handlers: readonly DeviceJobHandler[] = [
   editFileDeviceJob,
   deleteFileDeviceJob,
   listFilesDeviceJob,
+  terminalLsDeviceJob,
 ];
 
 export function hasEnabledDeviceJobHandler(context: DeviceJobContext) {

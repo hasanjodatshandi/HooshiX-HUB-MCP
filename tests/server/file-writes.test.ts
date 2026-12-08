@@ -18,12 +18,12 @@ test("MCP writes require scope and feature flag and route only to the enrolled d
   const issuer = "https://issuer.example.test";
   const resource = "https://hub.example.test/mcp";
   const hub = createHub({ alice: "fixture-a", bob: "fixture-b" }, {
-    enableFileWrites: true, enableFileEdits: true, enableFileDeletes: true, enableFileListings: true, jobStore: openDeviceJobStore(dbPath),
+    enableFileWrites: true, enableFileEdits: true, enableFileDeletes: true, enableFileListings: true, enableTerminalLs: true, jobStore: openDeviceJobStore(dbPath),
     verifyPairToken: async name => name === "fixture-a" ? "alice" : name === "fixture-b" ? "bob" : null,
   });
   const origin = await hub.listen();
   const options = { issuer, resource, allowedSubjects: ["alice", "bob"], resolveKey: async () => keys.publicKey, services: { hub } };
-  const enabled = createMcpServer({ ...options, enableFileWrites: true, enableFileEdits: true, enableFileDeletes: true, enableFileListings: true }).listen(0, "127.0.0.1");
+  const enabled = createMcpServer({ ...options, enableFileWrites: true, enableFileEdits: true, enableFileDeletes: true, enableFileListings: true, enableTerminalLs: true }).listen(0, "127.0.0.1");
   const disabled = createMcpServer({ ...options, enableFileReads: true }).listen(0, "127.0.0.1");
   try {
     await Promise.all([once(enabled, "listening"), once(disabled, "listening")]);
@@ -163,6 +163,32 @@ test("MCP writes require scope and feature flag and route only to the enrolled d
     assert.deepEqual(listing.result, expectedList);
     assert.equal((await post("/jobs/result", alice, { id: listJob.id, ...listing.result })).status, 200);
     assert.deepEqual((await pendingList).result.structuredContent, expectedList);
+    const terminal = basic + " mcp:terminal:ls";
+    assert.deepEqual(await names(terminal), ["device_status", "terminal_command"]);
+    assert.deepEqual(await names(terminal, disabledAddress.port), ["device_status"]);
+    for (const cmd of ["LS", "ls -l", "ls /", "ls;", "cd", "ls\n", " ls"]) {
+      const pendingDenial = rpc(terminal, "tools/call", { name: "terminal_command", arguments: { cmd } });
+      const { job } = await (await post("/jobs/next", alice)).json();
+      assert.deepEqual(job.operation, { name: "terminal_command", input: { cmd } });
+      const rejected = await handlers.executeDeviceJob(job, { workFolder: root, canWrite: () => true, log() {} });
+      assert.deepEqual(rejected?.result, { error: "unsupported_command" });
+      assert.equal((await post("/jobs/result", alice, { id: job.id, ...rejected?.result })).status, 200);
+      const denial = await pendingDenial;
+      assert.equal(denial.result.isError, true);
+      assert.equal(denial.result.content[0].text, "unsupported_command");
+    }
+    const blockedOnDevice = await handlers.executeDeviceJob({
+      id: "fixture", operation: { name: "terminal_command", input: { cmd: "ls -l" } },
+    }, { workFolder: root, canWrite: () => true, log() {} });
+    assert.deepEqual(blockedOnDevice?.result, { error: "unsupported_command" });
+    const pendingLs = rpc(terminal, "tools/call", { name: "terminal_command", arguments: { cmd: "ls" } });
+    const { job: lsJob } = await (await post("/jobs/next", alice)).json();
+    assert.deepEqual(lsJob.operation, { name: "terminal_command", input: { cmd: "ls" } });
+    const lsResult = await handlers.executeDeviceJob(lsJob, { workFolder: root, canWrite: () => true, log() {} });
+    assert.ok(lsResult && "entries" in lsResult.result);
+    assert.ok((lsResult.result.entries as Array<{name: string}>).some(entry => entry.name === "docs"));
+    assert.equal((await post("/jobs/result", alice, { id: lsJob.id, ...lsResult.result })).status, 200);
+    assert.deepEqual((await pendingLs).result.structuredContent, lsResult.result);
     const transfer = (args: object) => rpc(write, "tools/call", { name: "write_file_transfer", arguments: args });
     const chunks = ["a".repeat(4096), "متن"];
     const total = chunks.reduce((n, text) => n + Buffer.byteLength(text), 0);
