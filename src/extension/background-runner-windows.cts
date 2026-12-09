@@ -1,0 +1,223 @@
+import { execFile } from "node:child_process";
+import { constants as fs } from "node:fs";
+import { access, copyFile, lstat, mkdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
+import { join, win32 } from "node:path";
+import { promisify } from "node:util";
+import { setTimeout as sleep } from "node:timers/promises";
+import { windowsRunnerTask } from "./background-runner-windows-task.cjs";
+
+const exec = promisify(execFile);
+type Options = { storage: string; bundledWorker: string; windowsDir: string };
+type Task = ReturnType<typeof windowsRunnerTask>;
+
+export function decodeWindowsTaskXml(bytes: Buffer) {
+  if ((bytes[0]===0xff && bytes[1]===0xfe) ||
+      (bytes[0]===0x3c && bytes[1]===0x00) ||
+      (bytes[0]===0x0d && bytes[1]===0x00))
+    return new TextDecoder("utf-16le",{fatal:true}).decode(bytes);
+  if ((bytes[0]===0xfe && bytes[1]===0xff) ||
+      (bytes[0]===0x00 && bytes[1]===0x3c))
+    return new TextDecoder("utf-16be",{fatal:true}).decode(bytes);
+  return new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+}
+
+function responseXml(output: string) {
+  // Task Scheduler may serialize apostrophes, quotes and whitespace differently.
+  return output.replace(/^\uFEFF/, "").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/\r/g, "");
+}
+
+export function matchesWindowsRunnerTask(output: string, expected: Task, sid: string) {
+  return windowsRunnerTaskMismatch(output,expected,sid)===undefined;
+}
+
+export function windowsRunnerTaskMismatch(output:string,expected:Task,sid:string,actualRunLevel?:number) {
+  const clean=responseXml(output).replace(/<!--[\s\S]*?-->/g,"");
+  if (clean.length>16000 || clean.includes("\0") || !/<Task(?:\s|>)/.test(clean)) return "xml";
+  if (!clean.includes("<Description>HooshiX Background Runner</Description>")) return "description";
+  const principal=/<Principal(?:\s[^>]*)?>([\s\S]*?)<\/Principal>/.exec(clean)?.[1];
+  if (!principal || (clean.match(/<Principal(?:>|\s)/g)?.length!==1) ||
+      !principal.includes("<UserId>"+sid+"</UserId>")) return "principal";
+  if (!principal.includes("<LogonType>InteractiveToken</LogonType>")) return "logon-type";
+  if (/<RunLevel>HighestAvailable<\/RunLevel>/.test(principal) ||
+      (actualRunLevel !== undefined && actualRunLevel !== 0) ||
+      (actualRunLevel === undefined && !principal.includes("<RunLevel>LeastPrivilege</RunLevel>")))
+    return "run-level";
+  if (!clean.includes("<Command>"+responseXml(expected.command)+"</Command>")) return "executable";
+  if (!clean.includes("<Arguments>"+responseXml(expected.argumentsValue)+"</Arguments>")) return "arguments";
+  if ((clean.match(/<Exec(?:>|\s)/g)?.length!==1) ||
+      /<(?:ComHandler|ShowMessage|SendEmail|BootTrigger)\b/.test(clean)) return "actions";
+  return undefined;
+}
+
+export function createWindowsBackgroundRunner(options: Options) {
+  const { storage, bundledWorker, windowsDir } = options;
+  const worker = join(storage, "background-runner-agent.cjs");
+  const heartbeat = join(storage, "heartbeat.json");
+  const evidence = join(storage, "windows-runner.json");
+  const call = (file: string, args: string[]) =>
+    exec(file, args, { timeout: 8000, maxBuffer: 32768, windowsHide: true });
+  const utility = (name: string) => win32.join(windowsDir, "System32", name);
+  const tool = (...args: string[]) => call(utility("schtasks.exe"), args);
+  async function identity() {
+    const { stdout } = await call(utility("whoami.exe"), ["/user", "/fo", "csv", "/nh"]);
+    const matches = stdout.match(/"S-1-5-(?:\d+-){1,13}\d+"/g);
+    if (matches?.length !== 1) throw new Error("invalid_windows_sid");
+    return matches[0].slice(1, -1);
+  }
+  async function stateFile() {
+    try {
+      const file = await lstat(evidence);
+      if (!file.isFile() || file.isSymbolicLink() || file.size > 2000) throw new Error("unsafe_runner_state");
+      const data = JSON.parse(await readFile(evidence, "utf8"));
+      if (typeof data.node !== "string" || typeof data.sid !== "string") throw new Error("unsafe_runner_state");
+      return { node: data.node as string, sid: data.sid as string };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw e;
+    }
+  }
+  async function ownTask(sid: string, node: string) {
+    const task = windowsRunnerTask(sid, node, storage);
+    const { stdout } = await exec(utility("schtasks.exe"),["/Query","/TN",task.name,"/XML"],{
+      timeout:8000,maxBuffer:32768,windowsHide:true,encoding:"buffer",
+    });
+    let decoded:string;
+    try{decoded=decodeWindowsTaskXml(stdout);}catch{throw new Error("unexpected_windows_task:encoding");}
+    let mismatch=windowsRunnerTaskMismatch(decoded,task,sid);
+    if (mismatch==="run-level") {
+      // XML export can normalize or omit a default. Query the registered task's effective privilege.
+      if (!/^[A-Za-z0-9.-]{1,140}$/.test(task.name)) throw new Error("invalid_windows_task_name");
+      const code="$ErrorActionPreference='Stop';" +
+        "$s=New-Object -ComObject 'Schedule.Service';$s.Connect();" +
+        "$t=$s.GetFolder('\\').GetTask('" + task.name + "');" +
+        "[Console]::Write([int]$t.Definition.Principal.RunLevel)";
+      let effective:string;
+      try {
+        const {stdout}=await call(utility("WindowsPowerShell\\v1.0\\powershell.exe"),
+          ["-NoLogo","-NoProfile","-NonInteractive","-Command",code]);
+        effective=stdout.trim();
+      } catch { throw new Error("unexpected_windows_task:run-level-unavailable"); }
+      if(effective!=="0")throw new Error("unexpected_windows_task:run-level-not-limited");
+      mismatch=windowsRunnerTaskMismatch(decoded,task,sid,0);
+    }
+    if (mismatch) throw new Error("unexpected_windows_task:"+mismatch);
+    return task;
+  }
+  async function control(node: string, action: "enable" | "disable" | "state") {
+    const { stdout } = await call(node, [worker, heartbeat, action]);
+    if (stdout.trim() === "enabled") return true;
+    if (stdout.trim() === "disabled") return false;
+    throw new Error("runner_state_unconfirmed");
+  }
+  async function heartbeatState(since: number) {
+    try {
+      const file = await lstat(heartbeat);
+      if (!file.isFile() || file.isSymbolicLink() || file.size > 4096) return;
+      const data = JSON.parse(await readFile(heartbeat, "utf8"));
+      if (Number.isInteger(data.pid) && data.pid > 0 &&
+          Number.isSafeInteger(data.observedAt) && data.observedAt >= since &&
+          data.observedAt <= Date.now() && Date.now() - data.observedAt < 4000 &&
+          typeof data.accepting === "boolean" && Number.isInteger(data.active))
+        return data.accepting ? "running" as const : "draining" as const;
+    } catch { return undefined; }
+  }
+  async function enable(executable: string) {
+    if (process.platform !== "win32") throw new Error("unsupported_platform");
+    const realNode = await realpath(executable);
+    const sid = await identity();
+    const task = windowsRunnerTask(sid, realNode, storage);
+    await access(realNode, fs.X_OK);
+    const v = /^v(\d+)\.\d+\.\d+$/.exec((await call(realNode, ["--version"])).stdout.trim());
+    if (!v || Number(v[1]) < 24) throw new Error("unsupported_node");
+    await mkdir(storage, { recursive: true, mode: 0o700 });
+    const checkedStorage = await lstat(storage);
+    if (!checkedStorage.isDirectory() || checkedStorage.isSymbolicLink() ||
+        (await realpath(storage)).toLowerCase() !== storage.toLowerCase()) throw new Error("unsafe_storage");
+    const previous = await stateFile();
+    if (previous) {
+      if (previous.sid !== sid || previous.node !== realNode) throw new Error("unexpected_windows_task");
+      await ownTask(sid, realNode);
+    } else {
+      const created: string[] = [];
+      let registered = false;
+      const config = join(storage, "task-definition.xml");
+      try {
+        for (const [source, destination] of [
+          [bundledWorker, worker],
+          [join(bundledWorker, "..", "background-runner-preview-store.cjs"),
+            join(storage, "background-runner-preview-store.cjs")],
+          [join(bundledWorker,"..","background-runner-credential.cjs"),join(storage,"background-runner-credential.cjs")],
+          [join(bundledWorker,"..","background-runner-sync.cjs"),join(storage,"background-runner-sync.cjs")],
+        ] as const) {
+          await copyFile(source, destination, fs.COPYFILE_EXCL);
+          created.push(destination);
+        }
+        await writeFile(config, Buffer.from("\uFEFF" + task.definition, "utf16le"), { flag: "wx" });
+        created.push(config);
+        // No /F: never replace an existing scheduled task that we do not own.
+        await tool("/Create", "/TN", task.name, "/XML", config);
+        registered = true;
+        await ownTask(sid, realNode);
+        await writeFile(evidence, JSON.stringify({ sid, node: realNode }), { flag: "wx" });
+      } catch (e) {
+        try {
+          if (registered) await tool("/Delete", "/TN", task.name, "/F");
+        } catch { /* Leave an unrecognized task untouched. */ }
+        for (const file of created.reverse()) await unlink(file).catch(() => undefined);
+        throw e;
+      }
+    }
+    await control(realNode, "enable");
+    try {
+      await tool("/Change", "/TN", task.name, "/Enable");
+      const since = Date.now();
+      if (!(await heartbeatState(since - 1000))) await tool("/Run", "/TN", task.name);
+      for (let i = 0; i < 20; i++) {
+        if (await heartbeatState(since)) return "running";
+        await sleep(250);
+      }
+      throw new Error("runner_state_unconfirmed");
+    } catch (e) {
+      await control(realNode, "disable").catch(() => undefined);
+      await tool("/Change", "/TN", task.name, "/Disable").catch(() => undefined);
+      throw e;
+    }
+  }
+  async function disable() {
+    if (process.platform !== "win32") throw new Error("unsupported_platform");
+    const previous = await stateFile();
+    if (!previous) return "not_installed";
+    if (previous.sid !== await identity()) throw new Error("unexpected_windows_task");
+    const task = await ownTask(previous.sid, previous.node);
+    await control(previous.node, "disable");
+    await tool("/Change", "/TN", task.name, "/Disable");
+    return "draining";
+  }
+  async function inspect() {
+    const previous = await stateFile();
+    if (!previous) return { enabled: false, state: "stopped" } as const;
+    const sid = await identity();
+    if (previous.sid !== sid) throw new Error("unexpected_windows_task");
+    const task = windowsRunnerTask(sid, previous.node, storage);
+    const code = "$ErrorActionPreference='Stop';" +
+      "$s=New-Object -ComObject 'Schedule.Service';$s.Connect();" +
+      "$t=$s.GetFolder('\\').GetTask('" + task.name + "');" +
+      "[Console]::Write([int]$t.Enabled);" +
+      "[Console]::Write(':');[Console]::Write([int]$t.State)";
+    const { stdout } = await call(utility("WindowsPowerShell\\v1.0\\powershell.exe"),
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code]);
+    const match = /^([01]):([0-4])$/.exec(stdout.trim());
+    if (!match) throw new Error("unexpected_windows_task_status");
+    const enabled = match[1] === "1";
+    const active = match[2] === "4";
+    return { enabled, state: active ? await heartbeatState(0) ?? "unconfirmed" : "stopped" } as const;
+  }
+  async function installedNode() {
+    const previous = await stateFile();
+    if (!previous) return undefined;
+    if (previous.sid !== await identity()) throw new Error("unexpected_windows_task");
+    await ownTask(previous.sid, previous.node);
+    return previous.node;
+  }
+  return { enable, disable, inspect, installedNode };
+}

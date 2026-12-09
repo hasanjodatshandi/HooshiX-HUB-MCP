@@ -42,6 +42,8 @@ export HOOSHIX_ENABLE_PROJECTS=1
 export HOOSHIX_ENABLE_PROJECT_WORKSPACES="${HOOSHIX_ENABLE_PROJECT_WORKSPACES:-1}"
 # Skip per-operation project mutation prompts only when explicitly enabled.
 export HOOSHIX_SKIP_PROJECT_FILE_CONFIRMATION="${HOOSHIX_SKIP_PROJECT_FILE_CONFIRMATION:-1}"
+# Keep Runner available after normal hub recovery; operators can explicitly opt out.
+export HOOSHIX_ENABLE_BACKGROUND_RUNNER="${HOOSHIX_ENABLE_BACKGROUND_RUNNER:-1}"
 export HOOSHIX_HUB_TOOL_STATE_DIR="$state/devices"
 if [[ -f "$state/public-accounts.enabled" && ! -L "$state/public-accounts.enabled" &&
     "$(stat -c '%a:%u' "$state/public-accounts.enabled")" == "600:$EUID" ]]; then

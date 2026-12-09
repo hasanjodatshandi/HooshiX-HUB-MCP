@@ -22,6 +22,11 @@ host=hub.hooshix-agent.ir
 live_ports='( sport = :45894 or sport = :45895 or sport = :45897 )'
 stage_ports='( sport = :45914 or sport = :45915 or sport = :45917 )'
 
+runner=${HOOSHIX_ENABLE_BACKGROUND_RUNNER:-1}
+[[ $runner == 0 || $runner == 1 ]] || {
+    echo 'HOOSHIX_ENABLE_BACKGROUND_RUNNER must be 0 or 1.' >&2
+    exit 2
+}
 project_workspaces=${HOOSHIX_ENABLE_PROJECT_WORKSPACES:-1}
 [[ $project_workspaces == 0 || $project_workspaces == 1 ]] || {
     echo 'HOOSHIX_ENABLE_PROJECT_WORKSPACES must be 0 or 1.' >&2
@@ -38,6 +43,14 @@ healthy() {
 binding_route_is_protected() {
     [[ $(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --max-time 4 \
     --resolve "$host:443:127.0.0.1" -X POST "https://$host/project-folders/bind") == 401 ]]
+}
+
+runner_routes_are_protected() {
+    local base=$1 route
+    shift
+    for route in enroll poll report; do
+        [[ $(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' --max-time 4             "$@" -X POST "$base/runner/$route") == 401 ]] || return 1
+    done
 }
 
 # Preflight: private state, healthy live runtime, and a known-good process to replace.
@@ -58,6 +71,10 @@ oldscript=$(tr '\000' '\n' <"/proc/$oldpid/cmdline" | grep 'start-hub\.js$' || t
 [[ -n $oldscript && $(realpath -- "$oldscript") == "$live/out/server/start-hub.js" ]] ||
 fail 'The process on :45895 is not the expected hub.'
 oldparent=$(ps -o ppid= -p "$oldpid" | tr -d ' ')
+old_runner=0
+if grep -zFxq 'HOOSHIX_ENABLE_BACKGROUND_RUNNER=1' "/proc/$oldpid/environ"; then
+    old_runner=1
+fi
 old_workspaces=0
 if grep -zFxq 'HOOSHIX_ENABLE_PROJECT_WORKSPACES=1' "/proc/$oldpid/environ"; then
     old_workspaces=1
@@ -76,6 +93,7 @@ printf '%s\n' '{"version":1,"devices":[],"claims":[]}' >"$stage/device/state.jso
 : >"$stage/device/revoked-accounts"
 chmod 600 "$stage/device/state.json" "$stage/device/revoked-accounts"
 node_modules/.bin/tsc -p tsconfig.json --outDir "$stage/out"
+cp -- src/web/approval.css "$stage/out/web/approval.css"
 [[ -f "$stage/out/server/start-hub.js" && -f "$stage/out/mcp-server.js" ]] ||
 fail 'The staged build is incomplete.'
 grep -Fq '"device_status"' "$stage/out/server/tools/device-status.js" ||
@@ -109,6 +127,7 @@ HOOSHIX_HUB_CONFIG_FILE="$stage/runtime.json" \
 HOOSHIX_PILOT_DEVICE_STATE="$stage/device/state.json" \
 HOOSHIX_REVOKED_ACCOUNTS_FILE="$stage/device/revoked-accounts" \
 HOOSHIX_PUBLIC_ACCOUNTS=1 \
+HOOSHIX_ENABLE_BACKGROUND_RUNNER="$runner" \
 HOOSHIX_ENABLE_PROJECT_WORKSPACES="$project_workspaces" \
 HOOSHIX_ENABLE_FILE_READS="$project_workspaces" \
 HOOSHIX_ENABLE_FILE_WRITES="$project_workspaces" \
@@ -143,6 +162,15 @@ if [[ $(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 -X POST http://127.
   stop_staged
   remove_stage
   fail 'The staged MCP endpoint did not reject an unauthenticated request.'
+fi
+if [[ $runner == 1 ]]; then
+    if ! grep -Fq 'mcp:runner:run' <<<"$meta" ||
+        ! runner_routes_are_protected http://127.0.0.1:45914; then
+        stop_staged
+        remove_stage
+        fail 'The staged Background Runner checks did not pass.'
+    fi
+    echo 'STAGED_BACKGROUND_RUNNER_OK'
 fi
 if [[ $project_workspaces == 1 ]]; then
   if ! grep -q 'mcp:files:read' <<<"$meta" ||
@@ -183,7 +211,7 @@ finish() {
     done
     if [[ -d "$live/out" ]]; then mv -- "$live/out" "$p/.failed-out-${stage##*.}-$$"; fi
     if [[ -d "$old" ]]; then mv -- "$old" "$live/out"; fi
-    HOOSHIX_ENABLE_PROJECT_WORKSPACES="$old_workspaces" bash scripts/recovery/recover-hub.sh || echo 'ROLLBACK_HEALTH_NOT_CONFIRMED' >&2
+    HOOSHIX_ENABLE_BACKGROUND_RUNNER="$old_runner" HOOSHIX_ENABLE_PROJECT_WORKSPACES="$old_workspaces" bash scripts/recovery/recover-hub.sh || echo 'ROLLBACK_HEALTH_NOT_CONFIRMED' >&2
     exit 1
   fi
   if [[ $rc -eq 0 ]]; then remove_stage; fi
@@ -204,7 +232,7 @@ if kill -0 "$oldparent" 2>/dev/null; then fail 'The previous hub launcher did no
 mv -- "$live/out" "$old"
 mv -- "$stage/out" "$live/out"
 changed=1
-HOOSHIX_ENABLE_PROJECT_WORKSPACES="$project_workspaces" bash scripts/recovery/recover-hub.sh
+HOOSHIX_ENABLE_BACKGROUND_RUNNER="$runner" HOOSHIX_ENABLE_PROJECT_WORKSPACES="$project_workspaces" bash scripts/recovery/recover-hub.sh
 healthy || fail 'The updated hub is not answering public health checks.'
 
 newpid=$(ss -Hltnp 'sport = :45895' | sed -n 's/.*"node[^"]*",pid=\([0-9][0-9]*\).*/\1/p')
@@ -219,6 +247,13 @@ grep -Fq '"device_status"' "$live/out/server/tools/device-status.js" ||
   fail 'The deployed code does not register device_status.'
 [[ $(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 -X POST http://127.0.0.1:45895/mcp) == 401 ]] ||
   fail 'The deployed MCP endpoint did not reject an unauthenticated request.'
+if [[ $runner == 1 ]]; then
+    curl --noproxy '*' -fsS --max-time 4 --resolve "$host:443:127.0.0.1"       "https://$host/.well-known/oauth-protected-resource/mcp" |
+      grep -Fq 'mcp:runner:run' || fail 'The live MCP does not advertise Runner.'
+    runner_routes_are_protected "https://$host" --resolve "$host:443:127.0.0.1" ||
+      fail 'The live Runner routes are not protected.'
+    echo 'LIVE_BACKGROUND_RUNNER_OK'
+fi
 changed=0
 remove_stage
 echo "LATEST_DEPLOYED; HUB_HEALTHY; PREVIOUS_OUT=$(basename "$old")"

@@ -50,6 +50,7 @@ export function createMcpServer(
   const access = createMcpAccess({
     ...capabilities,
     enableProjects: !!options.services?.projects,
+    enableBackgroundRunner: !!options.services?.hub?.runnerJobs,
   });
   // Share one transfer manager across requests so chunks can belong to the same transfer.
   const writeTransferredFile =

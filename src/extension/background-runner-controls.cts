@@ -1,69 +1,125 @@
 import vscode = require("vscode");
+import { mkdir } from "node:fs/promises";
+import { saveRunnerCredential } from "./background-runner-credential.cjs";
+import { createWindowsBackgroundRunner } from "./background-runner-windows.cjs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createLocalBackgroundRunner } from "./background-runner-linux.cjs";
+import { installBundledRunnerNode } from "./background-runner-node.cjs";
 
-export const enableRunnerCommand = "hooshixHub.enableBackgroundRunner";
-export const disableRunnerCommand = "hooshixHub.disableBackgroundRunner";
+export const toggleRunnerCommand = "hooshixHub.toggleBackgroundRunner";
+type PairingSource = { origin: string; enrollment: (waiting: () => void) => Promise<string> };
+type Observation = { enabled: boolean; state: "running" | "stopped" | "draining" | "unconfirmed" };
+export type RunnerViewState = { label: string; icon: string; action?: "enable" | "disable" };
+export function describeRunner(observed: Observation): RunnerViewState {
+  if (observed.state === "running") return { label: "Running", icon: "pass", action: "disable" };
+  if (observed.state === "draining") return { label: "Finishing current jobs…", icon: "sync~spin" };
+  if (observed.state === "unconfirmed") return {
+    label: "Status unavailable", icon: "warning", ...(observed.enabled ? {action: "disable" as const} : {}),
+  };
+  return observed.enabled
+    ? { label: "Enabled, not running", icon: "warning", action: "disable" }
+    : { label: "Disabled", icon: "circle-slash", action: "enable" };
+}
 
-export function createBackgroundRunnerControls(context: vscode.ExtensionContext) {
+export function createBackgroundRunnerControls(context: vscode.ExtensionContext, source?: PairingSource) {
   const globalStorage = context.globalStorageUri;
   // Desktop VS Code can represent its local storage with the vscode-userdata scheme.
   const localStorage = globalStorage &&
     (globalStorage.scheme === "file" || globalStorage.scheme === "vscode-userdata") &&
     !globalStorage.authority && isAbsolute(globalStorage.fsPath);
-  const supported = process.platform === "linux" && !vscode.env?.remoteName &&
+  const supported = (process.platform === "linux" || process.platform === "win32") && !vscode.env?.remoteName &&
     (globalStorage?.scheme === "file" || (vscode.UIKind !== undefined && vscode.env?.uiKind === vscode.UIKind.Desktop)) &&
     localStorage;
-  const manager = supported ? createLocalBackgroundRunner({
-    unitDir: join(homedir(), ".config", "systemd", "user"),
-    storage: join(globalStorage.fsPath, "background-preview"),
-    bundledWorker: join(__dirname, "background-runner-agent.cjs"),
-  }) : undefined;
-  let pending = false;
-  const change = async (enable: boolean) => {
-    if (!manager || (enable && !vscode.workspace.isTrusted)) {
-      void vscode.window.showInformationMessage("Background Runner preview requires a trusted local Linux window.");
+  const storage = globalStorage ? join(globalStorage.fsPath, source ? "background-runner" : "background-preview") : "";
+  const bundledWorker = join(__dirname, source ? "background-runner-service.cjs" : "background-runner-agent.cjs");
+  const manager = supported && process.platform === "linux" ? createLocalBackgroundRunner({
+    unitDir: join(homedir(), ".config", "systemd", "user"), storage, bundledWorker,
+    ...(source ? {unitName:"hooshix-background-runner.service",withHubSync:true} : {}),
+  }) : supported && source && process.platform === "win32" && process.env.SystemRoot
+    ? createWindowsBackgroundRunner({storage,bundledWorker,windowsDir:process.env.SystemRoot})
+    : undefined;
+  const events = new vscode.EventEmitter<void>();
+  let snapshot: RunnerViewState = { label: "Checking…", icon: "sync~spin" };
+  let busy = false;
+  let disposed = false;
+  let revision = 0;
+  let inspection = false;
+  function show(next: RunnerViewState) {
+    if (disposed || (next.label === snapshot.label && next.icon === snapshot.icon && next.action === snapshot.action)) return;
+    snapshot = next;
+    events.fire();
+  }
+  async function refresh() {
+    if (!manager || busy || disposed || inspection) return;
+    const at = revision;
+    inspection = true;
+    try {
+      const current = await manager.inspect();
+      if (revision === at && !busy) show(describeRunner(current));
+    } catch {
+      if (revision === at && !busy) show({ label: "Status unavailable", icon: "warning" });
+    } finally { inspection = false; }
+  }
+  async function toggle() {
+    if (!manager || busy || !snapshot.action) return;
+    const enable = snapshot.action === "enable";
+    if (enable && !vscode.workspace.isTrusted) {
+      void vscode.window.showInformationMessage("Background Runner requires a trusted local Linux or Windows window.");
       return;
     }
-    if (pending) return;
-    pending = true;
+    busy = true;
+    revision++;
+    show({label: enable ? "Starting…" : "Disabling…", icon: "sync~spin"});
+    let step = enable ? "connecting Runner to the Hub" : "stopping the service";
     try {
       if (enable) {
-        const agreed = await vscode.window.showWarningMessage(
-          "Install and start the HooshiX preview as a local user service? It starts after login and currently runs only fixed local preview jobs.",
-          { modal: true }, "Install and Enable",
-        );
-        if (agreed !== "Install and Enable") return;
-        const chosen = await vscode.window.showOpenDialog({
-          canSelectFiles: true, canSelectFolders: false, canSelectMany: false,
-          openLabel: "Select the local Node 24+ executable",
-        });
-        if (!chosen?.[0] || chosen[0].scheme !== "file" || !vscode.workspace.isTrusted) return;
-        const state = await manager.enable(chosen[0].fsPath);
-        void vscode.window.showInformationMessage(state === "running"
-          ? "HooshiX Background Runner preview is running."
-          : "HooshiX could not confirm that the runner is running.");
+        const credential = await source?.enrollment(() => show({label:"Waiting for Hub connection…", icon:"sync~spin"}));
+        if (!vscode.workspace.isTrusted || disposed) return;
+        show({label:"Starting…", icon:"sync~spin"});
+        step = "preparing the bundled runtime";
+        const node = await manager.installedNode() ?? await installBundledRunnerNode(storage);
+        if (source && credential) {
+          step = "saving Runner credentials";
+          await mkdir(storage, {recursive:true, mode:0o700});
+          await saveRunnerCredential(join(storage,"runner-credential.json"),credential,source.origin);
+        }
+        step = "starting the local service";
+        const result = await manager.enable(node);
+        if (result !== "running") void vscode.window.showWarningMessage("HooshiX could not confirm that the runner is running.");
       } else {
-        const state = await manager.disable();
-        void vscode.window.showInformationMessage(state === "stopped" || state === "not_installed"
-          ? "HooshiX Background Runner preview is disabled."
-          : state === "draining"
-            ? "New jobs are paused. Current preview jobs will finish before the runner exits."
-            : "HooshiX could not confirm that the runner stopped.");
+        await manager.disable();
       }
-    } catch {
-      void vscode.window.showWarningMessage("HooshiX could not change the local Background Runner preview.");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (message === "hub_connection_required" || message === "hub_enrollment_http_401") {
+        void vscode.window.showWarningMessage("Connect HooshiX again before enabling Background Runner.");
+      } else if (message === "hub_connection_not_ready") {
+        void vscode.window.showWarningMessage("HooshiX is still reconnecting. Enable Background Runner after Status shows Connected.");
+      } else {
+        // Report short diagnostics only, never raw request details or paths.
+        const code = /^[a-z][a-z0-9_]{2,60}(?::[a-z][a-z0-9-]{1,35})?$/.test(message) ? " (" + message + ")" : "";
+        void vscode.window.showWarningMessage("HooshiX Background Runner failed while " + step + code + ".");
+      }
     } finally {
-      pending = false;
+      busy = false;
+      await refresh();
     }
-  };
+  }
 
+  const timer = manager && setInterval(() => { void refresh(); }, 6000);
+  void refresh();
   return {
     visible: Boolean(manager),
+    getState: () => snapshot,
+    onDidChange: events.event,
     subscriptions: [
-      vscode.commands.registerCommand(enableRunnerCommand, () => change(true)),
-      vscode.commands.registerCommand(disableRunnerCommand, () => change(false)),
+      vscode.commands.registerCommand(toggleRunnerCommand, toggle),
+      { dispose() {
+        disposed = true;
+        if (timer) clearInterval(timer);
+        events.dispose();
+      } },
     ],
   };
 }

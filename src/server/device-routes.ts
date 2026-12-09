@@ -33,6 +33,7 @@ type DeviceRoutes = {
   heartbeatTtl: number;
   freshStatusMs: number;
   jobs: DeviceJobs | undefined;
+  runnerRoute?: (req: IncomingMessage, res: ServerResponse) => Promise<boolean>;
   bindProjectFolder?: BindDeviceProject;
   confirmProjectFolder?: BindDeviceProject;
   listDeviceProjects?: ListDeviceProjects;
@@ -265,6 +266,7 @@ export function createDeviceRequestHandler(
       (pairing ? pairsPerClient(client) || allPairs("all") : 0);
     if (retry) return replyRateLimited(res, retry);
     if (pairing) return pairDevice(req, reply, routes);
+    if (req.url?.startsWith("/runner/") && routes.runnerRoute && await routes.runnerRoute(req,res)) return;
     // Read the bearer key: status uses an internal account key, while poll and disconnect use a device key, not a sign-in JWT.
     const bearer = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(
       req.headers.authorization ?? "",

@@ -14,6 +14,7 @@ export interface McpAccessOptions {
   enableFileListings?: boolean;
   enableTerminal?: boolean;
   enableProjects?: boolean;
+  enableBackgroundRunner?: boolean;
 }
 export const MCP_STATUS_SCOPE = "mcp:status:read";
 export const MCP_FILES_READ_SCOPE = "mcp:files:read";
@@ -24,6 +25,7 @@ export const MCP_FILES_DELETE_SCOPE = "mcp:files:delete";
 export const MCP_FILES_EDIT_SCOPE = "mcp:files:edit";
 export const MCP_PROJECTS_READ = "mcp:projects:read";
 export const MCP_PROJECTS_WRITE = "mcp:projects:write";
+export const MCP_RUNNER_RUN = "mcp:runner:run";
 /**
  * Requires a valid HTTPS URL with no username, password, query, or fragment.
  * Returns the original string unchanged and does not send a request.
@@ -71,6 +73,7 @@ export function createMcpAccess(options: McpAccessOptions) {
     authorization_servers: Object.freeze([issuer]),
     scopes_supported: Object.freeze([
       MCP_STATUS_SCOPE,
+      ...(options.enableBackgroundRunner ? [MCP_RUNNER_RUN] : []),
       ...(options.enableFileReads ? [MCP_FILES_READ_SCOPE] : []),
       ...(options.enableFileWrites ? [MCP_FILES_WRITE_SCOPE] : []),
       ...(options.enableFileEdits ? [MCP_FILES_EDIT_SCOPE] : []),

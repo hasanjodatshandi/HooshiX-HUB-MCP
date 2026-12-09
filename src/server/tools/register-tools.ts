@@ -65,6 +65,7 @@ export type ToolServices = {
     | "submitBackgroundJob"
     | "backgroundJobResult"
     | "readyBackgroundJobs"
+    | "runnerJobs"
     | "projectScopedFiles"
     | "writeProjectFile"
     | "readProjectFile"
@@ -164,6 +165,7 @@ export function registerMcpTools(server: McpServer, context: ToolContext) {
       tool !== projectListFilesTool &&
       tool !== projectEditFileTool &&
       tool !== projectDeleteFileTool &&
+      !(tool === backgroundJobsToolset && context.services.hub?.runnerJobs) &&
       (!planningTools.has(tool) ||
         tool === readFileTool ||
         tool === listFilesTool)

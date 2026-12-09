@@ -10,6 +10,7 @@ import {
   MCP_STATUS_SCOPE,
   MCP_PROJECTS_READ,
   MCP_PROJECTS_WRITE,
+  MCP_RUNNER_RUN,
 } from "../mcp-access.js";
 
 type IssuerRequest = (path: string) => Promise<Response>;
@@ -71,6 +72,7 @@ export function attachIssuerDiscovery(
     enableFileListings = false,
     enableTerminal = false,
     enableProjects = false,
+    enableBackgroundRunner = false,
   }: {
     realm: string;
     issuer: string;
@@ -82,6 +84,7 @@ export function attachIssuerDiscovery(
     enableFileListings?: boolean;
     enableTerminal?: boolean;
     enableProjects?: boolean;
+    enableBackgroundRunner?: boolean;
   },
 ) {
   const oidc = realm + "/.well-known/openid-configuration";
@@ -111,6 +114,7 @@ export function attachIssuerDiscovery(
         ...(enableFileDeletes ? [MCP_FILES_DELETE_SCOPE] : []),
         ...(enableFileListings ? [MCP_FILES_LIST_SCOPE] : []),
         ...(enableTerminal ? [MCP_TERMINAL_SCOPE] : []),
+        ...(enableBackgroundRunner ? [MCP_RUNNER_RUN] : []),
         ...(enableProjects ? [MCP_PROJECTS_READ, MCP_PROJECTS_WRITE] : []),
       ];
       data.code_challenge_methods_supported = ["S256"];
