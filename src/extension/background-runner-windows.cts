@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 import { constants as fs } from "node:fs";
 import { access, copyFile, lstat, mkdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
-import { join, win32 } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
-import { windowsRunnerTask } from "./background-runner-windows-task.cjs";
+import { windowsRunnerLauncher, windowsRunnerTask } from "./background-runner-windows-task.cjs";
 
 const exec = promisify(execFile);
 type Options = { storage: string; bundledWorker: string; windowsDir: string };
@@ -54,6 +54,20 @@ export function createWindowsBackgroundRunner(options: Options) {
   const worker = join(storage, "background-runner-agent.cjs");
   const heartbeat = join(storage, "heartbeat.json");
   const evidence = join(storage, "windows-runner.json");
+  const launcher = join(storage, windowsRunnerLauncher);
+  const bundledLauncher = join(dirname(bundledWorker), "native", windowsRunnerLauncher);
+
+  async function prepareLauncher() {
+    // Refuse to overwrite an existing executable at the stable task path.
+    try { await copyFile(bundledLauncher, launcher, fs.COPYFILE_EXCL); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
+    const installed = await lstat(launcher);
+    const bundled = await lstat(bundledLauncher);
+    if (!installed.isFile() || installed.isSymbolicLink() || !bundled.isFile() ||
+        installed.size !== bundled.size || installed.size > 8 * 1024 * 1024 ||
+        !(await readFile(launcher)).equals(await readFile(bundledLauncher)))
+      throw new Error("unexpected_windows_runner_launcher");
+  }
   const call = (file: string, args: string[]) =>
     exec(file, args, { timeout: 8000, maxBuffer: 32768, windowsHide: true });
   const utility = (name: string) => win32.join(windowsDir, "System32", name);
@@ -83,8 +97,16 @@ export function createWindowsBackgroundRunner(options: Options) {
     });
     let decoded:string;
     try{decoded=decodeWindowsTaskXml(stdout);}catch{throw new Error("unexpected_windows_task:encoding");}
-    let mismatch=windowsRunnerTaskMismatch(decoded,task,sid);
-    if (mismatch==="run-level") {
+    const legacy = windowsRunnerTask(sid, node, storage, true);
+    // Compare both exact actions, without ignoring identity or privilege.
+    function match(actualRunLevel?: number) {
+      const current = windowsRunnerTaskMismatch(decoded, task, sid, actualRunLevel);
+      const old = windowsRunnerTaskMismatch(decoded, legacy, sid, actualRunLevel);
+      return { mismatch: current === undefined || old === undefined ? undefined : current,
+        isLegacy: old === undefined };
+    }
+    let result = match();
+    if (result.mismatch==="run-level") {
       // XML export can normalize or omit a default. Query the registered task's effective privilege.
       if (!/^[A-Za-z0-9.-]{1,140}$/.test(task.name)) throw new Error("invalid_windows_task_name");
       const code="$ErrorActionPreference='Stop';" +
@@ -98,10 +120,10 @@ export function createWindowsBackgroundRunner(options: Options) {
         effective=stdout.trim();
       } catch { throw new Error("unexpected_windows_task:run-level-unavailable"); }
       if(effective!=="0")throw new Error("unexpected_windows_task:run-level-not-limited");
-      mismatch=windowsRunnerTaskMismatch(decoded,task,sid,0);
+      result = match(0);
     }
-    if (mismatch) throw new Error("unexpected_windows_task:"+mismatch);
-    return task;
+    if (result.mismatch) throw new Error("unexpected_windows_task:"+result.mismatch);
+    return { ...task, isLegacy: result.isLegacy };
   }
   async function control(node: string, action: "enable" | "disable" | "state") {
     const { stdout } = await call(node, [worker, heartbeat, action]);
@@ -136,12 +158,27 @@ export function createWindowsBackgroundRunner(options: Options) {
     const previous = await stateFile();
     if (previous) {
       if (previous.sid !== sid || previous.node !== realNode) throw new Error("unexpected_windows_task");
-      await ownTask(sid, realNode);
+      const current = await ownTask(sid, realNode);
+      await prepareLauncher();
+      if (current.isLegacy) {
+        // Upgrade only after the user has turned off the previous task.
+        const observed = await inspect();
+        if (observed.enabled || observed.state !== "stopped" || await heartbeatState(0))
+          throw new Error("windows_runner_still_draining");
+        const upgrade = join(storage, "task-upgrade.xml");
+        const disabled = task.definition.replace("<Settings>", "<Settings><Enabled>false</Enabled>");
+        await writeFile(upgrade, Buffer.from("﻿" + disabled, "utf16le"), { flag: "wx" });
+        try {
+          await tool("/Create", "/TN", task.name, "/XML", upgrade, "/F");
+          if ((await ownTask(sid, realNode)).isLegacy) throw new Error("windows_runner_upgrade_unconfirmed");
+        } finally { await unlink(upgrade); }
+      }
     } else {
       const created: string[] = [];
       let registered = false;
       const config = join(storage, "task-definition.xml");
       try {
+        await prepareLauncher();
         for (const [source, destination] of [
           [bundledWorker, worker],
           [join(bundledWorker, "..", "background-runner-preview-store.cjs"),

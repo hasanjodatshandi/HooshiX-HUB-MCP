@@ -14,8 +14,8 @@ test("the Windows task schedules only the bundled runner for the current unprivi
   assert.match(config.definition, /<RunLevel>LeastPrivilege<\/RunLevel>/);
   assert.match(config.definition, /<MultipleInstancesPolicy>IgnoreNew<\/MultipleInstancesPolicy>/);
   assert.match(config.definition, /<ExecutionTimeLimit>PT0S<\/ExecutionTimeLimit>/);
-  assert.ok(config.definition.includes("<Command>C:\\Program Files\\nodejs\\node.exe</Command>"));
-  assert.ok(config.definition.includes("&quot;C:\\Users\\Hasan &amp; Home\\HooshiX\\background-runner-agent.cjs&quot;"));
+  assert.ok(config.definition.includes("<Command>C:\\Users\\Hasan &amp; Home\\HooshiX\\hooshix-runner-launcher.exe</Command>"));
+  assert.ok(config.definition.includes("<Arguments>&quot;C:\\Program Files\\nodejs\\node.exe&quot;</Arguments>"));
 });
 
 test("reject malformed identities, relative paths, other executables and argument injection", () => {
@@ -55,4 +55,16 @@ test("a missing or normalized XML RunLevel only passes if the registered task is
     assert.equal(win.windowsRunnerTaskMismatch(exported,task,sid,1),"run-level");
   }
   assert.equal(win.windowsRunnerTaskMismatch(task.definition.replace("LeastPrivilege","HighestAvailable"),task,sid,0),"run-level");
+});
+
+test("an existing console action never matches a newly scheduled GUI action", async () => {
+  const win=(await import("../../out/extension/background-runner-windows.cjs")).default;
+  const sid="S-1-5-21-1846-1931-1630-1000";
+  const args=[sid,"C:\\Node\\node.exe","C:\\Users\\Hasan\\HooshiX"] as const;
+  const legacy=windows.windowsRunnerTask(...args,true);
+  const modern=windows.windowsRunnerTask(...args);
+  assert.match(legacy.command,/node\.exe$/i);
+  assert.match(modern.command,/hooshix-runner-launcher\.exe$/i);
+  assert.equal(win.windowsRunnerTaskMismatch(legacy.definition,legacy,sid),undefined);
+  assert.equal(win.windowsRunnerTaskMismatch(legacy.definition,modern,sid),"executable");
 });
