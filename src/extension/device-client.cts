@@ -89,6 +89,7 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
       }
       return (await response.json()) as {
         deviceToken?: unknown;
+        token?: unknown;
         job?: unknown;
         ok?: unknown;
         projects?: unknown;
@@ -104,6 +105,12 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
   }
 
   return {
+    async enrollBackgroundRunner(deviceKey: string) {
+      const { token } = await send("/runner/enroll",deviceKey);
+      if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token))
+        throw new DeviceRequestError(502);
+      return token;
+    },
     async pairOAuth(token: string) {
       const deviceKey = randomBytes(32).toString("base64url");
       try {

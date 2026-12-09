@@ -1,3 +1,5 @@
+import { openRunnerLedger } from "./background-runner-ledger.js";
+import { createRunnerHttp } from "./background-runner-http.js";
 import { LARGE_FILE_IO_TIMEOUT_MS } from "../extension/write-file-rules.cjs";
 import { readFileOperation } from "./tools/files/file-device-operation.js";
 import {
@@ -34,6 +36,7 @@ type HubOptions = {
   enableFileListings?: boolean;
   enableTerminal?: boolean;
   jobStore?: DeviceJobStore;
+  backgroundRunnerDb?: string;
   skipProjectFileConfirmation?: boolean;
   projectExecution?: Pick<
     ReturnType<typeof projectWorkspaceBindings>,
@@ -88,6 +91,7 @@ export function createHub(
     enableFileListings = false,
     enableTerminal = false,
     jobStore,
+    backgroundRunnerDb,
     bindProjectFolder,
     confirmProjectFolder,
     listDeviceProjects,
@@ -179,8 +183,17 @@ export function createHub(
     return { deviceToken: token };
   }
 
+  const runnerLedger = backgroundRunnerDb
+    ? openRunnerLedger(backgroundRunnerDb, (account, deviceKeyHash) =>
+        canAccess(account) && devices.get(account)?.keyHash === deviceKeyHash)
+    : undefined;
+  const runnerRoute = runnerLedger ? createRunnerHttp(runnerLedger, (key) => {
+    const device = byToken.get(digest(key));
+    return device && canAccess(device.account) ? { account: device.account, device: device.keyHash } : undefined;
+  }) : undefined;
   const server = createServer(
     createDeviceRequestHandler({
+      ...(runnerRoute ? { runnerRoute } : {}),
       now,
       heartbeatTtl,
       freshStatusMs,
@@ -523,6 +536,20 @@ export function createHub(
           },
         }
       : {}),
+    ...(runnerLedger ? { runnerJobs: {
+      submit(account: string, requestId: string, operation: string) {
+        const device = devices.get(account);
+        return device && canAccess(account)
+          ? runnerLedger.submit(account, device.keyHash, requestId, operation)
+          : undefined;
+      },
+      cancel(account: string, id: string) {
+        return canAccess(account) ? runnerLedger.cancel(account,id) : undefined;
+      },
+      result(account: string, id: string) {
+        return canAccess(account) ? runnerLedger.result(account,id) : undefined;
+      },
+    } } : {}),
     diagnostics: () => ({
       ...counts,
       connected: [...devices.values()].filter(
@@ -539,7 +566,10 @@ export function createHub(
     close: () => {
       jobs?.close();
       return new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
+        server.close((error) => {
+          runnerLedger?.close();
+          return error ? reject(error) : resolve();
+        }),
       );
     },
   };

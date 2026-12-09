@@ -13,6 +13,7 @@ export type LocalRunnerOptions = {
   storage: string;
   bundledWorker: string;
   unitName?: string;
+  withHubSync?: boolean;
 };
 
 function validPath(path: string) {
@@ -20,10 +21,10 @@ function validPath(path: string) {
   return path;
 }
 
-export function previewUnit(node: string, worker: string, heartbeat: string) {
+export function previewUnit(node: string, worker: string, heartbeat: string, production=false) {
   return [
     "[Unit]",
-    "Description=HooshiX background runner (local preview)",
+    production ? "Description=HooshiX Background Runner" : "Description=HooshiX background runner (local preview)",
     "[Service]",
     "Type=simple",
     "ExecStart=" + [node, worker, heartbeat].map(validPath).join(" "),
@@ -40,10 +41,10 @@ export function previewUnit(node: string, worker: string, heartbeat: string) {
 // Only a fixed packaged helper is started. This prototype accepts no remote job payload.
 export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
   const name = options.unitName ?? "hooshix-background-preview.service";
-  if (!/^hooshix-background-preview(?:-test-[a-zA-Z0-9]+)?\.service$/.test(name))
+  if (!/^hooshix-background-(?:runner|preview(?:-test-[a-zA-Z0-9]+)?)\.service$/.test(name))
     throw new Error("invalid_service_identity");
   const unit = join(options.unitDir, name);
-  const marker = "# Owned by HooshiX local runner preview\n";
+  const marker = options.withHubSync ? "# Owned by HooshiX Background Runner\n" : "# Owned by HooshiX local runner preview\n";
   const worker = join(options.storage, "background-runner-agent.cjs");
   const heartbeat = join(options.storage, "heartbeat.json");
   const bundledStore = join(options.bundledWorker, "..", "background-runner-preview-store.cjs");
@@ -66,7 +67,7 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
 
   function configuredNode(text: string) {
     const node = text.match(/^ExecStart=(\S+)/m)?.[1];
-    if (!node || text !== marker + previewUnit(node, worker, heartbeat))
+    if (!node || text !== marker + previewUnit(node, worker, heartbeat, options.withHubSync))
       throw new Error("unexpected_service");
     return node;
   }
@@ -102,7 +103,7 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
     const { stdout } = await systemctl(node, ["--version"], { timeout: 3000, maxBuffer: 2048 });
     const version = /^v(\d+)\.\d+\.\d+\s*$/.exec(stdout);
     if (!version || Number(version[1]) < 24) throw new Error("unsupported_node");
-    const unitText = marker + previewUnit(node, worker, heartbeat);
+    const unitText = marker + previewUnit(node, worker, heartbeat, options.withHubSync);
     const previous = await readOwnedUnit();
     if (previous !== undefined && previous !== unitText) throw new Error("unexpected_service");
     await mkdir(options.storage, { recursive: true, mode: 0o700 });
@@ -114,13 +115,20 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
     if (previous === undefined) {
       await copyFile(options.bundledWorker, worker, fsConstants.COPYFILE_EXCL);
       let copiedStore = false;
+      const copiedModules: string[] = [];
       try {
         await copyFile(bundledStore, installedStore, fsConstants.COPYFILE_EXCL);
         copiedStore = true;
+        if (options.withHubSync) for (const name of ["background-runner-credential.cjs","background-runner-sync.cjs"]) {
+          const destination=join(options.storage,name);
+          await copyFile(join(options.bundledWorker,"..",name),destination,fsConstants.COPYFILE_EXCL);
+          copiedModules.push(destination);
+        }
         await writeFile(unit, unitText, { flag: "wx", mode: 0o600 });
       } catch (error) {
         await rm(worker, { force: true });
         if (copiedStore) await rm(installedStore, { force: true });
+        for (const file of copiedModules) await rm(file,{force:true});
         throw error;
       }
     }
@@ -149,5 +157,16 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
     return status();
   }
 
-  return { enable, disable, status };
+  async function inspect() {
+    if (!await readOwnedUnit()) return { enabled: false, state: "stopped" } as const;
+    const { stdout } = await run("show", "--property=UnitFileState", "--value", name);
+    const enabled = /^enabled(?:-runtime)?$/.test(stdout.trim());
+    const state = await status();
+    return { enabled, state: state === "not_installed" ? "stopped" : state } as const;
+  }
+  async function installedNode() {
+    const current = await readOwnedUnit();
+    return current === undefined ? undefined : configuredNode(current);
+  }
+  return { enable, disable, status, inspect, installedNode };
 }

@@ -1,7 +1,7 @@
 import vscode = require("vscode");
 import type { createDeviceClient } from "./device-client.cjs";
 import { createProjectMemoryEditors } from "./project-memory-editor.cjs";
-import { enableRunnerCommand, disableRunnerCommand } from "./background-runner-controls.cjs";
+import { toggleRunnerCommand, type RunnerViewState } from "./background-runner-controls.cjs";
 
 const labels = {
   disconnected: ["Disconnected", "circle-slash"],
@@ -45,7 +45,7 @@ export function createConnectionView(
   getState: () => ConnectionState,
   getToken: () => string | undefined,
   client: Client,
-  showRunnerControls = false,
+  runner?: { getState(): RunnerViewState; onDidChange: vscode.Event<void> },
 ) {
   const tree = new vscode.EventEmitter<vscode.TreeItem | undefined>();
   const editors = createProjectMemoryEditors();
@@ -97,6 +97,22 @@ export function createConnectionView(
   const refresh = () => {
     if (token !== getToken()) reset();
     tree.fire(undefined);
+  };
+  const runnerUpdates = runner?.onDidChange(() => tree.fire(undefined));
+  const runnerRows = () => {
+    if (!runner) return [];
+    const state = runner.getState();
+    const status = treeItem("Background Runner: " + state.label, state.icon);
+    status.id = "hooshix:runner:status";
+    const toggle = treeItem(
+      "Background Runner",
+      state.action === "disable" ? "pass-filled" : state.action === "enable" ? "circle-outline" : state.icon,
+      state.action ? toggleRunnerCommand : undefined,
+    );
+    toggle.id = "hooshix:runner:toggle";
+    if (state.action) toggle.description = state.action === "disable" ? "On · Disable" : "Off · Enable";
+    toggle.tooltip = "Start or stop the local background service. It starts after login and only accepts built-in operations from your paired hub.";
+    return [status, toggle];
   };
   const current = (session: string, scope: number) =>
     token === session && getToken() === session && generation === scope;
@@ -175,10 +191,7 @@ export function createConnectionView(
             "debug-disconnect",
             "hooshixHub.disconnect",
           ),
-          ...(showRunnerControls ? [
-            treeItem("Enable Background Runner (Preview)", "play", enableRunnerCommand),
-            treeItem("Disable Background Runner (Preview)", "debug-stop", disableRunnerCommand),
-          ] : []),
+          ...runnerRows(),
           projectsPanel,
           memoriesPanel,
         ];
@@ -306,6 +319,7 @@ export function createConnectionView(
       editors.dispose();
       for (const command of commands) command.dispose();
       expansion.dispose();
+      runnerUpdates?.dispose();
       registration.dispose();
       tree.dispose();
     },

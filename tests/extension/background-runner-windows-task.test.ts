@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import windows from "../../out/extension/background-runner-windows-task.cjs";
+
+test("the Windows task schedules only the bundled runner for the current unprivileged user", () => {
+  const sid = "S-1-5-21-1846-1931-1630-1000";
+  const config = windows.windowsRunnerTask(
+    sid, "C:\\Program Files\\nodejs\\node.exe", "C:\\Users\\Hasan & Home\\HooshiX",
+  );
+  assert.equal(config.name, "HooshiX.BackgroundRunner." + sid);
+  assert.match(config.definition, /<LogonTrigger>/);
+  assert.equal(config.definition.match(new RegExp("<UserId>" + sid + "</UserId>", "g"))?.length, 2);
+  assert.match(config.definition, /<LogonType>InteractiveToken<\/LogonType>/);
+  assert.match(config.definition, /<RunLevel>LeastPrivilege<\/RunLevel>/);
+  assert.match(config.definition, /<MultipleInstancesPolicy>IgnoreNew<\/MultipleInstancesPolicy>/);
+  assert.match(config.definition, /<ExecutionTimeLimit>PT0S<\/ExecutionTimeLimit>/);
+  assert.ok(config.definition.includes("<Command>C:\\Program Files\\nodejs\\node.exe</Command>"));
+  assert.ok(config.definition.includes("&quot;C:\\Users\\Hasan &amp; Home\\HooshiX\\background-runner-agent.cjs&quot;"));
+});
+
+test("reject malformed identities, relative paths, other executables and argument injection", () => {
+  const sid = "S-1-5-21-1846-1931-1630-1000";
+  const n = "C:\\Node\\node.exe";
+  const target = "C:\\Users\\Hasan\\HooshiX";
+  for (const bad of [
+    () => windows.windowsRunnerTask(sid + "</UserId>", n, target),
+    () => windows.windowsRunnerTask(sid, "node.exe", target),
+    () => windows.windowsRunnerTask(sid, "C:\\Windows\\cmd.exe", target),
+    () => windows.windowsRunnerTask(sid, n, target + '" --unexpected'),
+    () => windows.windowsRunnerTask(sid, n, "C:\\Users\\Hasan\\..\\HooshiX"),
+  ]) assert.throws(bad);
+});
+
+test("Windows task ownership accepts UTF-16LE scheduler XML without relaxing the identity checks", async () => {
+  const win=(await import("../../out/extension/background-runner-windows.cjs")).default;
+  const sid="S-1-5-21-1846-1931-1630-1000";
+  const task=windows.windowsRunnerTask(sid,"C:\\Node\\node.exe","C:\\Users\\Hasan\\HooshiX");
+  for(const sample of [Buffer.from("\uFEFF"+task.definition,"utf16le"),Buffer.from(task.definition,"utf16le"),Buffer.from(task.definition,"utf8")]){
+    assert.equal(win.windowsRunnerTaskMismatch(win.decodeWindowsTaskXml(sample),task,sid),undefined);
+  }
+  assert.equal(win.windowsRunnerTaskMismatch(task.definition.replace(sid+"</UserId><LogonType>","S-1-5-20</UserId><LogonType>"),task,sid),"principal");
+  assert.equal(win.windowsRunnerTaskMismatch(task.definition.replace("LeastPrivilege","HighestAvailable"),task,sid),"run-level");
+});
+
+test("a missing or normalized XML RunLevel only passes if the registered task is confirmed limited", async () => {
+  const win=(await import("../../out/extension/background-runner-windows.cjs")).default;
+  const sid="S-1-5-21-1846-1931-1630-1000";
+  const task=windows.windowsRunnerTask(sid,"C:\\Node\\node.exe","C:\\Users\\Hasan\\HooshiX");
+  for(const exported of [
+    task.definition.replace("<RunLevel>LeastPrivilege</RunLevel>",""),
+    task.definition.replace("LeastPrivilege","Limited"),
+  ]){
+    assert.equal(win.windowsRunnerTaskMismatch(exported,task,sid),"run-level");
+    assert.equal(win.windowsRunnerTaskMismatch(exported,task,sid,0),undefined);
+    assert.equal(win.windowsRunnerTaskMismatch(exported,task,sid,1),"run-level");
+  }
+  assert.equal(win.windowsRunnerTaskMismatch(task.definition.replace("LeastPrivilege","HighestAvailable"),task,sid,0),"run-level");
+});

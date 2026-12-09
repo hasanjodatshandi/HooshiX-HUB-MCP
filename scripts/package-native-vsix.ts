@@ -1,6 +1,6 @@
 /**
- * Packages a VSIX on its target OS and CPU after the extension is built.
- * macOS and Windows require their compiled native writer. This script
+ * Packages a VSIX for the requested OS and CPU after the extension is built.
+ * macOS and Windows require their already compiled target-native writer. This script
  * does not publish an extension or change the project's source version.
  */
 import { spawnSync } from "node:child_process";
@@ -18,13 +18,16 @@ import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { createRequire } from "node:module";
 
-const [version, explicitVsce] = process.argv.slice(2);
+const [version, explicitVsce, explicitTarget] = process.argv.slice(2);
 if (!version || !/^\d+\.\d+\.\d+$/.test(version))
   throw new Error(
-    "Usage: node scripts/package-native-vsix.ts <version> [path-to-vsce-cli]",
+    "Usage: node scripts/package-native-vsix.ts <version> [path-to-vsce-cli] [target]",
   );
-const platform = process.platform;
-const arch = process.arch;
+const [platform, arch] = explicitTarget
+  ? explicitTarget.split("-")
+  : [process.platform, process.arch];
+if (explicitTarget && explicitTarget !== platform + "-" + arch)
+  throw new Error("Invalid target");
 if (
   !["linux", "win32", "darwin"].includes(platform) ||
   !["x64", "arm64"].includes(arch)
@@ -86,6 +89,16 @@ try {
         join(root, "out", "extension", entry.name),
         join(stage, "out", "extension", entry.name),
       );
+  }
+  if (target === "linux-x64" || target === "win32-x64") {
+    const runtimeInput = join(root, "out", "extension", "runtime");
+    const runtimeOutput = join(stage, "out", "extension", "runtime");
+    const runtimeBinary = platform === "win32" ? "node.exe" : "node";
+    if (!existsSync(join(runtimeInput, runtimeBinary)))
+      throw new Error("Stage the bundled runtime first: python3 scripts/stage-runner-runtime.py " + target);
+    mkdirSync(runtimeOutput, { recursive: true });
+    for (const file of [runtimeBinary, "node.sha256", "NODE-LICENSE.txt"])
+      copyFileSync(join(runtimeInput, file), join(runtimeOutput, file));
   }
   if (platform !== "linux") {
     const dir = join(stage, "out", "extension", "native");
