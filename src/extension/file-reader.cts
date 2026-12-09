@@ -93,7 +93,11 @@ async function checkedTarget(root: string, segments: string[]) {
       throw new Error("File not allowed");
   }
   const real = await realpath(target);
-  if (!inside(root, real) || relative(target, real) !== "" || isProtectedDevicePath(real))
+  if (
+    !inside(root, real) ||
+    relative(target, real) !== "" ||
+    isProtectedDevicePath(real)
+  )
     throw new Error("File not allowed");
   return { path: real, stat: await lstat(real, { bigint: true }) };
 }

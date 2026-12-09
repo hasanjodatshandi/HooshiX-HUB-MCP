@@ -93,7 +93,6 @@ printf '%s\n' '{"version":1,"devices":[],"claims":[]}' >"$stage/device/state.jso
 : >"$stage/device/revoked-accounts"
 chmod 600 "$stage/device/state.json" "$stage/device/revoked-accounts"
 node_modules/.bin/tsc -p tsconfig.json --outDir "$stage/out"
-cp -- src/web/approval.css "$stage/out/web/approval.css"
 [[ -f "$stage/out/server/start-hub.js" && -f "$stage/out/mcp-server.js" ]] ||
 fail 'The staged build is incomplete.'
 grep -Fq '"device_status"' "$stage/out/server/tools/device-status.js" ||

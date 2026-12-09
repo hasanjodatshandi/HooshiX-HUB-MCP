@@ -76,7 +76,15 @@ export const projectContextTool: McpTool = {
             : undefined;
           return context
             ? {
-                content: [{ type: "text", text: context.project.archivedAt !== undefined ? "Archived project retrieved (read-only)." : "Saved project retrieved." }],
+                content: [
+                  {
+                    type: "text",
+                    text:
+                      context.project.archivedAt !== undefined
+                        ? "Archived project retrieved (read-only)."
+                        : "Saved project retrieved.",
+                  },
+                ],
                 structuredContent: context,
               }
             : problem("not_found", "Project not found.");

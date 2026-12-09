@@ -18,12 +18,17 @@ export const projectArchiveTool: McpTool = {
           ...projectWriteInput,
           archived: z.boolean().describe("True to archive, false to restore."),
         }),
-        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
       },
-      async (input) => writeProjectOutcome(
-        () => store.archiveProject(subject, input),
-        input.archived ? "Project archive" : "Project restore",
-      ),
+      async (input) =>
+        writeProjectOutcome(
+          () => store.archiveProject(subject, input),
+          input.archived ? "Project archive" : "Project restore",
+        ),
     );
   },
 };
@@ -41,15 +46,26 @@ export const projectDeleteTool: McpTool = {
           "Permanently remove an archived project and its project records from HooshiX Hub, never its local files. Present the exact project and consequences to the user and obtain their explicit confirmation before calling. confirmName must match the current stored title exactly; this field is not independent proof of human approval. Does not erase backups.",
         inputSchema: z.strictObject({
           ...projectWriteInput,
-          confirmName: z.string().min(1).max(240).describe("Exact current project name as confirmed by the user. Do not normalize it."),
+          confirmName: z
+            .string()
+            .min(1)
+            .max(240)
+            .describe(
+              "Exact current project name as confirmed by the user. Do not normalize it.",
+            ),
         }),
-        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: true,
+        },
       },
-      async (input) => writeProjectOutcome(
-        () => store.deleteProject(subject, input),
-        "Project deletion",
-        "Project deleted from HooshiX Hub; local files were not deleted.",
-      ),
+      async (input) =>
+        writeProjectOutcome(
+          () => store.deleteProject(subject, input),
+          "Project deletion",
+          "Project deleted from HooshiX Hub; local files were not deleted.",
+        ),
     );
   },
 };

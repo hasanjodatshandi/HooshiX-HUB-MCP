@@ -106,7 +106,7 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
 
   return {
     async enrollBackgroundRunner(deviceKey: string) {
-      const { token } = await send("/runner/enroll",deviceKey);
+      const { token } = await send("/runner/enroll", deviceKey);
       if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token))
         throw new DeviceRequestError(502);
       return token;

@@ -25,7 +25,8 @@ export function backgroundRunnerPolicy(
   if (
     observation.kind === "unreachable" ||
     (observation.kind === "running" &&
-      (!Number.isSafeInteger(observation.activeJobs) || observation.activeJobs < 0))
+      (!Number.isSafeInteger(observation.activeJobs) ||
+        observation.activeJobs < 0))
   )
     return { mode: "unconfirmed", canClaim: false, shouldStop: false };
 
@@ -36,8 +37,7 @@ export function backgroundRunnerPolicy(
       shouldStop: false,
     };
 
-  if (enabled)
-    return { mode: "ready", canClaim: true, shouldStop: false };
+  if (enabled) return { mode: "ready", canClaim: true, shouldStop: false };
 
   // After disabling, keep in-flight work alive and never claim new work.
   if (observation.activeJobs > 0)

@@ -5,7 +5,11 @@ import { DatabaseSync } from "node:sqlite";
 import { projectOverview } from "./project-overview.js";
 import { projectSearch } from "./project-search.js";
 import { installProjectMemories, projectMemories } from "./project-memories.js";
-import { installProjectLifecycle, projectLifecycle, projectLifecycleFingerprint } from "./project-lifecycle.js";
+import {
+  installProjectLifecycle,
+  projectLifecycle,
+  projectLifecycleFingerprint,
+} from "./project-lifecycle.js";
 import { migrateProjectRecords, projectRecords } from "./project-records.js";
 import {
   installProjectTaskArchive,
@@ -152,7 +156,9 @@ export function openProjectStore(path: string, now = Date.now) {
     });
     const columns = `id, name, goal, revision, created_at AS createdAt,
       (SELECT archived_at FROM project_archive WHERE owner=projects.owner AND project_id=projects.id) AS archivedAt`;
-    const retiredCreate = db.prepare("SELECT 1 FROM project_retired_create_requests WHERE owner=? AND request_hash=?");
+    const retiredCreate = db.prepare(
+      "SELECT 1 FROM project_retired_create_requests WHERE owner=? AND request_hash=?",
+    );
     const byRequest = db.prepare(
       `SELECT ${columns}, COALESCE(
         (SELECT payload FROM project_mutations WHERE owner = projects.owner
@@ -191,7 +197,10 @@ export function openProjectStore(path: string, now = Date.now) {
           return { kind: "invalid_input" };
         const { name, goal, requestId } = input;
         return write(() => {
-          if (retiredCreate.get(owner, projectLifecycleFingerprint([requestId]))) return { kind: "conflict" };
+          if (
+            retiredCreate.get(owner, projectLifecycleFingerprint([requestId]))
+          )
+            return { kind: "conflict" };
           const row = byRequest.get(owner, requestId) as
             | (ProjectRow & { creationName: string })
             | undefined;

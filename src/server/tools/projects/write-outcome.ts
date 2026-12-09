@@ -20,12 +20,14 @@ export const projectWriteInput = {
     ),
 };
 const errors = {
-  conflict: "Project revision or request ID conflicts. Read the current project before deciding what to do.",
+  conflict:
+    "Project revision or request ID conflicts. Read the current project before deciding what to do.",
   not_found: "Project or task not found.",
   invalid_input: "Invalid project data.",
   project_archived: "This project is archived. Restore it before editing.",
   archive_required: "Archive the project before permanently deleting it.",
-  name_mismatch: "The confirmed name does not exactly match the current project title.",
+  name_mismatch:
+    "The confirmed name does not exactly match the current project title.",
 } as const;
 
 type Outcome =

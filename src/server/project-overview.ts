@@ -14,7 +14,9 @@ type OverviewRow = {
 const PAGE_SIZE = 10;
 
 export function projectOverview(db: DatabaseSync) {
-  const ownsCursor = db.prepare("SELECT 1 FROM projects WHERE owner = ? AND id = ?");
+  const ownsCursor = db.prepare(
+    "SELECT 1 FROM projects WHERE owner = ? AND id = ?",
+  );
   // Page by immutable ID so update timestamps and checkpoint writes never reorder a traversal.
   const page = db.prepare(`
     WITH active_page AS MATERIALIZED (
@@ -41,7 +43,8 @@ export function projectOverview(db: DatabaseSync) {
   `);
 
   return (owner: string, cursor = "") => {
-    if (cursor && !ownsCursor.get(owner, cursor)) return { kind: "invalid_input" } as const;
+    if (cursor && !ownsCursor.get(owner, cursor))
+      return { kind: "invalid_input" } as const;
     const rows = page.all(owner, cursor, PAGE_SIZE + 1) as OverviewRow[];
     const projects = rows.slice(0, PAGE_SIZE).map((row) => ({
       id: row.id,

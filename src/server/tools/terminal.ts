@@ -22,9 +22,7 @@ export const terminalTool: McpTool = {
           openWorldHint: false,
         },
         _meta: {
-          securitySchemes: [
-            { type: "oauth2", scopes: [MCP_TERMINAL_SCOPE] },
-          ],
+          securitySchemes: [{ type: "oauth2", scopes: [MCP_TERMINAL_SCOPE] }],
         },
       },
       async (raw) => {
