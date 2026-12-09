@@ -1,6 +1,7 @@
 import vscode = require("vscode");
 import type { createDeviceClient } from "./device-client.cjs";
 import { createProjectMemoryEditors } from "./project-memory-editor.cjs";
+import { enableRunnerCommand, disableRunnerCommand } from "./background-runner-controls.cjs";
 
 const labels = {
   disconnected: ["Disconnected", "circle-slash"],
@@ -44,6 +45,7 @@ export function createConnectionView(
   getState: () => ConnectionState,
   getToken: () => string | undefined,
   client: Client,
+  showRunnerControls = false,
 ) {
   const tree = new vscode.EventEmitter<vscode.TreeItem | undefined>();
   const editors = createProjectMemoryEditors();
@@ -173,6 +175,10 @@ export function createConnectionView(
             "debug-disconnect",
             "hooshixHub.disconnect",
           ),
+          ...(showRunnerControls ? [
+            treeItem("Enable Background Runner (Preview)", "play", enableRunnerCommand),
+            treeItem("Disable Background Runner (Preview)", "debug-stop", disableRunnerCommand),
+          ] : []),
           projectsPanel,
           memoriesPanel,
         ];

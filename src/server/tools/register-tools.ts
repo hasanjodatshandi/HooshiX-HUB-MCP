@@ -71,7 +71,9 @@ export type ToolServices = {
     | "listProjectFiles"
     | "editProjectFile"
     | "deleteProjectFile"
-  >;
+  > & {
+    cancelBackgroundJob?(account: string, jobId: string): { status: "cancelled" | "cancelling" | "finished" } | undefined;
+  };
 };
 
 export type ToolContext = {
