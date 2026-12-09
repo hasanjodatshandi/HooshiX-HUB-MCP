@@ -26,7 +26,7 @@ export const projectContextTool: McpTool = {
       "project_context",
       {
         description:
-          "Use to open or resume a HooshiX project. For a name-based request pass the user's wording as projectName, not a guessed ID. Pass projectId only if the user provided or confirmed it. For ambiguous_project, present the choices and ask. For not_found, stop; do not use file, device, web, or help tools to replace this lookup.",
+          "Use to open or resume a HooshiX project. For a name-based request pass the user's wording as projectName, not a guessed ID. Name-based lookup only finds active projects. Pass projectId only if the user provided or confirmed it; with an exact ID, archived projects can still be inspected read-only. For ambiguous_project, present the choices and ask. For not_found, stop; do not use file, device, web, or help tools to replace this lookup.",
         inputSchema: z.strictObject({
           projectId: z
             .uuid()
@@ -76,7 +76,7 @@ export const projectContextTool: McpTool = {
             : undefined;
           return context
             ? {
-                content: [{ type: "text", text: "Saved project retrieved." }],
+                content: [{ type: "text", text: context.project.archivedAt !== undefined ? "Archived project retrieved (read-only)." : "Saved project retrieved." }],
                 structuredContent: context,
               }
             : problem("not_found", "Project not found.");

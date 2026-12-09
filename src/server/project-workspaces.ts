@@ -33,7 +33,8 @@ export function projectWorkspaceBindings(
   tx: <T>(fn: () => T) => T,
 ) {
   const ownsProject = db.prepare(
-    "SELECT 1 FROM projects WHERE owner = ? AND id = ?",
+    `SELECT 1 FROM projects p WHERE p.owner=? AND p.id=?
+     AND NOT EXISTS (SELECT 1 FROM project_archive a WHERE a.owner=p.owner AND a.project_id=p.id)`,
   );
   const read =
     db.prepare(`SELECT project_id AS projectId, device_binding_id AS deviceBindingId, folder_grant_id AS folderGrantId

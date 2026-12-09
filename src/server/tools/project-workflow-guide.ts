@@ -47,6 +47,12 @@ const definitions: Record<ProjectGoal, Workflow> = {
     steps: [
       resolve,
       {
+        when: "The user explicitly wants to inspect, restore, or delete an archived project",
+        tools: ["project_list", "project_context", "project_archive", "project_delete"],
+        guidance:
+          "Use project_list with state=archived, ask the user to confirm the exact candidate, then read its current revision by ID. Restore only when requested. Before permanent deletion, explain that the hub records are removed but local files and backups remain, and get explicit confirmation of the exact project and title.",
+      },
+      {
         when: "The user asks about an earlier decision or checkpoint",
         tools: ["checkpoint_list"],
         guidance:

@@ -3,6 +3,7 @@ import { closeSync, constants, lstatSync, openSync } from "node:fs";
 import { basename, dirname, isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { installProjectMemories, projectMemories } from "./project-memories.js";
+import { installProjectLifecycle, projectLifecycle, projectLifecycleFingerprint } from "./project-lifecycle.js";
 import { migrateProjectRecords, projectRecords } from "./project-records.js";
 import {
   installProjectTaskArchive,
@@ -20,9 +21,10 @@ export type Project = {
   goal: string;
   revision: number;
   createdAt: number;
+  archivedAt?: number;
 };
 
-type ProjectRow = Project;
+type ProjectRow = Omit<Project, "archivedAt"> & { archivedAt: number | null };
 type CreateInput = { name: string; goal: string; requestId: string };
 type CreateResult =
   | { kind: "ok"; project: Project }
@@ -144,8 +146,11 @@ export function openProjectStore(path: string, now = Date.now) {
     write(() => {
       installProjectMemories(db);
       installProjectTaskArchive(db);
+      installProjectLifecycle(db);
     });
-    const columns = "id, name, goal, revision, created_at AS createdAt";
+    const columns = `id, name, goal, revision, created_at AS createdAt,
+      (SELECT archived_at FROM project_archive WHERE owner=projects.owner AND project_id=projects.id) AS archivedAt`;
+    const retiredCreate = db.prepare("SELECT 1 FROM project_retired_create_requests WHERE owner=? AND request_hash=?");
     const byRequest = db.prepare(
       `SELECT ${columns}, COALESCE(
         (SELECT payload FROM project_mutations WHERE owner = projects.owner
@@ -169,6 +174,7 @@ export function openProjectStore(path: string, now = Date.now) {
           goal: row.goal,
           revision: row.revision,
           createdAt: row.createdAt,
+          ...(row.archivedAt !== null ? { archivedAt: row.archivedAt } : {}),
         }
       );
     }
@@ -183,6 +189,7 @@ export function openProjectStore(path: string, now = Date.now) {
           return { kind: "invalid_input" };
         const { name, goal, requestId } = input;
         return write(() => {
+          if (retiredCreate.get(owner, projectLifecycleFingerprint([requestId]))) return { kind: "conflict" };
           const row = byRequest.get(owner, requestId) as
             | (ProjectRow & { creationName: string })
             | undefined;
@@ -226,6 +233,7 @@ export function openProjectStore(path: string, now = Date.now) {
       memories,
       list: records.list,
       ...projectHistory(db, records.mutate),
+      ...projectLifecycle(db, write, now),
       upsertTask: records.upsert,
       saveCheckpoint: records.checkpoint,
       rename: records.rename,

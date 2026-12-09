@@ -42,8 +42,16 @@ const guides: Record<string, Guide> = {
     ],
   },
   project_list: {
-    examples: [{}, { query: "Example" }],
+    examples: [{}, { query: "Example" }, { state: "archived" }],
     notes: "Repeat with nextCursor as cursor to get more results.",
+  },
+  project_archive: {
+    examples: [{ ...revision, archived: true }, { ...revision, archived: false }],
+    notes: "Archive is reversible and revokes the workspace grant. Use project_list with state=archived to find it. Restore to edit, and select the workspace again for file operations.",
+  },
+  project_delete: {
+    examples: [{ ...revision, confirmName: "Example project" }],
+    notes: "Only an archived project can be deleted. Obtain explicit confirmation for the exact title and project. The hub removes its records, not local files or backups.",
   },
   project_rename: { examples: [{ ...revision, name: "New display name" }] },
   task_upsert: {
