@@ -132,3 +132,7 @@ cd /data/projects/experiments/HooshiX-HUB-MCP && bash scripts/recovery/recover-h
 - Authentication: OAuth
 - Client ID: hooshix-chatgpt
 - Client Secret: خالی
+
+## Open LUKS after sstem restart
+
+cd /data/projects/experiments/HooshiX-HUB-MCP && bash scripts/recovery/recover-hub.sh

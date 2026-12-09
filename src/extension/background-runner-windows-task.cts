@@ -15,17 +15,19 @@ function xml(value: string) {
   })[c]!);
 }
 
-export function windowsRunnerTask(sid: string, executable: string, storage: string) {
+export const windowsRunnerLauncher = "hooshix-runner-launcher.exe";
+
+export function windowsRunnerTask(sid: string, executable: string, storage: string, legacy = false) {
   if (!sidPattern.test(sid)) throw new Error("invalid_windows_sid");
   const node = windowsPath(executable);
   if (path.basename(node).toLowerCase() !== "node.exe")
     throw new Error("not_node");
   const root = windowsPath(storage);
   const name = "HooshiX.BackgroundRunner." + sid;
-  const command = xml(node);
-  const argumentsValue = xml(
+  const command = xml(legacy ? node : path.join(root, windowsRunnerLauncher));
+  const argumentsValue = xml(legacy ?
     '"' + path.join(root, "background-runner-agent.cjs") + '" "' +
-    path.join(root, "heartbeat.json") + '"',
+    path.join(root, "heartbeat.json") + '"' : '"' + node + '"',
   );
   return {
     name, command, argumentsValue,

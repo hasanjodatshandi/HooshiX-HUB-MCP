@@ -104,6 +104,10 @@ try {
     const dir = join(stage, "out", "extension", "native");
     mkdirSync(dir);
     copyFileSync(binary, join(dir, nativeName));
+    if (platform === "win32") {
+      const launcher = "hooshix-runner-launcher.exe";
+      copyFileSync(join(dirname(binary), launcher), join(dir, launcher));
+    }
   }
   const packaged = spawnSync(
     process.execPath,
