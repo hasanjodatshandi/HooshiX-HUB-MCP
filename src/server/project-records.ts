@@ -25,7 +25,7 @@ export type RenameProjectInput = {
   requestId: string;
   name: string;
 };
-type ErrorKind = "not_found" | "conflict" | "invalid_input";
+type ErrorKind = "not_found" | "conflict" | "invalid_input" | "project_archived";
 type Mutation =
   | { kind: "ok"; value: { id: string; revision: number; savedAt: number } }
   | { kind: ErrorKind };
@@ -73,7 +73,8 @@ type CheckpointRow = {
   blockers: string;
   savedAt: number;
 };
-type ListItem = { id: string; name: string; updatedAt: number };
+type ListItem = { id: string; name: string; updatedAt: number; archivedAt: number | null };
+type ProjectState = "active" | "archived" | "all";
 const sizeOk = (value: string, limit: number) =>
   value.trim().length > 0 &&
   !value.includes("\0") &&
@@ -86,10 +87,13 @@ export function projectRecords(
 ) {
   const pageSize = 25;
   const list =
-    db.prepare(`SELECT id, name, updated_at AS updatedAt FROM projects
-    WHERE owner = ? AND id > ? AND instr(lower(name), lower(?)) > 0 ORDER BY id LIMIT 26`);
+    db.prepare(`SELECT p.id, p.name, p.updated_at AS updatedAt, a.archived_at AS archivedAt
+    FROM projects p LEFT JOIN project_archive a ON a.owner=p.owner AND a.project_id=p.id
+    WHERE p.owner = ? AND p.id > ? AND instr(lower(p.name), lower(?)) > 0
+      AND (?='all' OR (?='archived') = (a.archived_at IS NOT NULL))
+    ORDER BY p.id LIMIT 26`);
   const project = db.prepare(
-    "SELECT revision FROM projects WHERE owner = ? AND id = ?",
+    `SELECT revision, EXISTS(SELECT 1 FROM project_archive WHERE owner=projects.owner AND project_id=projects.id) AS archived FROM projects WHERE owner = ? AND id = ?`,
   );
   const prior = db.prepare(
     "SELECT payload, receipt FROM project_mutations WHERE owner = ? AND operation = ? AND request_id = ?",
@@ -159,12 +163,13 @@ export function projectRecords(
         return replay.payload === payload
           ? (JSON.parse(replay.receipt as string) as Mutation)
           : { kind: "conflict" };
+      if (current.archived) return { kind: "project_archived" };
       if (current.revision !== input.expectedRevision)
         return { kind: "conflict" };
       const revision = input.expectedRevision + 1;
       const at = now();
       const id = apply(at, revision);
-      if (id === "not_found" || id === "conflict" || id === "invalid_input")
+      if (id === "not_found" || id === "conflict" || id === "invalid_input" || id === "project_archived")
         return { kind: id };
       bump.run(revision, at, owner, input.projectId);
       const result = {
@@ -199,14 +204,16 @@ export function projectRecords(
         },
       );
     },
-    list(owner: string, query = "", cursor = "") {
+    list(owner: string, query = "", cursor = "", state: ProjectState = "active") {
       if (
         (query && !sizeOk(query, 240)) ||
         (cursor && !project.get(owner, cursor))
       )
         return { kind: "invalid_input" as const };
-      const rows = list.all(owner, cursor, query) as ListItem[];
-      const projects = rows.slice(0, pageSize);
+      const rows = list.all(owner, cursor, query, state, state) as ListItem[];
+      const projects = rows.slice(0, pageSize).map(({ archivedAt, ...record }) => ({
+        ...record, ...(archivedAt !== null ? { archivedAt } : {}),
+      }));
       return {
         kind: "ok" as const,
         projects,

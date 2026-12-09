@@ -30,6 +30,7 @@ import { backgroundJobsToolset } from "./background-jobs.js";
 import type { openProjectStore } from "../project-store.js";
 import { projectCreateTool } from "./projects/project-create.js";
 import { projectContextTool } from "./projects/project-context.js";
+import { projectArchiveTool, projectDeleteTool } from "./projects/project-lifecycle.js";
 import { projectListTool } from "./projects/project-list.js";
 import { taskListTool } from "./projects/task-list.js";
 import { taskArchiveTool } from "./projects/task-archive.js";
@@ -107,6 +108,8 @@ const tools: readonly McpTool[] = [
   projectCreateTool,
   projectContextTool,
   projectListTool,
+  projectArchiveTool,
+  projectDeleteTool,
   taskUpsertTool,
   checkpointSaveTool,
   projectRenameTool,
@@ -128,6 +131,8 @@ const planningTools = new Set<McpTool>([
   projectCreateTool,
   projectContextTool,
   projectListTool,
+  projectArchiveTool,
+  projectDeleteTool,
   taskUpsertTool,
   checkpointSaveTool,
   projectRenameTool,

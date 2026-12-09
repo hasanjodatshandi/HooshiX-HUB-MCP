@@ -19,31 +19,34 @@ export const projectWriteInput = {
       "Stable ID for this request. Reuse it and all inputs when retrying an unconfirmed save.",
     ),
 };
+const errors = {
+  conflict: "Project revision or request ID conflicts. Read the current project before deciding what to do.",
+  not_found: "Project or task not found.",
+  invalid_input: "Invalid project data.",
+  project_archived: "This project is archived. Restore it before editing.",
+  archive_required: "Archive the project before permanently deleting it.",
+  name_mismatch: "The confirmed name does not exactly match the current project title.",
+} as const;
+
 type Outcome =
   | { kind: "ok"; value: { id: string; revision: number; savedAt: number } }
-  | { kind: "invalid_input" | "not_found" | "conflict" };
+  | { kind: keyof typeof errors };
 
-export function writeProjectOutcome(action: () => Outcome, label: string) {
+export function writeProjectOutcome(
+  action: () => Outcome,
+  label: string,
+  successMessage = label + " saved.",
+) {
   try {
     const result = action();
     if (result.kind === "ok")
       return {
-        content: [{ type: "text" as const, text: label + " saved." }],
+        content: [{ type: "text" as const, text: successMessage }],
         structuredContent: result.value,
       };
     return {
       isError: true,
-      content: [
-        {
-          type: "text" as const,
-          text:
-            result.kind === "conflict"
-              ? "Project revision or request ID conflicts. Read the current project before deciding what to do."
-              : result.kind === "not_found"
-                ? "Project or task not found."
-                : "Invalid project data.",
-        },
-      ],
+      content: [{ type: "text" as const, text: errors[result.kind] }],
       structuredContent: { error: result.kind },
     };
   } catch {

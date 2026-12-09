@@ -13,8 +13,9 @@ export const projectListTool: McpTool = {
       "project_list",
       {
         description:
-          "Use to list HooshiX projects or find a project by title before resuming it. If matchStatus is ambiguous, ask which project and do not open one; if not_found, do not inspect the device or files. Reuse the cursor only in this account and search.",
+          "Use to list HooshiX projects or find a project by title before resuming it. If matchStatus is ambiguous, ask which project and do not open one; if not_found, do not inspect the device or files. Ordinary listing is active-only; choose archived or all explicitly. Reuse the cursor only with the same account, state, and search.",
         inputSchema: z.strictObject({
+          state: z.enum(["active", "archived", "all"]).optional(),
           query: z
             .string()
             .max(240)
@@ -27,9 +28,9 @@ export const projectListTool: McpTool = {
         }),
         annotations: { readOnlyHint: true },
       },
-      async ({ query, cursor }) => {
+      async ({ query, cursor, state }) => {
         try {
-          const result = store.list(subject, query, cursor);
+          const result = store.list(subject, query, cursor, state);
           if (result.kind === "ok") {
             const match =
               query && !cursor
