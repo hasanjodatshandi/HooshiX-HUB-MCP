@@ -1,7 +1,10 @@
 import vscode = require("vscode");
 import type { createDeviceClient } from "./device-client.cjs";
 import { createProjectMemoryEditors } from "./project-memory-editor.cjs";
-import { toggleRunnerCommand, type RunnerViewState } from "./background-runner-controls.cjs";
+import {
+  toggleRunnerCommand,
+  type RunnerViewState,
+} from "./background-runner-controls.cjs";
 
 const labels = {
   disconnected: ["Disconnected", "circle-slash"],
@@ -106,12 +109,19 @@ export function createConnectionView(
     status.id = "hooshix:runner:status";
     const toggle = treeItem(
       "Background Runner",
-      state.action === "disable" ? "pass-filled" : state.action === "enable" ? "circle-outline" : state.icon,
+      state.action === "disable"
+        ? "pass-filled"
+        : state.action === "enable"
+          ? "circle-outline"
+          : state.icon,
       state.action ? toggleRunnerCommand : undefined,
     );
     toggle.id = "hooshix:runner:toggle";
-    if (state.action) toggle.description = state.action === "disable" ? "On · Disable" : "Off · Enable";
-    toggle.tooltip = "Start or stop the local background service. It starts after login and only accepts built-in operations from your paired hub.";
+    if (state.action)
+      toggle.description =
+        state.action === "disable" ? "On · Disable" : "Off · Enable";
+    toggle.tooltip =
+      "Start or stop the local background service. It starts after login and only accepts built-in operations from your paired hub.";
     return [status, toggle];
   };
   const current = (session: string, scope: number) =>

@@ -9,7 +9,10 @@ import {
   attachmentDownloadRoot,
   defaultUploadDownloadHosts,
 } from "../../hub-config.js";
-import type { TransferredWriteSource, WriteFileResult } from "./write-file-operation.js";
+import type {
+  TransferredWriteSource,
+  WriteFileResult,
+} from "./write-file-operation.js";
 
 type Write = (
   account: string,

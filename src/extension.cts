@@ -655,22 +655,28 @@ export async function activate(context: vscode.ExtensionContext) {
     origin: connectionConfig.origin,
     async enrollment(waiting) {
       const token = deviceToken;
-      if (!token || !localWorkspaceAllowed()) throw new Error("hub_connection_required");
+      if (!token || !localWorkspaceAllowed())
+        throw new Error("hub_connection_required");
       // Wait for the existing reconnect loop before submitting enrollment once.
       for (let attempt = 0; state !== "connected" && attempt < 24; attempt++) {
         waiting();
         await sleep(500);
-        if (deviceToken !== token || !localWorkspaceAllowed()) throw new Error("hub_connection_required");
+        if (deviceToken !== token || !localWorkspaceAllowed())
+          throw new Error("hub_connection_required");
       }
       if (state !== "connected") throw new Error("hub_connection_not_ready");
       try {
         const credential = await device.enrollBackgroundRunner(token);
-        if (deviceToken !== token || !localWorkspaceAllowed()) throw new Error("hub_connection_required");
+        if (deviceToken !== token || !localWorkspaceAllowed())
+          throw new Error("hub_connection_required");
         return credential;
       } catch (error) {
-        if (error instanceof DeviceRequestError) throw new Error("hub_enrollment_http_" + error.status);
-        if (error instanceof Error && error.name === "TimeoutError") throw new Error("hub_enrollment_timeout");
-        if (error instanceof TypeError) throw new Error("hub_enrollment_network_error");
+        if (error instanceof DeviceRequestError)
+          throw new Error("hub_enrollment_http_" + error.status);
+        if (error instanceof Error && error.name === "TimeoutError")
+          throw new Error("hub_enrollment_timeout");
+        if (error instanceof TypeError)
+          throw new Error("hub_enrollment_network_error");
         throw error;
       }
     },

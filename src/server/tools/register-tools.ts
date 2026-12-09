@@ -30,7 +30,10 @@ import { backgroundJobsToolset } from "./background-jobs.js";
 import type { openProjectStore } from "../project-store.js";
 import { projectCreateTool } from "./projects/project-create.js";
 import { projectContextTool } from "./projects/project-context.js";
-import { projectArchiveTool, projectDeleteTool } from "./projects/project-lifecycle.js";
+import {
+  projectArchiveTool,
+  projectDeleteTool,
+} from "./projects/project-lifecycle.js";
 import { projectListTool } from "./projects/project-list.js";
 import { projectOverviewTool } from "./projects/project-overview.js";
 import { projectSearchTool } from "./projects/project-search.js";
@@ -73,7 +76,10 @@ export type ToolServices = {
     | "editProjectFile"
     | "deleteProjectFile"
   > & {
-    cancelBackgroundJob?(account: string, jobId: string): { status: "cancelled" | "cancelling" | "finished" } | undefined;
+    cancelBackgroundJob?(
+      account: string,
+      jobId: string,
+    ): { status: "cancelled" | "cancelling" | "finished" } | undefined;
   };
 };
 

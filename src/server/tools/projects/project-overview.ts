@@ -14,7 +14,10 @@ export const projectOverviewTool: McpTool = {
         description:
           "See active HooshiX projects at a glance: latest saved summary, recorded blockers, and next step. A null checkpoint means no checkpoint is recorded; do not infer status from missing data or assume saved information is current. Use nextCursor with the same account to read the next page. Does not access VS Code or change anything.",
         inputSchema: z.strictObject({
-          cursor: z.uuid().optional().describe("The previous overview page's nextCursor."),
+          cursor: z
+            .uuid()
+            .optional()
+            .describe("The previous overview page's nextCursor."),
         }),
         annotations: { readOnlyHint: true },
       },
@@ -24,18 +27,25 @@ export const projectOverviewTool: McpTool = {
           if (result.kind === "ok") {
             return {
               content: [{ type: "text", text: "Project overview retrieved." }],
-              structuredContent: { projects: result.projects, nextCursor: result.nextCursor },
+              structuredContent: {
+                projects: result.projects,
+                nextCursor: result.nextCursor,
+              },
             };
           }
           return {
             isError: true,
-            content: [{ type: "text", text: "Invalid project overview cursor." }],
+            content: [
+              { type: "text", text: "Invalid project overview cursor." },
+            ],
             structuredContent: { error: "invalid_input" },
           };
         } catch {
           return {
             isError: true,
-            content: [{ type: "text", text: "Project storage is unavailable." }],
+            content: [
+              { type: "text", text: "Project storage is unavailable." },
+            ],
             structuredContent: { error: "unavailable" },
           };
         }

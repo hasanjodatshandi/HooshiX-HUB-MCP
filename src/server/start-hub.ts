@@ -115,7 +115,8 @@ const hub = createHub(
     enableTerminal,
     ...(jobStore ? { jobStore } : {}),
     ...(process.env.HOOSHIX_ENABLE_BACKGROUND_RUNNER === "1"
-      ? { backgroundRunnerDb: join(dirname(deviceStatePath), "runner.sqlite") } : {}),
+      ? { backgroundRunnerDb: join(dirname(deviceStatePath), "runner.sqlite") }
+      : {}),
     // Normal extension heartbeats are 27–33 seconds apart.
     heartbeatTtl: 100_000,
     freshStatusMs: 50_000,

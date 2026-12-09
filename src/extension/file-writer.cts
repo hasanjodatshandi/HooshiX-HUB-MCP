@@ -167,22 +167,55 @@ function makeWriteFileDeviceJob(
     async run(job, context) {
       if (!context.workFolder) return undefined;
       const raw = job.operation.input;
-      const fields = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
-      const path = parseWriteFileInput({ path: fields.path, text: "" })?.path ?? "[invalid path]";
-      const tool = name === "write_file" ? name :
-        fields.source === "upload" ? "write_uploaded_file" : "write_file_transfer";
+      const fields =
+        raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+      const path =
+        parseWriteFileInput({ path: fields.path, text: "" })?.path ??
+        "[invalid path]";
+      const tool =
+        name === "write_file"
+          ? name
+          : fields.source === "upload"
+            ? "write_uploaded_file"
+            : "write_file_transfer";
       const started = Date.now();
-      context.log(formatJobLog(tool, "Request received from ChatGPT via the hub", job.id, "file", path));
-      const result = await writeApprovedFile(context.workFolder, raw, context.canWrite, maxBytes);
-      context.log(formatJobLog(
-        tool, "error" in result ? "File not created: " + result.error : "File created",
-        job.id, "file", path, "error" in result ? undefined : result.bytesWritten, Date.now() - started,
-      ));
+      context.log(
+        formatJobLog(
+          tool,
+          "Request received from ChatGPT via the hub",
+          job.id,
+          "file",
+          path,
+        ),
+      );
+      const result = await writeApprovedFile(
+        context.workFolder,
+        raw,
+        context.canWrite,
+        maxBytes,
+      );
+      context.log(
+        formatJobLog(
+          tool,
+          "error" in result
+            ? "File not created: " + result.error
+            : "File created",
+          job.id,
+          "file",
+          path,
+          "error" in result ? undefined : result.bytesWritten,
+          Date.now() - started,
+        ),
+      );
       return {
         result,
         delivery(stage) {
-          const label = stage === "sent" ? "Result accepted by the hub for ChatGPT" :
-            stage === "not_sent" ? "Result not sent" : "Hub did not confirm receipt of result";
+          const label =
+            stage === "sent"
+              ? "Result accepted by the hub for ChatGPT"
+              : stage === "not_sent"
+                ? "Result not sent"
+                : "Hub did not confirm receipt of result";
           context.log(formatJobLog(tool, label, job.id, "file", path));
         },
       };

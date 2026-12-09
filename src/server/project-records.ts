@@ -25,7 +25,11 @@ export type RenameProjectInput = {
   requestId: string;
   name: string;
 };
-type ErrorKind = "not_found" | "conflict" | "invalid_input" | "project_archived";
+type ErrorKind =
+  | "not_found"
+  | "conflict"
+  | "invalid_input"
+  | "project_archived";
 type Mutation =
   | { kind: "ok"; value: { id: string; revision: number; savedAt: number } }
   | { kind: ErrorKind };
@@ -73,7 +77,12 @@ type CheckpointRow = {
   blockers: string;
   savedAt: number;
 };
-type ListItem = { id: string; name: string; updatedAt: number; archivedAt: number | null };
+type ListItem = {
+  id: string;
+  name: string;
+  updatedAt: number;
+  archivedAt: number | null;
+};
 type ProjectState = "active" | "archived" | "all";
 const sizeOk = (value: string, limit: number) =>
   value.trim().length > 0 &&
@@ -169,7 +178,12 @@ export function projectRecords(
       const revision = input.expectedRevision + 1;
       const at = now();
       const id = apply(at, revision);
-      if (id === "not_found" || id === "conflict" || id === "invalid_input" || id === "project_archived")
+      if (
+        id === "not_found" ||
+        id === "conflict" ||
+        id === "invalid_input" ||
+        id === "project_archived"
+      )
         return { kind: id };
       bump.run(revision, at, owner, input.projectId);
       const result = {
@@ -204,16 +218,24 @@ export function projectRecords(
         },
       );
     },
-    list(owner: string, query = "", cursor = "", state: ProjectState = "active") {
+    list(
+      owner: string,
+      query = "",
+      cursor = "",
+      state: ProjectState = "active",
+    ) {
       if (
         (query && !sizeOk(query, 240)) ||
         (cursor && !project.get(owner, cursor))
       )
         return { kind: "invalid_input" as const };
       const rows = list.all(owner, cursor, query, state, state) as ListItem[];
-      const projects = rows.slice(0, pageSize).map(({ archivedAt, ...record }) => ({
-        ...record, ...(archivedAt !== null ? { archivedAt } : {}),
-      }));
+      const projects = rows
+        .slice(0, pageSize)
+        .map(({ archivedAt, ...record }) => ({
+          ...record,
+          ...(archivedAt !== null ? { archivedAt } : {}),
+        }));
       return {
         kind: "ok" as const,
         projects,

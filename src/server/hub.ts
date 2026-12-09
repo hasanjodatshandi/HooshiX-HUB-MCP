@@ -184,13 +184,20 @@ export function createHub(
   }
 
   const runnerLedger = backgroundRunnerDb
-    ? openRunnerLedger(backgroundRunnerDb, (account, deviceKeyHash) =>
-        canAccess(account) && devices.get(account)?.keyHash === deviceKeyHash)
+    ? openRunnerLedger(
+        backgroundRunnerDb,
+        (account, deviceKeyHash) =>
+          canAccess(account) && devices.get(account)?.keyHash === deviceKeyHash,
+      )
     : undefined;
-  const runnerRoute = runnerLedger ? createRunnerHttp(runnerLedger, (key) => {
-    const device = byToken.get(digest(key));
-    return device && canAccess(device.account) ? { account: device.account, device: device.keyHash } : undefined;
-  }) : undefined;
+  const runnerRoute = runnerLedger
+    ? createRunnerHttp(runnerLedger, (key) => {
+        const device = byToken.get(digest(key));
+        return device && canAccess(device.account)
+          ? { account: device.account, device: device.keyHash }
+          : undefined;
+      })
+    : undefined;
   const server = createServer(
     createDeviceRequestHandler({
       ...(runnerRoute ? { runnerRoute } : {}),
@@ -536,20 +543,33 @@ export function createHub(
           },
         }
       : {}),
-    ...(runnerLedger ? { runnerJobs: {
-      submit(account: string, requestId: string, operation: string) {
-        const device = devices.get(account);
-        return device && canAccess(account)
-          ? runnerLedger.submit(account, device.keyHash, requestId, operation)
-          : undefined;
-      },
-      cancel(account: string, id: string) {
-        return canAccess(account) ? runnerLedger.cancel(account,id) : undefined;
-      },
-      result(account: string, id: string) {
-        return canAccess(account) ? runnerLedger.result(account,id) : undefined;
-      },
-    } } : {}),
+    ...(runnerLedger
+      ? {
+          runnerJobs: {
+            submit(account: string, requestId: string, operation: string) {
+              const device = devices.get(account);
+              return device && canAccess(account)
+                ? runnerLedger.submit(
+                    account,
+                    device.keyHash,
+                    requestId,
+                    operation,
+                  )
+                : undefined;
+            },
+            cancel(account: string, id: string) {
+              return canAccess(account)
+                ? runnerLedger.cancel(account, id)
+                : undefined;
+            },
+            result(account: string, id: string) {
+              return canAccess(account)
+                ? runnerLedger.result(account, id)
+                : undefined;
+            },
+          },
+        }
+      : {}),
     diagnostics: () => ({
       ...counts,
       connected: [...devices.values()].filter(

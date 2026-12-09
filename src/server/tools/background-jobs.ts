@@ -19,38 +19,87 @@ export const backgroundJobsToolset: McpTool = {
     if (hub?.runnerJobs) {
       if (!scopes?.includes(MCP_RUNNER_RUN)) return;
       const runner = hub.runnerJobs;
-      server.registerTool("start_background_job", {
-        description:"Queue the fixed bundled sample-data validation on your paired Runner. Commands and file paths are not accepted.",
-        inputSchema:z.strictObject({
-          operation:z.literal("validate_sample_data"),
-          input:z.strictObject({ requestId:z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/) }),
-        }),
-        annotations:{readOnlyHint:false,idempotentHint:true,destructiveHint:false},
-      },async ({operation,input})=>{
-        const job=runner.submit(subject,input.requestId,operation);
-        if (!job) return reportError("runner_unavailable_or_request_conflict");
-        return {content:[{type:"text",text:"Runner accepted job "+job.id+". Use background_job_result to check it."}],
-          structuredContent:{jobId:job.id,operation,status:"accepted"}};
-      });
-      server.registerTool("cancel_background_job", {
-        description:"Cancel a queued job or request cancellation of a running job. Check the result until it is confirmed.",
-        inputSchema:z.strictObject({jobId:z.uuid()}),
-        annotations:{readOnlyHint:false,idempotentHint:true,destructiveHint:true},
-      },async ({jobId})=>{
-        const job=runner.cancel(subject,jobId);
-        if(!job)return reportError("job_not_found");
-        return {content:[{type:"text",text:"Runner cancellation: "+job.status}],structuredContent:{jobId,status:job.status}};
-      });
-      server.registerTool("background_job_result", {
-        description:"Read the saved status and latest report for one of your jobs.",
-        inputSchema:z.strictObject({jobId:z.uuid()}),
-        annotations:{readOnlyHint:true,destructiveHint:false},
-      },async ({jobId})=>{
-        const job=runner.result(subject,jobId);
-        if(!job)return reportError("job_not_found");
-        const val={jobId,status:job.status,percent:job.percent,latestOutput:job.output};
-        return {content:[{type:"text",text:JSON.stringify(val)}],structuredContent:val};
-      });
+      server.registerTool(
+        "start_background_job",
+        {
+          description:
+            "Queue the fixed bundled sample-data validation on your paired Runner. Commands and file paths are not accepted.",
+          inputSchema: z.strictObject({
+            operation: z.literal("validate_sample_data"),
+            input: z.strictObject({
+              requestId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),
+            }),
+          }),
+          annotations: {
+            readOnlyHint: false,
+            idempotentHint: true,
+            destructiveHint: false,
+          },
+        },
+        async ({ operation, input }) => {
+          const job = runner.submit(subject, input.requestId, operation);
+          if (!job)
+            return reportError("runner_unavailable_or_request_conflict");
+          return {
+            content: [
+              {
+                type: "text",
+                text:
+                  "Runner accepted job " +
+                  job.id +
+                  ". Use background_job_result to check it.",
+              },
+            ],
+            structuredContent: { jobId: job.id, operation, status: "accepted" },
+          };
+        },
+      );
+      server.registerTool(
+        "cancel_background_job",
+        {
+          description:
+            "Cancel a queued job or request cancellation of a running job. Check the result until it is confirmed.",
+          inputSchema: z.strictObject({ jobId: z.uuid() }),
+          annotations: {
+            readOnlyHint: false,
+            idempotentHint: true,
+            destructiveHint: true,
+          },
+        },
+        async ({ jobId }) => {
+          const job = runner.cancel(subject, jobId);
+          if (!job) return reportError("job_not_found");
+          return {
+            content: [
+              { type: "text", text: "Runner cancellation: " + job.status },
+            ],
+            structuredContent: { jobId, status: job.status },
+          };
+        },
+      );
+      server.registerTool(
+        "background_job_result",
+        {
+          description:
+            "Read the saved status and latest report for one of your jobs.",
+          inputSchema: z.strictObject({ jobId: z.uuid() }),
+          annotations: { readOnlyHint: true, destructiveHint: false },
+        },
+        async ({ jobId }) => {
+          const job = runner.result(subject, jobId);
+          if (!job) return reportError("job_not_found");
+          const val = {
+            jobId,
+            status: job.status,
+            percent: job.percent,
+            latestOutput: job.output,
+          };
+          return {
+            content: [{ type: "text", text: JSON.stringify(val) }],
+            structuredContent: val,
+          };
+        },
+      );
       return;
     }
     if (!hub?.submitBackgroundJob || !hub.backgroundJobResult) return;
@@ -99,18 +148,29 @@ export const backgroundJobsToolset: McpTool = {
       server.registerTool(
         "cancel_background_job",
         {
-          description: "Cancel an authorized queued job or request verified termination of an active job.",
+          description:
+            "Cancel an authorized queued job or request verified termination of an active job.",
           inputSchema: z.strictObject({ jobId: z.uuid() }),
-          annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+          annotations: {
+            readOnlyHint: false,
+            destructiveHint: true,
+            idempotentHint: true,
+          },
         },
         async ({ jobId }) => {
           const job = hub.backgroundJobResult?.(subject, jobId);
           const definition = job && backgroundOperations.get(job.operation);
-          if (!definition || !scopes?.includes(definition.scope)) return reportError("job_not_found");
+          if (!definition || !scopes?.includes(definition.scope))
+            return reportError("job_not_found");
           const cancellation = hub.cancelBackgroundJob?.(subject, jobId);
           if (!cancellation) return reportError("job_not_found");
           return {
-            content: [{ type: "text", text: "Job cancellation status: " + cancellation.status }],
+            content: [
+              {
+                type: "text",
+                text: "Job cancellation status: " + cancellation.status,
+              },
+            ],
             structuredContent: { jobId, ...cancellation },
           };
         },
@@ -143,11 +203,13 @@ export const backgroundJobsToolset: McpTool = {
         if (!job || !definition || !scopes?.includes(definition.scope))
           return reportError("job_not_found");
         // A runner can report progress before it has a final result.
-        const report = z.object({
-          percent: z.number().int().min(0).max(100).optional(),
-          stage: z.string().min(1).max(80).optional(),
-          latestOutput: z.string().max(512).optional(),
-        }).safeParse("progress" in job ? job.progress : undefined);
+        const report = z
+          .object({
+            percent: z.number().int().min(0).max(100).optional(),
+            stage: z.string().min(1).max(80).optional(),
+            latestOutput: z.string().max(512).optional(),
+          })
+          .safeParse("progress" in job ? job.progress : undefined);
         const metadata = {
           jobId,
           operation: job.operation,
