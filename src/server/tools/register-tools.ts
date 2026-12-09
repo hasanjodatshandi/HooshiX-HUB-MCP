@@ -32,6 +32,8 @@ import { projectCreateTool } from "./projects/project-create.js";
 import { projectContextTool } from "./projects/project-context.js";
 import { projectArchiveTool, projectDeleteTool } from "./projects/project-lifecycle.js";
 import { projectListTool } from "./projects/project-list.js";
+import { projectOverviewTool } from "./projects/project-overview.js";
+import { projectSearchTool } from "./projects/project-search.js";
 import { taskListTool } from "./projects/task-list.js";
 import { taskArchiveTool } from "./projects/task-archive.js";
 import { checkpointListTool } from "./projects/checkpoint-list.js";
@@ -108,6 +110,8 @@ const tools: readonly McpTool[] = [
   projectCreateTool,
   projectContextTool,
   projectListTool,
+  projectOverviewTool,
+  projectSearchTool,
   projectArchiveTool,
   projectDeleteTool,
   taskUpsertTool,
@@ -131,6 +135,8 @@ const planningTools = new Set<McpTool>([
   projectCreateTool,
   projectContextTool,
   projectListTool,
+  projectOverviewTool,
+  projectSearchTool,
   projectArchiveTool,
   projectDeleteTool,
   taskUpsertTool,

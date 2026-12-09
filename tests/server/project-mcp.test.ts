@@ -879,3 +879,54 @@ test("project lifecycle hides archived records, revokes grants, and deletes only
     assert.deepEqual(modified.result.structuredContent, { error: "conflict" });
   } finally { await restarted.close(); }
 });
+
+test("project overview and search work through read-scoped MCP without a device", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hooshix-mcp-insights-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const hub = await start(join(dir, "projects.sqlite"));
+  const owner = await token("a", read, write);
+  const reader = await token("a", read);
+  const other = await token("b", read);
+  const unscoped = await token("a");
+  const result = async (name: string, args: object, bearer = owner) =>
+    (await hub.request(bearer, "tools/call", { name, arguments: args })).result?.structuredContent;
+  try {
+    const { project: { id: projectId } } = await result("project_create",
+      { name: "Desktop-free project", goal: "Track release decisions", requestId: "insights-create" });
+    await result("checkpoint_save", {
+      projectId, expectedRevision: 1, requestId: "insights-checkpoint",
+      summary: "Deployment stays unchanged", blockers: ["Review is pending"], nextStep: "Review rollout",
+    });
+    await result("project_memory_create", {
+      projectId, expectedRevision: 2, requestId: "insights-memory",
+      title: "Deployment note", content: "Use the staging hostname.",
+    });
+
+    const toolNames = ["project_overview", "project_search"];
+    const listNames = async (bearer: string): Promise<string[]> =>
+      (await hub.request(bearer, "tools/list")).result.tools.map((tool: {name: string}) => tool.name);
+    const visible = await listNames(reader);
+    const hidden = await listNames(unscoped);
+    for (const name of toolNames) {
+      assert.ok(visible.includes(name));
+      assert.ok(!hidden.includes(name));
+      assert.equal((await result("help", { tool: name }, reader)).tool.name, name);
+    }
+    const resumeGuide = await result("help", { goal: "resume" }, reader);
+    assert.ok(resumeGuide.tools.some((tool: {name: string}) => tool.name === "project_overview"));
+    assert.ok(resumeGuide.tools.some((tool: {name: string}) => tool.name === "project_search"));
+    const overview = await result("project_overview", {}, reader);
+    assert.deepEqual(overview.projects.map((p: { id: string }) => p.id), [projectId]);
+    assert.equal(overview.projects[0].checkpoint.nextStep, "Review rollout");
+    assert.deepEqual(overview.projects[0].checkpoint.blockers, ["Review is pending"]);
+    assert.deepEqual((await result("project_overview", {}, other)).projects, []);
+
+    const query = { projectId, query: "deployment" };
+    const matches = await result("project_search", query, reader);
+    assert.equal(matches.hits.length, 2);
+    assert.equal((await result("project_search", { ...query, source: "memory" }, reader)).hits.length, 1);
+    assert.deepEqual(await result("project_search", query, other), { error: "not_found" });
+  } finally {
+    await hub.close();
+  }
+});
