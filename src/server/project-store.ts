@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, lstatSync, openSync } from "node:fs";
 import { basename, dirname, isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { projectOverview } from "./project-overview.js";
+import { projectSearch } from "./project-search.js";
 import { installProjectMemories, projectMemories } from "./project-memories.js";
 import { installProjectLifecycle, projectLifecycle, projectLifecycleFingerprint } from "./project-lifecycle.js";
 import { migrateProjectRecords, projectRecords } from "./project-records.js";
@@ -231,6 +233,8 @@ export function openProjectStore(path: string, now = Date.now) {
       },
       workspaces,
       memories,
+      listOverview: projectOverview(db),
+      search: projectSearch(db),
       list: records.list,
       ...projectHistory(db, records.mutate),
       ...projectLifecycle(db, write, now),
