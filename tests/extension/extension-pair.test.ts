@@ -35,7 +35,11 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
     secrets: {
       onDidChange(listener: (event: { key: string }) => void) {
         secretListeners.add(listener);
-        return { dispose() { secretListeners.delete(listener); } };
+        return {
+          dispose() {
+            secretListeners.delete(listener);
+          },
+        };
       },
       async get(key: string) {
         return saved.get(key);
@@ -50,7 +54,9 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
       },
     },
   };
-  type Sidebar = { getChildren(): Promise<{ label: string; command?: { command: string } }[]> };
+  type Sidebar = {
+    getChildren(): Promise<{ label: string; command?: { command: string } }[]>;
+  };
   let provider: Sidebar | undefined;
   let refreshes = 0,
     pollAttempts = 0;
@@ -63,7 +69,8 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
   };
   const label = async () => (await sidebar().getChildren())[0]?.label;
   const waitForLabel = async (expected: string) => {
-    for (let i = 0; i < 100 && (await label()) !== expected; i++) await sleep(40);
+    for (let i = 0; i < 100 && (await label()) !== expected; i++)
+      await sleep(40);
     assert.equal(await label(), expected);
   };
   const api = {
@@ -107,10 +114,18 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
       createOutputChannel() {
         return { appendLine() {}, show() {} };
       },
-      registerTreeDataProvider(_id: string, view: Sidebar) {
-        provider = view;
+      createTreeView(
+        _id: string,
+        { treeDataProvider }: { treeDataProvider: Sidebar },
+      ) {
+        provider = treeDataProvider;
+        return { onDidExpandElement: () => ({ dispose() {} }), dispose() {} };
       },
-      async showInformationMessage(message: string, options?: { modal?: boolean }, action?: string) {
+      async showInformationMessage(
+        message: string,
+        options?: { modal?: boolean },
+        action?: string,
+      ) {
         notices.push(message);
         if (!options?.modal) return;
         assert.equal(
@@ -131,7 +146,9 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
   function requireConfig(): { origin: string; issuer: string } {
     return createRequire(import.meta.url)("../../out/connection-config.json");
   }
-  let extension: { activate(fixture: typeof context): Promise<void>; deactivate(): void } | undefined;
+  let extension:
+    | { activate(fixture: typeof context): Promise<void>; deactivate(): void }
+    | undefined;
   const status = async () =>
     fetch(url + "/status", {
       method: "POST",
@@ -195,7 +212,10 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
         .map((item) => item.command?.command),
       ["hooshixHub.connect", "hooshixHub.disconnect"],
     );
-    assert.deepEqual((await sidebar().getChildren()).slice(3).map((item) => item.label), ["Projects", "Project Memories"]);
+    assert.deepEqual(
+      (await sidebar().getChildren()).slice(3).map((item) => item.label),
+      ["Projects", "Project Memories"],
+    );
     assert.deepEqual(await status(), { state: "offline" });
     await runCommand("hooshixHub.connect");
     assert.equal(verifiedLogins, 1);
@@ -208,7 +228,13 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
     assert.ok(refreshes >= 4);
     for (let i = 0; i < 50 && pollDelays.length < 5; i++) await sleep(20);
     const [first, throttled, normal, grace, reset] = pollDelays;
-    assert.ok(first !== undefined && throttled !== undefined && normal !== undefined && grace !== undefined && reset !== undefined);
+    assert.ok(
+      first !== undefined &&
+        throttled !== undefined &&
+        normal !== undefined &&
+        grace !== undefined &&
+        reset !== undefined,
+    );
     assert.ok(first >= 2_000 && first <= 3_000);
     assert.ok(throttled >= 110_000 && throttled <= 115_000);
     assert.ok(normal >= 27_000 && normal <= 33_000);

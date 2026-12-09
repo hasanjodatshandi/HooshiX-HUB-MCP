@@ -157,136 +157,149 @@ export function createConnectionView(
     ),
   ];
 
-  const registration = vscode.window.registerTreeDataProvider<vscode.TreeItem>(
-    "hooshixSidebar.mainView",
-    {
-      onDidChangeTreeData: tree.event,
-      getTreeItem(item) {
-        return item;
-      },
-      async getChildren(item) {
-        if (!item) {
-          const [label, icon] = labels[getState()];
-          return [
-            treeItem("Status: " + label, icon),
-            treeItem("Connect HooshiX", "plug", "hooshixHub.connect"),
-            treeItem(
-              "Disconnect HooshiX",
-              "debug-disconnect",
-              "hooshixHub.disconnect",
-            ),
-            projectsPanel,
-            memoriesPanel,
-          ];
-        }
-        const data = branches.get(item);
-        if (!data) return [];
-        const session = token;
-        const scope = generation;
-        if (!session || session !== getToken())
-          return [treeItem("Connect HooshiX to view projects.", "info")];
-        if (getState() !== "connected")
-          return [treeItem("Waiting for HooshiX to connect…", "info")];
-        if (data.kind === "projects") {
-          try {
-            const page = await client.listFolderProjects(
-              session,
-              data.cursor,
-              connection.signal,
-            );
-            if (!current(session, scope)) return [];
-            const rows = page.projects.map((project) => {
-              const row = treeItem(project.name, "folder");
-              row.id = "hooshix:project:" + project.id;
-              // Isolate the LTR ID so it stays separated from names written in Persian.
-              row.description = "\u00a0\u00a0\u2066" + project.id + "\u2069";
-              row.command = {
-                command: "hooshixHub.selectSidebarProject",
-                title: project.name,
-                arguments: [project.id, scope],
-              };
-              projects.set(project.id, project);
-              return row;
-            });
-            if (page.nextCursor)
-              rows.push(
-                branch(
-                  "More projects",
-                  "ellipsis",
-                  "hooshix:projects:" + page.nextCursor,
-                  { kind: "projects", cursor: page.nextCursor },
-                ),
-              );
-            return rows.length
-              ? rows
-              : [treeItem("No projects found.", "info")];
-          } catch {
-            if (!current(session, scope)) return [];
-            return [
-              treeItem(
-                "Could not load projects. Retry",
-                "warning",
-                "hooshixHub.refreshProjectSidebar",
-              ),
-            ];
-          }
-        }
-        const project = selected;
-        if (!project)
-          return [treeItem("Select a project to view its memories.", "info")];
-        if (data.project && data.project !== project) return [];
-        const signal = selection.signal;
-        const valid = () =>
-          current(session, scope) && !signal.aborted && selected === project;
+  const provider: vscode.TreeDataProvider<vscode.TreeItem> = {
+    onDidChangeTreeData: tree.event,
+    getTreeItem(item) {
+      return item;
+    },
+    async getChildren(item) {
+      if (!item) {
+        const [label, icon] = labels[getState()];
+        return [
+          treeItem("Status: " + label, icon),
+          treeItem("Connect HooshiX", "plug", "hooshixHub.connect"),
+          treeItem(
+            "Disconnect HooshiX",
+            "debug-disconnect",
+            "hooshixHub.disconnect",
+          ),
+          projectsPanel,
+          memoriesPanel,
+        ];
+      }
+      const data = branches.get(item);
+      if (!data) return [];
+      const session = token;
+      const scope = generation;
+      if (!session || session !== getToken())
+        return [treeItem("Connect HooshiX to view projects.", "info")];
+      if (getState() !== "connected")
+        return [treeItem("Waiting for HooshiX to connect…", "info")];
+      if (data.kind === "projects") {
         try {
-          const page = await client.listProjectMemories(
+          const page = await client.listFolderProjects(
             session,
-            project.id,
             data.cursor,
-            signal,
+            connection.signal,
           );
-          if (!valid()) return [];
-          const rows = page.memories.map((note) => {
-            const row = treeItem(note.title, "note");
-            row.id = "hooshix:memory:" + project.id + ":" + note.id;
+          if (!current(session, scope)) return [];
+          const rows = page.projects.map((project) => {
+            const row = treeItem(project.name, "folder");
+            row.id = "hooshix:project:" + project.id;
+            // Isolate the LTR ID so it stays separated from names written in Persian.
+            row.description = "\u00a0\u00a0\u2066" + project.id + "\u2069";
             row.command = {
-              command: "hooshixHub.openSidebarMemory",
-              title: note.title,
-              arguments: [note.id, project.id, scope],
+              command: "hooshixHub.selectSidebarProject",
+              title: project.name,
+              arguments: [project.id, scope],
             };
+            projects.set(project.id, project);
             return row;
           });
           if (page.nextCursor)
             rows.push(
               branch(
-                "More memories",
+                "More projects",
                 "ellipsis",
-                "hooshix:memories:" + project.id + ":" + page.nextCursor,
-                { kind: "memories", project, cursor: page.nextCursor },
+                "hooshix:projects:" + page.nextCursor,
+                { kind: "projects", cursor: page.nextCursor },
               ),
             );
-          return rows.length
-            ? rows
-            : [treeItem("No memories saved for this project.", "info")];
+          if (rows.length === 0)
+            rows.push(treeItem("No projects found.", "info"));
+          if (!data.cursor)
+            rows.push(
+              treeItem(
+                "Refresh Projects",
+                "refresh",
+                "hooshixHub.refreshProjectSidebar",
+              ),
+            );
+          return rows;
         } catch {
-          if (!valid()) return [];
+          if (!current(session, scope)) return [];
           return [
             treeItem(
-              "Could not load project memories. Retry",
+              "Could not load projects. Retry",
               "warning",
               "hooshixHub.refreshProjectSidebar",
             ),
           ];
         }
-      },
+      }
+      const project = selected;
+      if (!project)
+        return [treeItem("Select a project to view its memories.", "info")];
+      if (data.project && data.project !== project) return [];
+      const signal = selection.signal;
+      const valid = () =>
+        current(session, scope) && !signal.aborted && selected === project;
+      try {
+        const page = await client.listProjectMemories(
+          session,
+          project.id,
+          data.cursor,
+          signal,
+        );
+        if (!valid()) return [];
+        const rows = page.memories.map((note) => {
+          const row = treeItem(note.title, "note");
+          row.id = "hooshix:memory:" + project.id + ":" + note.id;
+          row.command = {
+            command: "hooshixHub.openSidebarMemory",
+            title: note.title,
+            arguments: [note.id, project.id, scope],
+          };
+          return row;
+        });
+        if (page.nextCursor)
+          rows.push(
+            branch(
+              "More memories",
+              "ellipsis",
+              "hooshix:memories:" + project.id + ":" + page.nextCursor,
+              { kind: "memories", project, cursor: page.nextCursor },
+            ),
+          );
+        return rows.length
+          ? rows
+          : [treeItem("No memories saved for this project.", "info")];
+      } catch {
+        if (!valid()) return [];
+        return [
+          treeItem(
+            "Could not load project memories. Retry",
+            "warning",
+            "hooshixHub.refreshProjectSidebar",
+          ),
+        ];
+      }
     },
-  );
+  };
+  const registration = vscode.window.createTreeView("hooshixSidebar.mainView", {
+    treeDataProvider: provider,
+  });
+  // VS Code can cache child rows across collapse/expand, including an empty list.
+  const expansion = registration.onDidExpandElement(({ element }) => {
+    if (element === projectsPanel) tree.fire(projectsPanel);
+  });
   return {
     refresh,
     dispose() {
       reset();
       editors.dispose();
       for (const command of commands) command.dispose();
+      expansion.dispose();
       registration.dispose();
       tree.dispose();
     },
