@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { openBackgroundRunnerPreview } from "../../out/extension/background-runner-preview-store.cjs";
+
+test("preview claims two samples in parallel, drains current ones, and isolates owners", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hooshix-preview-store-"));
+  const db = openBackgroundRunnerPreview(join(dir, "sample.sqlite"));
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  assert.equal(db.submit("a", "initial"), undefined);
+  db.setEnabled(true);
+  const a = db.submit("a", "first")!;
+  const b = db.submit("a", "second")!;
+  const c = db.submit("a", "third")!;
+  assert.equal(db.submit("a", "first")?.id, a.id);
+  assert.equal(db.get("b", a.id), undefined);
+  assert.deepEqual(db.tick(), { accepting: true, active: 2 });
+  assert.equal(db.get("a", a.id)?.status, "running");
+  assert.equal(db.get("a", b.id)?.status, "running");
+  assert.equal(db.get("a", c.id)?.status, "queued");
+  db.setEnabled(false);
+  assert.equal(db.submit("a", "new"), undefined);
+  for (let i=0; i<10; i++) db.tick();
+  assert.equal(db.get("a", a.id)?.status, "complete");
+  assert.equal(db.get("a", b.id)?.status, "complete");
+  assert.equal(db.get("a", c.id)?.starts, 0);
+  assert.deepEqual(db.tick(), { accepting: false, active: 0 });
+  db.setEnabled(true);
+  assert.deepEqual(db.tick(), { accepting: true, active: 1 });
+  db.recover();
+  assert.equal(db.get("a", c.id)?.status, "interrupted");
+  db.tick();
+  assert.equal(db.get("a", c.id)?.starts, 1);
+});

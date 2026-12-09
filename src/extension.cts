@@ -33,6 +33,7 @@ import {
   type ConnectionState,
 } from "./extension/connection-view.cjs";
 import { executeSudoCommand } from "./extension/terminal.cjs";
+import { createBackgroundRunnerControls } from "./extension/background-runner-controls.cjs";
 
 const connectionConfig = require("./connection-config.json") as {
   issuer: string;
@@ -650,14 +651,17 @@ export async function activate(context: vscode.ExtensionContext) {
     workFolder = root;
     if (deviceToken) startDeviceJobs(deviceToken);
   }
+  const runner = createBackgroundRunnerControls(context);
   view = createConnectionView(
     () => state,
     () => deviceToken,
     device,
+    runner.visible,
   );
   context.subscriptions.push(
     output,
     view,
+    ...runner.subscriptions,
     secrets.onDidChange(({ key }) => {
       const token = deviceToken;
       if (!token || key !== savedProjectFoldersKey(token)) return;

@@ -177,6 +177,10 @@ const guides: Record<string, Guide> = {
       "Supply only a supported and allowed operation and its corresponding input.",
   },
   background_job_result: { examples: [{ jobId: projectId }, {}] },
+  cancel_background_job: {
+    examples: [{ jobId: projectId }],
+    notes: "Cancel only an exact job requested by the user. Cancelling means requested, not yet stopped; read its final result before reporting termination.",
+  },
 };
 
 const rules = [
