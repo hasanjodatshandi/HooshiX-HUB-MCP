@@ -128,7 +128,7 @@
 
 ## ۶. طراحی دو ابزار ترمینال HooshiX
 
-این بخش جزئیات فاز ۵ است. قرارداد و دسترسیِ `terminal_shell_command` فعلی جداست و با این طرح تغییر نمی‌کند. دو ابزار تازه از یک سرویس اجرای مشترک استفاده می‌کنند؛ **اجرای کوتاه، تعامل انسانی و Runner طولانی سه قرارداد متفاوت‌اند.**
+این بخش جزئیات فاز ۵ است. نام و ورودی `terminal_shell_command` حفظ شده‌اند، اما اجرای راه‌دور به کارهای مشخص و تأیید یک‌بارۀ محلی محدود است. ابزارهای ترمینال از یک مسیر مشترکِ تأیید استفاده می‌کنند؛ **اجرای کوتاه، تعامل انسانی و Runner طولانی سه قرارداد متفاوت‌اند.**
 
 ### ۶.۱. الگو از سورس Brud، نه فرض دربارهٔ نسخهٔ نصب‌شده
 
@@ -141,6 +141,8 @@
 دو نام و حالت‌های پایه در اتصال Brud نصب‌شده دیده شدند؛ جزئیات اجرای جدول از سورس عمومی است و انطباق بایت‌به‌بایت با افزونهٔ نصب‌شده یا رفتار همهٔ فرمان‌ها تأیید نشده است. منابع: [terminalCommand.ts](https://github.com/rahatarch/brud/blob/main/packages/plugins/Terminal/src/groups/terminalCommand/terminalCommand.ts)، [terminalInteractive.ts](https://github.com/rahatarch/brud/blob/main/packages/plugins/Terminal/src/groups/terminalInteractive/terminalInteractive.ts)، [TerminalService.ts](https://github.com/rahatarch/brud/blob/main/packages/services/TerminalService/orchestrator/TerminalService.ts)، [ShellAdapter.ts](https://github.com/rahatarch/brud/blob/main/packages/services/TerminalService/engine/ShellAdapter.ts).
 
 در [ترمینال فعلی HooshiX](https://github.com/hasanjodatshandi/HooshiX-Hub/blob/7705afb/src/extension/terminal.cts) اجرای تک‌فرمان، جمع‌آوری stdout/stderr، سقف خروجی، مهلت و مسیر محلی جدا برای رمز sudo وجود دارد. [قرارداد MCP فعلی](https://github.com/hasanjodatshandi/HooshiX-Hub/blob/7705afb/src/server/tools/terminal.ts) یک ورودی `cmd` دارد؛ دریافت رمز در رابط محلی جای ابزار عمومی تعامل با یک برنامه نیست. بازبینی علامت‌های MCP موضوع جداست؛ اجرای فرمان را نباید فقط‌خواندنی یا ذاتاً تکرارپذیر معرفی کرد.
+
+**وضعیت نسخهٔ محلی:** `terminal_command` حالت تکی، ترتیبی، موازی و شرطی دارد؛ هر مرحلهٔ درحال اجرا در VS Code تأیید جدا می‌خواهد. `terminal_interactive` فعلاً نمایش تاریخچهٔ Git در VS Code لینوکس را پس از تأیید باز می‌کند؛ ورودی کاربر، خروجی ترمینال و رمز از این مسیر به MCP ارسال نمی‌شوند. مسیر قدیمی اجرای راه‌دور در رجیستری افزونه ثبت نشده و نسخهٔ قدیمی نمی‌تواند درخواست تأییدشدهٔ تازه را اجرا کند. آزمون زنده و انتشار جداگانه‌اند.
 
 ### ۶.۲. ابزار اول: `project_terminal_command` (نام پیشنهادی)
 

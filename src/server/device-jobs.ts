@@ -15,6 +15,7 @@ export type DeviceOperation<Result extends DeviceJobResult = DeviceJobResult> =
 type Job = { id: string; operation: Pick<DeviceOperation, "name" | "input"> };
 type DeviceUnavailable = { error: "device_unavailable" };
 const unavailable: DeviceUnavailable = { error: "device_unavailable" };
+const terminalOperation = "terminal_reviewed_v2";
 const hour = 60 * 60 * 1_000;
 const backgroundJobTimeout = 24 * hour;
 type BackgroundState =
@@ -39,7 +40,10 @@ export function createDeviceJobs(
   capacity = deviceJobCapacity(),
 ) {
   const background = new Map<string, BackgroundJob>();
+  const terminalSeen = new Map<string, number>();
+  const laneKey = (key: string, terminal: boolean) => terminal ? key + ":terminal-v2" : key;
   function prune() {
+    for (const [key, expires] of terminalSeen) if (expires <= now()) terminalSeen.delete(key);
     for (const [id, entry] of background)
       if (entry.expiresAt <= now()) background.delete(id);
     try {
@@ -111,7 +115,7 @@ export function createDeviceJobs(
     const cancel = () => finish(unavailable);
     const timer = setTimeout(cancel, timeoutMs);
     timer.unref();
-    const waiting = waiters.get(key);
+    const waiting = waiters.get(laneKey(key, operation.name === terminalOperation));
     perDevice.set(id, {
       job,
       sent: !!waiting,
@@ -258,11 +262,14 @@ export function createDeviceJobs(
      * Delivers the next unsent job for this device without waiting for earlier jobs to finish.
      * If none is available, waits up to 12 seconds for a new job, or until the request is aborted.
      */
-    next(key: string, signal: AbortSignal): Promise<Job | undefined> {
-      if (signal.aborted || waiters.has(key) || waiters.size >= capacity)
+    terminalReady(key: string) { return (terminalSeen.get(key) ?? 0) > now(); },
+    next(key: string, signal: AbortSignal, terminal = false): Promise<Job | undefined> {
+      const lane = laneKey(key, terminal);
+      if (terminal && !signal.aborted && (terminalSeen.has(key) || terminalSeen.size < capacity)) terminalSeen.set(key, now() + 35_000);
+      if (signal.aborted || waiters.has(lane) || waiters.size >= capacity)
         return Promise.resolve(undefined);
       const pending = [...(jobs.get(key)?.values() ?? [])].find(
-        (item) => !item.sent,
+        (item) => !item.sent && (item.job.operation.name === terminalOperation) === terminal,
       );
       if (pending) {
         pending.sent = true;
@@ -272,12 +279,12 @@ export function createDeviceJobs(
         const finish = (job?: Job) => {
           clearTimeout(timer);
           signal.removeEventListener("abort", cancel);
-          waiters.delete(key);
+          waiters.delete(lane);
           resolve(job);
         };
         const cancel = () => finish();
         const timer = setTimeout(cancel, 12_000);
-        waiters.set(key, finish);
+        waiters.set(lane, finish);
         signal.addEventListener("abort", cancel, { once: true });
       });
     },
@@ -300,6 +307,7 @@ export function createDeviceJobs(
       for (const perDevice of jobs.values())
         for (const pending of perDevice.values()) pending.cancel();
       background.clear();
+      terminalSeen.clear();
       store?.close();
     },
     /**
@@ -308,6 +316,8 @@ export function createDeviceJobs(
      */
     cancel(key: string) {
       waiters.get(key)?.();
+      waiters.get(laneKey(key, true))?.();
+      terminalSeen.delete(key);
       for (const pending of jobs.get(key)?.values() ?? []) pending.cancel();
     },
   };

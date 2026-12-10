@@ -86,7 +86,7 @@ cd /data/projects/experiments/HooshiX-HUB-MCP && bash scripts/recovery/recover-h
 cd /data/projects/experiments/HooshiX-HUB-MCP
 git status --short
 git switch main
-git fetch https://github.com/hasanjodatshandi/HooshiX-Hub.git main
+git fetch <https://github.com/hasanjodatshandi/HooshiX-Hub.git> main
 git merge --ff-only FETCH_HEAD
 git switch -c fix/your-change-name
 
@@ -94,4 +94,4 @@ git status --short
 git diff
 git add -A
 git commit -m "Describe your change"
-git push https://github.com/hasanjodatshandi/HooshiX-Hub.git HEAD
+git push <https://github.com/hasanjodatshandi/HooshiX-Hub.git> HEAD

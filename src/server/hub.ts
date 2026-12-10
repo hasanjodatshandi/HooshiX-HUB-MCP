@@ -5,12 +5,7 @@ import { readFileOperation } from "./tools/files/file-device-operation.js";
 import { readProjectLinesOperation } from "./tools/files/project-line-operation.js";
 import { readProjectImportsOperation, readProjectBatchOperation } from "./tools/files/project-read-operations.js";
 import { createProjectPatchService } from "./tools/files/project-patch-service.js";
-import {
-  parseTerminalResult,
-  parseTerminalText,
-  TERMINAL_COMMAND_TIMEOUT_MS,
-  type TerminalResult,
-} from "../extension/terminal.cjs";
+import { parseTerminalRequest, parseReviewedTerminalResult, terminalJobName } from "../extension/terminal.cjs";
 import type {
   ListFilesInput,
   ListFilesResult,
@@ -562,16 +557,22 @@ export function createHub(
     ...(enableTerminal
       ? {
           async runTerminal(account: string, input: unknown) {
-            const parsed = parseTerminalText(input);
-            if (!parsed) return { error: "invalid_input" } as const;
-            return runDeviceOperation<TerminalResult>(
+            const request = parseTerminalRequest(input);
+            if (!request) return { error: "invalid_input" } as const;
+            const device = activeDevice(account);
+            if (!device || !jobs?.terminalReady(device.keyHash)) return { error: "terminal_client_not_ready" } as const;
+            const binding=request.mode==="project" ? projectExecution?.get(account,request.projectId) : undefined;
+            if(request.mode==="project" && (!binding || !projectExecution?.canExecute(account,binding)
+              || binding.deviceBindingId!==projectDeviceId(device.keyHash))) return {error:"project_execution_required"} as const;
+            return runDeviceOperation(
               account,
               {
-                name: "terminal_shell_command",
-                input: parsed,
-                parseResult: parseTerminalResult,
+                name: terminalJobName,
+                input: { request, expiresAt: now() + 30_000, ...(binding?{folderGrantId:binding.folderGrantId}:{}) },
+                journalInput: { mode: request.mode },
+                parseResult: parseReviewedTerminalResult,
               },
-              TERMINAL_COMMAND_TIMEOUT_MS + 1000_000,
+              45_000,
             );
           },
         }
