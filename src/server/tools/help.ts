@@ -243,12 +243,6 @@ export function createDocumentedTools(server: McpServer) {
     },
   };
   function describe(name: string, tool: RegisteredTool, detailed: boolean) {
-    if (name === "terminal_shell_command")
-      return {
-        name,
-        description:
-          "Privileged device terminal capability. This guide does not provide commands or instructions for remote shell execution.",
-      };
     return {
       name,
       description: tool.description ?? "",

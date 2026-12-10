@@ -43,6 +43,7 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
     token: string,
     body?: object,
     abort?: AbortSignal,
+    terminalOnly = false,
   ) {
     const timeout = new AbortController();
     let timer = setTimeout(
@@ -61,6 +62,7 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
         method: "POST",
         headers: {
           authorization: "Bearer " + token,
+          ...(terminalOnly ? { "x-hooshix-job-lane": "terminal-v2" } : {}),
           ...(body ? { "content-type": "application/json" } : {}),
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
@@ -294,8 +296,8 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
     async poll(token: string) {
       await send("/poll", token);
     },
-    async nextDeviceJob(token: string, signal: AbortSignal) {
-      const { job } = await send("/jobs/next", token, undefined, signal);
+    async nextDeviceJob(token: string, signal: AbortSignal, terminalOnly = false) {
+      const { job } = await send("/jobs/next", token, undefined, signal, terminalOnly);
       if (
         !job ||
         typeof job !== "object" ||

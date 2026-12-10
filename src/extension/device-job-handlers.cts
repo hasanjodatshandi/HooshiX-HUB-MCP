@@ -26,7 +26,7 @@ import {
 } from "./project-read-job.cjs";
 import { projectDiscoveryDeviceJob } from "./project-discovery.cjs";
 import { projectPatchPreviewJob, projectPatchApplyJob } from "./project-patch-jobs.cjs";
-import { terminalShellCommandDeviceJob } from "./terminal.cjs";
+import { reviewedTerminalJob } from "./terminal.cjs";
 import { listFilesDeviceJob } from "./directory-lister.cjs";
 import { deleteFileDeviceJob } from "./file-deleter.cjs";
 import { editFileDeviceJob } from "./file-editor.cjs";
@@ -43,7 +43,8 @@ export type DeviceJob = {
 export type DeviceJobContext = {
   workFolder: string | undefined;
   log(line: string): void;
-  runSudoCommand?: (command: string) => Promise<Record<string, unknown>>;
+  terminalEnabled?: boolean;
+  approveTerminal?: (task: string) => Promise<boolean>;
   canWrite?: () => boolean;
   resolveProjectRead?: (
     request: ProjectReadRequest,
@@ -88,7 +89,7 @@ const handlers: readonly DeviceJobHandler[] = [
   editFileDeviceJob,
   deleteFileDeviceJob,
   listFilesDeviceJob,
-  terminalShellCommandDeviceJob,
+  reviewedTerminalJob,
 ];
 
 export function hasEnabledDeviceJobHandler(context: DeviceJobContext) {

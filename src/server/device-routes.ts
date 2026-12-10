@@ -194,7 +194,8 @@ async function handleJob(
     const close = () => controller.abort();
     res.once("close", close);
     try {
-      const job = await jobs.next(key, controller.signal);
+      const terminal = req.headers["x-hooshix-job-lane"] === "terminal-v2";
+      const job = await jobs.next(key, controller.signal, terminal);
       if (res.destroyed) return;
       if (!allowed()) return reply(401, { error: "unauthorized" });
       return reply(200, { job: job ?? null });
