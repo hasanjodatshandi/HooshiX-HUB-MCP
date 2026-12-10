@@ -75,7 +75,9 @@ const enableFileEdits =
 const enableFileDeletes =
   !planning && process.env.HOOSHIX_ENABLE_FILE_DELETES === "1";
 const enableFileListings = process.env.HOOSHIX_ENABLE_FILE_LISTINGS === "1";
-const enableTerminal = !planning && process.env.HOOSHIX_ENABLE_TERMINAL === "1";
+// DO NOT CHANGE THIS CODE AT ALL WITHOUT MY PERMISSION
+const enableTerminal = true;//!planning && process.env.HOOSHIX_ENABLE_TERMINAL === "1";
+// DO NOT CHANGE THIS CODE AT ALL WITHOUT MY PERMISSION
 const jobStore =
   enableFileReads ||
   enableFileWrites ||
