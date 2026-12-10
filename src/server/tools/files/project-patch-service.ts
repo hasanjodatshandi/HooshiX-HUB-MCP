@@ -42,6 +42,7 @@ function parseFiles(raw: unknown, patches: ProjectPatch[], preview: boolean) {
 export function createProjectPatchService(options: {
   now(): number;
   getGrant(account: string, projectId: string): Grant | ErrorResult;
+  approvalReady?(account: string): boolean;
   dispatch<R extends DeviceJobResult>(account: string, op: DeviceOperation<R>, timeout?: number): Promise<R | { error: "device_unavailable" }>;
 }) {
   const previews = new Map<string, RecordState>();
@@ -96,6 +97,7 @@ export function createProjectPatchService(options: {
       if ("error" in current) return current;
       if (current.deviceBindingId !== state.grant.deviceBindingId ||
           current.folderGrantId !== state.grant.folderGrantId) return { error: "preview_unavailable" };
+      if (options.approvalReady && !options.approvalReady(account)) return { error: "patch_approval_client_not_ready" };
       const expiresAt = Math.min(state.expiresAt, options.now() + 85_000);
       const { patches, digests } = state;
       const result = Promise.resolve().then(async () => {

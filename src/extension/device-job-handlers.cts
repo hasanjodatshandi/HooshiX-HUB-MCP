@@ -26,6 +26,8 @@ import {
 } from "./project-read-job.cjs";
 import { projectDiscoveryDeviceJob } from "./project-discovery.cjs";
 import { projectPatchPreviewJob, projectPatchApplyJob } from "./project-patch-jobs.cjs";
+import { projectPathDeviceJob } from "./project-path-jobs.cjs";
+import type { ProjectPathRequest } from "./project-path-rules.cjs";
 import { reviewedTerminalJob } from "./terminal.cjs";
 import { listFilesDeviceJob } from "./directory-lister.cjs";
 import { deleteFileDeviceJob } from "./file-deleter.cjs";
@@ -55,6 +57,7 @@ export type DeviceJobContext = {
   approveProjectWrite?: (
     request: ProjectWriteRequest,
   ) => Promise<ProjectWritePermission | undefined>;
+  approveProjectPath?: (request: ProjectPathRequest) => Promise<ProjectWritePermission | undefined>;
   hasUnsavedChanges?: (path: string) => boolean;
 };
 export type DeviceJobExecution = {
@@ -90,6 +93,7 @@ const handlers: readonly DeviceJobHandler[] = [
   deleteFileDeviceJob,
   listFilesDeviceJob,
   reviewedTerminalJob,
+  projectPathDeviceJob,
 ];
 
 export function hasEnabledDeviceJobHandler(context: DeviceJobContext) {

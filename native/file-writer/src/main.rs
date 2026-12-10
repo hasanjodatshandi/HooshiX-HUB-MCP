@@ -1,4 +1,5 @@
 mod mutation;
+mod path_ops;
 
 use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::{
@@ -148,6 +149,41 @@ fn create(
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let mut out = io::stdout().lock();
+    if let [tag, op, root, path, dest, stage, deadline] = args.as_slice() {
+        let status = (|| {
+            if tag != "path-op" {
+                return Err(bad_input());
+            }
+            path_ops::run(
+                op.to_str().ok_or_else(bad_input)?,
+                Path::new(root),
+                path.to_str().ok_or_else(bad_input)?,
+                dest.to_str().ok_or_else(bad_input)?,
+                stage.to_str().ok_or_else(bad_input)?,
+                deadline
+                    .to_str()
+                    .ok_or_else(bad_input)?
+                    .parse()
+                    .map_err(|_| bad_input())?,
+                &mut io::stdin().lock(),
+                &mut out,
+            )
+        })();
+        let _ = writeln!(
+            out,
+            "{}",
+            match status {
+                Ok(()) => "APPLIED",
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => "EXISTS",
+                Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => "NOT_EMPTY",
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => "UNSUPPORTED",
+                Err(e) if e.kind() == io::ErrorKind::InvalidInput => "INVALID",
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => "CHANGED",
+                _ => "UNAVAILABLE",
+            }
+        );
+        return;
+    }
     if let [mode, root, path, stage, deadline] = args.as_slice() {
         let status = match (
             mode.to_str(),

@@ -189,12 +189,14 @@ async function handleJob(
     routes.byToken.get(key) === device &&
     routes.canAccess(device.account);
   if (!allowed()) return reply(401, { error: "unauthorized" });
-  if (req.url === "/jobs/next") {
+  if (req.url === "/jobs/next" || req.url === "/jobs/patch-next") {
     const controller = new AbortController();
     const close = () => controller.abort();
     res.once("close", close);
     try {
-      const terminal = req.headers["x-hooshix-job-lane"] === "terminal-v2";
+      const terminal = req.url === "/jobs/patch-next"
+        ? req.headers["x-hooshix-job-lane"] === "path-v1" ? "path" : "patch"
+        : req.headers["x-hooshix-job-lane"] === "terminal-v2";
       const job = await jobs.next(key, controller.signal, terminal);
       if (res.destroyed) return;
       if (!allowed()) return reply(401, { error: "unauthorized" });
@@ -297,7 +299,7 @@ export function createDeviceRequestHandler(
       );
     }
     if (req.url === "/status") return readStatus(bearer, reply, routes);
-    if (req.url === "/jobs/next" || req.url === "/jobs/result")
+    if (req.url === "/jobs/next" || req.url === "/jobs/patch-next" || req.url === "/jobs/result")
       return handleJob(req, res, bearer, reply, routes);
     return handleDeviceAction(req.url, bearer, reply, routes);
   };
