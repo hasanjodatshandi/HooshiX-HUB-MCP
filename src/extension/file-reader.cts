@@ -29,7 +29,7 @@ const binaryHeaders = [
  * If more bytes follow, leaves any incomplete final character out of this chunk
  * so the next read can start at that character.
  */
-function decodeText(bytes: Buffer, more: boolean) {
+export function decodeText(bytes: Buffer, more: boolean) {
   const text = new TextDecoder("utf-8", {
     fatal: true,
     ignoreBOM: true,
@@ -123,6 +123,27 @@ export async function readApprovedFile(
     chunkBytes > maxChunkBytes
   )
     throw new Error("Invalid read range");
+  return withApprovedTextFile(root, requested, async (handle, size) => {
+    if (BigInt(offset) > size) throw new Error("File not allowed");
+    const bytes = Buffer.alloc(chunkBytes + 1);
+    let filled = 0;
+    while (filled < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, filled, bytes.length - filled, offset + filled);
+      if (!bytesRead) break;
+      filled += bytesRead;
+    }
+    const more = filled > chunkBytes;
+    const text = decodeText(bytes.subarray(0, Math.min(filled, chunkBytes)), more);
+    return { text, nextOffset: more ? offset + Buffer.byteLength(text) : null };
+  });
+}
+
+// Share the same path, file identity, and header checks with project line reads.
+export async function withApprovedTextFile<T>(
+  root: string,
+  requested: string,
+  read: (handle: Awaited<ReturnType<typeof open>>, size: bigint) => Promise<T>,
+): Promise<T> {
   const segments = requested.split("/");
   if (
     !requested ||
@@ -177,8 +198,7 @@ export async function readApprovedFile(
       }
     }
     await verifyOpenedPath();
-    if (BigInt(offset) > stat.size) throw new Error("File not allowed");
-    // Check the header even on continuation requests, then validate the exact returned chunk.
+    // Check the header even on continuation requests.
     const header = Buffer.alloc(4096);
     const { bytesRead } = await handle.read(header, 0, header.length, 0);
     const prefix = header.subarray(0, bytesRead);
@@ -189,24 +209,9 @@ export async function readApprovedFile(
     )
       throw new Error("File not allowed");
     decodeText(prefix, BigInt(bytesRead) < stat.size);
-    const bytes = Buffer.alloc(chunkBytes + 1);
-    let filled = 0;
-    while (filled < bytes.length) {
-      const { bytesRead } = await handle.read(
-        bytes,
-        filled,
-        bytes.length - filled,
-        offset + filled,
-      );
-      if (!bytesRead) break;
-      filled += bytesRead;
-    }
-    const more = filled > chunkBytes;
-    const chunk = bytes.subarray(0, Math.min(filled, chunkBytes));
-    // Streaming decode leaves an incomplete final character for the next chunk.
-    const text = decodeText(chunk, more);
+    const result = await read(handle, stat.size);
     await verifyOpenedPath();
-    return { text, nextOffset: more ? offset + Buffer.byteLength(text) : null };
+    return result;
   } finally {
     await handle.close();
   }

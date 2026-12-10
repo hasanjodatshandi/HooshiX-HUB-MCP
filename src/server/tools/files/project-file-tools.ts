@@ -1,5 +1,6 @@
 import { z } from "zod/v4";
 import { parseEditFileInput } from "../../../extension/edit-file-rules.cjs";
+import { MCP_FILES_READ_SCOPE } from "../../../mcp-access.js";
 import {
   listCursorPattern,
   parseListFilesInput,
@@ -74,11 +75,12 @@ export const projectEditFileTool: McpTool = {
       "project_edit_file",
       {
         description:
-          "Insert text into an existing UTF-8 file in the approved Execute project folder, with exact local approval by default. Never creates a file. Verify the file before retrying an unconfirmed edit.",
+          "Insert text into an existing UTF-8 file, or request a preview using replace. Replace only previews; apply its preview with project_apply_patch. Never creates a file.",
         inputSchema: z.strictObject({
           projectId,
           path,
-          text: z.string().min(1).max(MAX_WRITE_BYTES),
+          text: z.string().min(1).max(MAX_WRITE_BYTES).optional(),
+          replace: z.strictObject({ find: z.string().min(1).max(MAX_WRITE_BYTES), text: z.string().max(MAX_WRITE_BYTES) }).optional(),
           position: z.discriminatedUnion("at", [
             z.strictObject({ at: z.literal("start") }),
             z.strictObject({ at: z.literal("end") }),
@@ -87,7 +89,7 @@ export const projectEditFileTool: McpTool = {
               line: z.int().positive(),
               column: z.int().positive(),
             }),
-          ]),
+          ]).optional(),
         }),
         annotations: {
           readOnlyHint: false,
@@ -97,6 +99,16 @@ export const projectEditFileTool: McpTool = {
         _meta: { securitySchemes: securitySchemes(MCP_FILES_EDIT_SCOPE) },
       },
       async (raw) => {
+        if (raw.replace && (raw.position !== undefined || raw.text !== undefined))
+          return { isError: true, content: [{ type: "text", text: "invalid_input" }], structuredContent: { error: "invalid_input" } };
+        if (raw.replace) {
+          const preview = services.hub?.previewProjectPatch;
+          const result = preview && scopes.includes(MCP_FILES_READ_SCOPE)
+            ? await preview(subject, raw.projectId, [{ type: "replace", path: raw.path, ...raw.replace }])
+            : { error: "project_patch_unavailable" };
+          return { ...("error" in result ? { isError: true } : {}),
+            content: [{ type: "text", text: "error" in result ? String(result.error) : JSON.stringify(result) }], structuredContent: result };
+        }
         const input = parseEditFileInput(raw);
         const result = input
           ? await edit(subject, raw.projectId, input)

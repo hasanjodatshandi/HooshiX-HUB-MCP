@@ -382,7 +382,7 @@ test(
         expectedList,
       );
       const terminal = basic + " mcp:terminal:shell";
-      assert.deepEqual(await names(terminal), ["device_status", "terminal_shell_command", "help"]);
+      assert.deepEqual(await names(terminal), ["device_status", "terminal_shell_command", "terminal_command", "help"]);
       assert.deepEqual(await names(terminal, disabledAddress.port), ["device_status", "help"]);
       const command = "sudo id";
       const pendingTerminal = rpc(terminal, "tools/call", {
@@ -432,6 +432,20 @@ test(
         (await pendingTerminal).result.structuredContent,
         terminalResult.result,
       );
+      // Exercise the new MCP flow without launching a shell on the test host.
+      const pendingDiagnostic = rpc(terminal, "tools/call", {
+        name: "terminal_command",
+        arguments: { command: "node --version", onSuccess: "git --version" },
+      });
+      for (const cmd of ["node --version", "git --version"]) {
+        const { job } = await (await post("/jobs/next", alice)).json();
+        assert.deepEqual(job.operation, { name: "terminal_shell_command", input: { cmd } });
+        const response = await post("/jobs/result", alice, {
+          id: job.id, stdout: "fixture-version", stderr: "", exitCode: 0, timedOut: false,
+        });
+        assert.equal(response.status, 200);
+      }
+      assert.equal((await pendingDiagnostic).result.structuredContent.status, "complete");
       const transfer = (args: object) =>
         rpc(write, "tools/call", {
           name: "write_file_transfer",

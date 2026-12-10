@@ -35,6 +35,7 @@ export async function listApprovedDirectory(
   approvedFolder: string,
   raw: unknown,
   canAccess = () => true,
+  options: { scanLimit?: number; includeSize?: boolean } = {},
 ): Promise<ListFilesResult> {
   const request = parseListFilesInput(raw);
   if (!request) return { error: "invalid_input" };
@@ -88,7 +89,7 @@ export async function listApprovedDirectory(
     const entries: ListedEntry[] = [];
     let count = 0;
     for await (const entry of dir) {
-      if (++count > MAX_DIRECTORY_ENTRIES)
+      if (++count > Math.min(options.scanLimit ?? MAX_DIRECTORY_ENTRIES, MAX_DIRECTORY_ENTRIES))
         return { error: "directory_too_large" };
       if (
         !isListableName(entry.name) ||
@@ -110,6 +111,8 @@ export async function listApprovedDirectory(
           entries.push({
             name: entry.name,
             kind: info.isDirectory() ? "directory" : "file",
+            ...(options.includeSize && info.isFile() && info.size <= BigInt(Number.MAX_SAFE_INTEGER)
+              ? { size: Number(info.size) } : {}),
           });
       }
     }

@@ -126,7 +126,7 @@ test("project-scoped MCP tools require both scopes and project memory remains re
     const tools = async (bearer: string) => (await call(bearer, "tools/list")).tools.map((tool: { name: string }) => tool.name);
     const allowed = await tools(yes);
     const denied = await tools(no);
-    for (const name of ["project_read_file", "project_write_file", "project_list_files", "project_edit_file", "project_delete_file"]) {
+    for (const name of ["project_read_file", "project_write_file", "project_list_files", "project_edit_file", "project_delete_file", "project_find_files", "project_search_code", "project_tree"]) {
       assert.ok(allowed.includes(name), name);
       assert.ok(!denied.includes(name), name);
     }
@@ -137,6 +137,7 @@ test("project-scoped MCP tools require both scopes and project memory remains re
     const guidedFiles = fileHelp.structuredContent.tools.map((tool: { name: string }) => tool.name);
     assert.ok(guidedFiles.includes("project_read_file"));
     assert.ok(guidedFiles.includes("project_edit_file"));
+    for (const name of ["project_find_files", "project_search_code", "project_tree"]) assert.ok(guidedFiles.includes(name), name);
     assert.ok(!guidedFiles.includes("read_file"));
     assert.ok(!guidedFiles.includes("terminal_shell_command"));
     const memory = await call(yes, "tools/call", { name: "project_context", arguments: { projectId } });

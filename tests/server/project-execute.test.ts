@@ -117,7 +117,10 @@ test("Execute creates a confirmed file only in its own project; Design remains n
         workFolder: bRoot, log() { assert.fail("Do not log project input or contents"); },
         resolveProjectRead,
         async approveProjectWrite(req) {
-          assert.deepEqual(req.position, { at: "end" });
+          if (req.patch) {
+            assert.equal(req.skipLocalConfirmation, false);
+            assert.equal(req.patch.path, req.path);
+          } else assert.deepEqual(req.position, { at: "end" });
           assert.equal(req.projectId, left);
           const root = await resolveProjectRead(req);
           return root && approve ? { root, canWrite: () => picker.canExecute("local", req.projectId, req.folderGrantId) } : undefined;
@@ -164,8 +167,100 @@ test("Execute creates a confirmed file only in its own project; Design remains n
     assert.deepEqual(await removeThroughDevice("approve"), { deleted: true });
     assert.deepEqual(await readdir(aRoot), []);
     assert.equal(await readFile(join(bRoot, "note.txt"), "utf8"), "B");
+    await writeFile(join(aRoot, "نمونه.ts"), "first\r\nمتن آزمایش");
+    const find = await runProjectJob(mcp.call("project_find_files", { projectId: left, query: "*.ts" }), "project_discover_files");
+    assert.deepEqual(find.entries, [{ path: "نمونه.ts", kind: "file", size: Buffer.byteLength("first\r\nمتن آزمایش") }]);
+    const search = await runProjectJob(mcp.call("project_search_code", { projectId: left, query: "متن آزمایش" }, "readonly"), "project_discover_files");
+    assert.deepEqual(search.entries, [{ path: "نمونه.ts", kind: "file", line: 2, excerpt: "متن آزمایش" }]);
+    const tree = await runProjectJob(mcp.call("project_tree", { projectId: left, depth: 1 }), "project_discover_files");
+    assert.deepEqual(tree.entries, find.entries);
+    assert.deepEqual(await readdir(aRoot), ["نمونه.ts"]);
+    assert.equal(await readFile(join(aRoot, "نمونه.ts"), "utf8"), "first\r\nمتن آزمایش");
+    assert.deepEqual(await mcp.call("project_tree", { projectId: left, path: "../second" }), { error: "invalid_input" });
+    assert.deepEqual(await mcp.call("project_read_file", {
+      projectId: left, path: "نمونه.ts", offset: 0, startLine: 1, endLine: 2,
+    }), { error: "invalid_read_range" });
+    assert.deepEqual(await runProjectJob(mcp.call("project_read_file", {
+      projectId: left, path: "نمونه.ts", startLine: 2, endLine: 2,
+    }), "project_read_file_lines"), {
+      text: "متن آزمایش", startLine: 2, endLine: 2, nextLine: null, truncated: false,
+    });
+    const main = ['/*', 'import "./ghost"', '*/', 'import x from "./dep.js";',
+      'import "./dep.ts";', 'import "external";', 'export const a = x;'].join("\n");
+    const dep = 'import "./main";\nexport default 3;';
+    await writeFile(join(aRoot, "main.ts"), main);
+    await writeFile(join(aRoot, "dep.ts"), dep);
+    const imports = await runProjectJob(mcp.call("project_read_file", {
+      projectId: left, path: "main.ts", startLine: 7, endLine: 7, followImports: true,
+    }), "project_read_file_imports");
+    assert.equal(imports.text, "export const a = x;");
+    assert.deepEqual(imports.imports, [
+      { from: "main.ts", specifier: "./dep.js", depth: 1, status: "read", path: "dep.ts", text: dep, nextOffset: null },
+      { from: "main.ts", specifier: "./dep.ts", depth: 1, status: "duplicate", path: "dep.ts" },
+      { from: "main.ts", specifier: "external", depth: 1, status: "unsupported" },
+      { from: "dep.ts", specifier: "./main", depth: 2, status: "cycle", path: "main.ts" },
+    ]);
+    assert.deepEqual(await runProjectJob(mcp.call("project_read_files", {
+      projectId: left, paths: ["main.ts", "second-only.txt"],
+    }), "project_read_files"), {
+      files: [{ path: "main.ts", text: main, nextOffset: null },
+        { path: "second-only.txt", error: "file_unavailable" }],
+    });
+    assert.equal(await readFile(join(aRoot, "main.ts"), "utf8"), main);
+    await writeFile(join(aRoot, "ambiguous.txt"), "value value");
+
+    const deniedPreview = await runProjectJob(mcp.call("project_edit_file", {
+      projectId: left, path: "dep.ts", replace: { find: "default 3", text: "default 4" },
+    }), "project_preview_patch");
+    assert.ok(deniedPreview.previewId);
+    const deniedApplyArgs = { projectId: left, previewId: deniedPreview.previewId, requestId: "deny-patch" };
+    const deniedApply = await runProjectJob(mcp.call("project_apply_patch", deniedApplyArgs), "project_apply_patch");
+    assert.deepEqual(deniedApply, { requestId: "deny-patch", files: [{ path: "dep.ts", error: "approval_denied" }] });
+    assert.equal(await readFile(join(aRoot, "dep.ts"), "utf8"), dep);
+    assert.deepEqual(await mcp.call("project_apply_patch", deniedApplyArgs), deniedApply);
+
+    const one = await runProjectJob(mcp.call("project_edit_file", {
+      projectId: left, path: "dep.ts", replace: { find: "default 3", text: "default 4" },
+    }), "project_preview_patch");
+    assert.ok(one.previewId);
+    assert.equal(await readFile(join(aRoot, "dep.ts"), "utf8"), dep);
+    const applyOne = { projectId: left, previewId: one.previewId, requestId: "test-replace-receipt" };
+    assert.deepEqual(await mcp.call("project_apply_patch", applyOne, "other"), { error: "preview_unavailable" });
+    const applied = await runProjectJob(mcp.call("project_apply_patch", applyOne), "project_apply_patch", true);
+    assert.deepEqual(applied, { requestId: applyOne.requestId, files: [{ path: "dep.ts", applied: true }] });
+    assert.deepEqual(await mcp.call("project_apply_patch", applyOne), applied);
+    assert.deepEqual(await mcp.call("project_apply_patch", { ...applyOne, requestId: "different" }), { error: "preview_already_claimed" });
+    assert.equal(await readFile(join(aRoot, "dep.ts"), "utf8"), dep.replace("default 3", "default 4"));
+
+    const multi = await runProjectJob(mcp.call("project_search_replace_multi", {
+      projectId: left, paths: ["main.ts", "ambiguous.txt", "dep.ts", "missing.txt"], find: "value", text: "ready",
+    }), "project_preview_patch");
+    assert.deepEqual(multi.files.map((file: { error?: string }) => file.error), [
+      "no_match", "multiple_matches", "no_match", "file_unavailable",
+    ]);
+    assert.equal(multi.previewId, null);
+
+    const append = await runProjectJob(mcp.call("project_append_file_multi", {
+      projectId: left, paths: ["main.ts", "dep.ts", "missing.txt"], at: "end", text: "\n// verified append",
+    }), "project_preview_patch");
+    assert.ok(append.previewId);
+    assert.equal(await readFile(join(aRoot, "main.ts"), "utf8"), main);
+    await writeFile(join(aRoot, "dep.ts"), "externally changed");
+    const applyAppend = { projectId: left, previewId: append.previewId, requestId: "append-once" };
+    const appended = await runProjectJob(mcp.call("project_apply_patch", applyAppend), "project_apply_patch", true);
+    assert.deepEqual(appended, { requestId: "append-once", files: [
+      { path: "main.ts", applied: true }, { path: "dep.ts", error: "file_changed" },
+    ] });
+    assert.equal(await readFile(join(aRoot, "main.ts"), "utf8"), main + "\n// verified append");
+    assert.equal(await readFile(join(aRoot, "dep.ts"), "utf8"), "externally changed");
+    assert.deepEqual(await mcp.call("project_apply_patch", applyAppend), appended);
     const cases = [
       ["project_read_file", { path: "note.txt" }], ["project_list_files", { path: "." }],
+      ["project_read_file", { path: "note.txt", startLine: 1, endLine: 2, followImports: true }],
+      ["project_read_files", { paths: ["note.txt", "second-only.txt"] }],
+      ["project_find_files", { query: "*.ts" }],
+      ["project_search_code", { query: "متن آزمایش" }],
+      ["project_tree", { depth: 1 }],
       ["project_write_file", { path: "note.txt", text: "B" }],
       ["project_edit_file", { path: "note.txt", text: "B", position: { at: "end" } }],
       ["project_delete_file", { path: "note.txt" }],
@@ -181,7 +276,7 @@ test("Execute creates a confirmed file only in its own project; Design remains n
     }
     for (const [tool, args] of cases) {
       assert.deepEqual(await mcp.call(tool, { ...args, projectId: left }, "other"), { error: "project_execution_required" });
-      if (tool !== "project_read_file" && tool !== "project_list_files")
+      if (["project_write_file", "project_edit_file", "project_delete_file"].includes(tool))
         assert.ok((await mcp.call(tool, { ...args, projectId: left }, "readonly")).error);
     }
     assert.equal(await readFile(join(bRoot, "note.txt"), "utf8"), "B");

@@ -27,6 +27,21 @@ import {
   type EditFileResult,
 } from "./edit-file-rules.cjs";
 import { parseWriteFileInput } from "./write-file-rules.cjs";
+import { planProjectPatch, type ProjectPatch } from "./project-patch-rules.cjs";
+
+type LockedPatch = { patch: ProjectPatch; expected: string };
+
+function updatedText(
+  current: string,
+  input: NonNullable<ReturnType<typeof parseEditFileInput>>,
+  locked?: LockedPatch,
+): { text: string } | Extract<EditFileResult, { error: string }> {
+  if (locked) return planProjectPatch(current, locked.patch, locked.expected);
+  // A UTF-8 BOM is a file marker, not a document column.
+  const bom = current.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const result = insertAtPosition(current.slice(bom.length), input.text, input.position);
+  return "error" in result ? result : { text: bom + result.text };
+}
 
 const fdPath = (fd: number) => "/proc/self/fd/" + fd;
 const directoryFlags =
@@ -53,6 +68,7 @@ export function editApprovedFile(
   raw: unknown,
   canWrite: () => boolean,
   hasUnsavedChanges: (path: string) => boolean = () => false,
+  locked?: LockedPatch,
 ): EditFileResult {
   const input = parseEditFileInput(raw);
   if (!input) return { error: "invalid_input" };
@@ -120,15 +136,9 @@ export function editApprovedFile(
       )
     )
       return { error: "file_unavailable" };
-    // A UTF-8 BOM is a file marker, not a document column.
-    const bom = currentText.startsWith("\uFEFF") ? "\uFEFF" : "";
-    const edit = insertAtPosition(
-      currentText.slice(bom.length),
-      input.text,
-      input.position,
-    );
+    const edit = updatedText(currentText, input, locked);
     if ("error" in edit) return edit;
-    const updated = bom + edit.text;
+    const updated = edit.text;
     if (
       !parseWriteFileInput(
         { path: input.path, text: updated },
@@ -207,9 +217,10 @@ export async function editApprovedFileOnDevice(
   raw: unknown,
   canWrite: () => boolean,
   dirty: (path: string) => boolean = () => false,
+  locked?: LockedPatch,
 ): Promise<EditFileResult> {
   if (process.platform !== "darwin" && process.platform !== "win32")
-    return editApprovedFile(root, raw, canWrite, dirty);
+    return editApprovedFile(root, raw, canWrite, dirty, locked);
   const input = parseEditFileInput(raw);
   if (!input) return { error: "invalid_input" };
   let denied: EditFileResult | undefined;
@@ -230,17 +241,12 @@ export async function editApprovedFileOnDevice(
       }).decode(snapshot);
       if (!parseWriteFileInput({ path: input.path, text }, MAX_EDIT_FILE_BYTES))
         return;
-      const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
-      const result = insertAtPosition(
-        text.slice(bom.length),
-        input.text,
-        input.position,
-      );
+      const result = updatedText(text, input, locked);
       if ("error" in result) {
         denied = result;
         return;
       }
-      const updated = bom + result.text;
+      const updated = result.text;
       if (
         !parseWriteFileInput(
           { path: input.path, text: updated },
@@ -266,6 +272,16 @@ export async function editApprovedFileOnDevice(
                 : "file_unavailable",
         })
   );
+}
+
+// Only a previously previewed patch takes this path. Ordinary insert jobs cannot set a digest.
+export function applyApprovedPatchOnDevice(
+  root: string, patch: ProjectPatch, expected: string,
+  canWrite: () => boolean, dirty?: (path: string) => boolean,
+) {
+  const text = patch.text || (patch.type === "replace" ? patch.find : "");
+  return editApprovedFileOnDevice(root,
+    { path: patch.path, text, position: { at: "end" } }, canWrite, dirty, { patch, expected });
 }
 
 export const editFileDeviceJob: DeviceJobHandler = {
