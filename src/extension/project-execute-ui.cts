@@ -90,3 +90,20 @@ export async function approveProjectDelete(
     },
   );
 }
+
+export function approveProjectPath(
+  folders: ReturnType<typeof createLocalProjectFolders>,
+  namespace: string,
+  request: import("./project-path-rules.cjs").ProjectPathRequest,
+  current: () => boolean,
+) {
+  const action = "Allow This Operation";
+  const { projectId, folderGrantId, expiresAt, kind, path, to } = request;
+  return resolveProjectMutation(folders, namespace, { projectId, folderGrantId, expiresAt }, current, async (root) =>
+    await vscode.window.showWarningMessage("Allow this HooshiX project path operation?", {
+      modal: true,
+      detail: "Operation: " + kind + "\nProject: " + projectId + "\nFolder: " + root +
+        "\nPath: " + path + (to ? "\nDestination: " + to : "") +
+        (kind === "rmdir" ? "\n\nPermanently remove this empty folder." : ""),
+    }, action) === action);
+}

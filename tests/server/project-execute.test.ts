@@ -106,8 +106,12 @@ test("Execute creates a confirmed file only in its own project; Design remains n
     assert.deepEqual(await list("owner", right, { path: "." }), { error: "project_execution_required" });
     assert.deepEqual(await edit("owner", right, insertion), { error: "project_execution_required" });
     assert.deepEqual(await edit("other", left, insertion), { error: "project_execution_required" });
+    await assert.rejects(fetch(origin + "/jobs/patch-next", {
+      method: "POST", headers: {authorization:"Bearer "+device},
+      signal: AbortSignal.timeout(200),
+    }), {name:"TimeoutError"});
     async function runProjectJob<T>(pending: Promise<T>, name: string, approve = false) {
-      const next = await (await post("/jobs/next", device)).json();
+      const next = await (await post(name === "project_apply_patch" ? "/jobs/patch-next" : "/jobs/next", device)).json();
       assert.equal(next.job.operation.name, name);
       async function resolveProjectRead({ projectId, folderGrantId }: { projectId: string; folderGrantId: string }) {
         return picker.canExecute("local", projectId, folderGrantId)

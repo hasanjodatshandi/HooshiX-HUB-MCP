@@ -4,6 +4,7 @@ import { LARGE_FILE_IO_TIMEOUT_MS } from "../extension/write-file-rules.cjs";
 import { readFileOperation } from "./tools/files/file-device-operation.js";
 import { readProjectLinesOperation } from "./tools/files/project-line-operation.js";
 import { readProjectImportsOperation, readProjectBatchOperation } from "./tools/files/project-read-operations.js";
+import { parseProjectPathInput, parseProjectPathResult, projectPathJobName, type ProjectPathKind } from "../extension/project-path-rules.cjs";
 import { createProjectPatchService } from "./tools/files/project-patch-service.js";
 import { parseTerminalRequest, parseReviewedTerminalResult, terminalJobName } from "../extension/terminal.cjs";
 import type {
@@ -177,6 +178,10 @@ export function createHub(
           return { projectId, folderGrantId: binding.folderGrantId, deviceBindingId: binding.deviceBindingId };
         },
         dispatch: runDeviceOperation,
+        approvalReady(account) {
+          const device = activeDevice(account);
+          return !!device && jobs?.patchReady(device.keyHash) === true;
+        },
       })
     : {};
 
@@ -275,6 +280,36 @@ export function createHub(
       : {}),
     projectScopedFiles: !!projectExecution,
     ...projectPatchService,
+    ...(projectExecution ? {
+      projectPathEnabled(kind: ProjectPathKind) {
+        if (kind === "rmdir") return enableFileDeletes;
+        if (kind === "mkdir") return enableFileWrites;
+        if (kind === "copy_file") return enableFileReads && enableFileWrites;
+        return enableFileWrites && enableFileDeletes;
+      },
+      async runProjectPathOperation(account: string, projectId: string, raw: unknown) {
+        const input = parseProjectPathInput(raw);
+        if (!input) return { error: "invalid_input" } as const;
+        const enabled = input.kind === "rmdir" ? enableFileDeletes
+          : enableFileWrites && (input.kind === "mkdir" ||
+            (input.kind === "copy_file" ? enableFileReads : enableFileDeletes));
+        if (!enabled) return { error: "project_execution_required" } as const;
+        const binding = projectExecution.get(account, projectId);
+        if (!binding || !projectExecution.canExecute(account, binding))
+          return { error: "project_execution_required" } as const;
+        const device = activeDevice(account);
+        if (!device || projectDeviceId(device.keyHash) !== binding.deviceBindingId || !jobs?.pathReady(device.keyHash))
+          return { error: "device_unavailable" } as const;
+        const result = await runDeviceOperation(account, {
+          name: projectPathJobName,
+          input: { ...input, projectId, folderGrantId: binding.folderGrantId, expiresAt: now() + 55_000 },
+          journalInput: { projectId },
+          parseResult: parseProjectPathResult,
+        }, 60_000);
+        return "error" in result && result.error === "device_unavailable"
+          ? { error: "path_outcome_unknown" } as const : result;
+      },
+    } : {}),
     ...(projectExecution && enableFileReads
       ? {
           async readProjectFile(

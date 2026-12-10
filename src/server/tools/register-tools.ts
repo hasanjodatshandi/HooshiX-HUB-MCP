@@ -27,6 +27,7 @@ import {
 import { projectDeleteFileTool } from "./files/project-delete-file.js";
 import { projectReadFileTool } from "./files/project-read-file.js";
 import { projectReadFilesTool } from "./files/project-read-files.js";
+import { projectPathTools } from "./files/project-path-tools.js";
 import { projectPatchTools } from "./files/project-patch-tools.js";
 import { projectWriteFileTool } from "./files/project-write-file.js";
 import { backgroundJobsToolset } from "./background-jobs.js";
@@ -82,6 +83,8 @@ export type ToolServices = {
     | "discoverProjectFiles"
     | "editProjectFile"
     | "deleteProjectFile"
+    | "projectPathEnabled"
+    | "runProjectPathOperation"
   > & {
     cancelBackgroundJob?(
       account: string,
@@ -122,6 +125,7 @@ const tools: readonly McpTool[] = [
   projectReadFileTool,
   projectReadFilesTool,
   projectPatchTools,
+  projectPathTools,
   projectListFilesTool,
   projectFindFilesTool,
   projectSearchCodeTool,
@@ -181,6 +185,7 @@ export function registerMcpTools(server: McpServer, context: ToolContext) {
       tool !== projectReadFileTool &&
       tool !== projectReadFilesTool &&
       tool !== projectPatchTools &&
+      tool !== projectPathTools &&
       tool !== projectListFilesTool &&
       tool !== projectFindFilesTool &&
       tool !== projectSearchCodeTool &&

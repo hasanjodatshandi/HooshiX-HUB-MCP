@@ -1,3 +1,4 @@
+import { projectPathJobName } from "../extension/project-path-rules.cjs";
 import { randomUUID } from "node:crypto";
 import deviceJobConfig from "../device-job-config.json" with { type: "json" };
 import { deviceJobCapacity } from "./device-job-capacity.js";
@@ -16,6 +17,9 @@ type Job = { id: string; operation: Pick<DeviceOperation, "name" | "input"> };
 type DeviceUnavailable = { error: "device_unavailable" };
 const unavailable: DeviceUnavailable = { error: "device_unavailable" };
 const terminalOperation = "terminal_reviewed_v2";
+const patchOperation = "project_apply_patch";
+type DeviceJobLane = boolean | "patch" | "path";
+const jobLane = (name:string): DeviceJobLane => name === projectPathJobName ? "path" : name === patchOperation ? "patch" : name === terminalOperation;
 const hour = 60 * 60 * 1_000;
 const backgroundJobTimeout = 24 * hour;
 type BackgroundState =
@@ -41,7 +45,7 @@ export function createDeviceJobs(
 ) {
   const background = new Map<string, BackgroundJob>();
   const terminalSeen = new Map<string, number>();
-  const laneKey = (key: string, terminal: boolean) => terminal ? key + ":terminal-v2" : key;
+  const laneKey = (key: string, lane: DeviceJobLane) => lane === "path" ? key + ":path-v1" : lane === "patch" ? key + ":patch-v1" : lane ? key + ":terminal-v2" : key;
   function prune() {
     for (const [key, expires] of terminalSeen) if (expires <= now()) terminalSeen.delete(key);
     for (const [id, entry] of background)
@@ -115,7 +119,7 @@ export function createDeviceJobs(
     const cancel = () => finish(unavailable);
     const timer = setTimeout(cancel, timeoutMs);
     timer.unref();
-    const waiting = waiters.get(laneKey(key, operation.name === terminalOperation));
+    const waiting = waiters.get(laneKey(key, jobLane(operation.name)));
     perDevice.set(id, {
       job,
       sent: !!waiting,
@@ -262,14 +266,16 @@ export function createDeviceJobs(
      * Delivers the next unsent job for this device without waiting for earlier jobs to finish.
      * If none is available, waits up to 12 seconds for a new job, or until the request is aborted.
      */
-    terminalReady(key: string) { return (terminalSeen.get(key) ?? 0) > now(); },
-    next(key: string, signal: AbortSignal, terminal = false): Promise<Job | undefined> {
+    terminalReady(key: string) { return (terminalSeen.get(laneKey(key,true)) ?? 0) > now(); },
+    pathReady(key: string) { return (terminalSeen.get(laneKey(key, "path")) ?? 0) > now(); },
+    patchReady(key:string) { return (terminalSeen.get(laneKey(key,"patch")) ?? 0) > now(); },
+    next(key: string, signal: AbortSignal, terminal: DeviceJobLane = false): Promise<Job | undefined> {
       const lane = laneKey(key, terminal);
-      if (terminal && !signal.aborted && (terminalSeen.has(key) || terminalSeen.size < capacity)) terminalSeen.set(key, now() + 35_000);
+      if (terminal && !signal.aborted && (terminalSeen.has(lane) || terminalSeen.size < capacity)) terminalSeen.set(lane, now() + 35_000);
       if (signal.aborted || waiters.has(lane) || waiters.size >= capacity)
         return Promise.resolve(undefined);
       const pending = [...(jobs.get(key)?.values() ?? [])].find(
-        (item) => !item.sent && (item.job.operation.name === terminalOperation) === terminal,
+        (item) => !item.sent && jobLane(item.job.operation.name) === terminal,
       );
       if (pending) {
         pending.sent = true;
@@ -317,7 +323,11 @@ export function createDeviceJobs(
     cancel(key: string) {
       waiters.get(key)?.();
       waiters.get(laneKey(key, true))?.();
-      terminalSeen.delete(key);
+      waiters.get(laneKey(key, "patch"))?.();
+      waiters.get(laneKey(key, "path"))?.();
+      terminalSeen.delete(laneKey(key,true));
+      terminalSeen.delete(laneKey(key,"patch"));
+      terminalSeen.delete(laneKey(key,"path"));
       for (const pending of jobs.get(key)?.values() ?? []) pending.cancel();
     },
   };

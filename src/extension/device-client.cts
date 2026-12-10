@@ -43,13 +43,13 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
     token: string,
     body?: object,
     abort?: AbortSignal,
-    terminalOnly = false,
+    lane: boolean | "patch" | "path" = false,
   ) {
     const timeout = new AbortController();
     let timer = setTimeout(
       () =>
         timeout.abort(new DOMException("Request timed out", "TimeoutError")),
-      path === "/jobs/next"
+      (path === "/jobs/next" || path === "/jobs/patch-next")
         ? 17_000
         : path === "/pair/oauth"
           ? 12_000
@@ -62,7 +62,8 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
         method: "POST",
         headers: {
           authorization: "Bearer " + token,
-          ...(terminalOnly ? { "x-hooshix-job-lane": "terminal-v2" } : {}),
+          ...(lane === true ? { "x-hooshix-job-lane": "terminal-v2" }
+            : lane === "path" ? { "x-hooshix-job-lane": "path-v1" } : {}),
           ...(body ? { "content-type": "application/json" } : {}),
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
@@ -78,7 +79,7 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
             : 0;
         throw new DeviceRequestError(response.status, retryAfterMs);
       }
-      if (path === "/jobs/next") {
+      if (path === "/jobs/next" || path === "/jobs/patch-next") {
         // The long poll still has its original header deadline; only the body can be large.
         clearTimeout(timer);
         timer = setTimeout(
@@ -296,8 +297,8 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
     async poll(token: string) {
       await send("/poll", token);
     },
-    async nextDeviceJob(token: string, signal: AbortSignal, terminalOnly = false) {
-      const { job } = await send("/jobs/next", token, undefined, signal, terminalOnly);
+    async nextDeviceJob(token: string, signal: AbortSignal, lane: boolean | "patch" | "path" = false) {
+      const { job } = await send(typeof lane === "string" ? "/jobs/patch-next" : "/jobs/next", token, undefined, signal, lane);
       if (
         !job ||
         typeof job !== "object" ||

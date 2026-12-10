@@ -1,8 +1,10 @@
 import deviceJobConfig from "./device-job-config.json";
 import vscode = require("vscode");
+import { projectPathJobName } from "./extension/project-path-rules.cjs";
 import { createHash } from "node:crypto";
 import {
   approveProjectDelete,
+  approveProjectPath,
   approveProjectWrite,
 } from "./extension/project-execute-ui.cjs";
 import type { ProjectWriteRequest } from "./extension/project-file-job.cjs";
@@ -185,6 +187,8 @@ function startDeviceJobs(token: string) {
       approveProjectWrite(projectFolders, namespace, request, () =>
         isCurrent(),
       ),
+    approveProjectPath: (request: import("./extension/project-path-rules.cjs").ProjectPathRequest) =>
+      approveProjectPath(projectFolders, namespace, request, isCurrent),
     approveTerminal: async (detail: string) => {
       if (!isCurrent() || !terminalEnabled) return false;
       const answer = await vscode.window.showWarningMessage(
@@ -239,12 +243,12 @@ function startDeviceJobs(token: string) {
     activeDeviceJobs.add(task);
     void task.then(() => activeDeviceJobs.delete(task));
   }
-  if (terminalEnabled && process.platform === "linux") void (async () => {
+  const pollSpecial = (lane: true | "patch" | "path", name: string) => void (async () => {
     while (isCurrent()) {
       try {
-        const job = await device.nextDeviceJob(token, signal, true);
+        const job = await device.nextDeviceJob(token, signal, lane);
         if (!isCurrent()) return;
-        if (job?.operation.name === "terminal_reviewed_v2") launch(job);
+        if (job?.operation.name === name) launch(job);
         else await sleep(1000, undefined, {signal});
       } catch (error) {
         if (!isCurrent() || (error instanceof DeviceRequestError && [401,404].includes(error.status))) return;
@@ -252,6 +256,9 @@ function startDeviceJobs(token: string) {
       }
     }
   })();
+  if(terminalEnabled && process.platform==="linux") pollSpecial(true,"terminal_reviewed_v2");
+  if(terminalEnabled) pollSpecial("patch","project_apply_patch");
+  if (process.platform === "linux") pollSpecial("path", projectPathJobName);
   void (async () => {
     try {
       while (isCurrent()) {
