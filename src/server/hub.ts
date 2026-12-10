@@ -2,6 +2,9 @@ import { openRunnerLedger } from "./background-runner-ledger.js";
 import { createRunnerHttp } from "./background-runner-http.js";
 import { LARGE_FILE_IO_TIMEOUT_MS } from "../extension/write-file-rules.cjs";
 import { readFileOperation } from "./tools/files/file-device-operation.js";
+import { readProjectLinesOperation } from "./tools/files/project-line-operation.js";
+import { readProjectImportsOperation, readProjectBatchOperation } from "./tools/files/project-read-operations.js";
+import { createProjectPatchService } from "./tools/files/project-patch-service.js";
 import {
   parseTerminalResult,
   parseTerminalText,
@@ -13,6 +16,8 @@ import type {
   ListFilesResult,
 } from "../extension/list-files-rules.cjs";
 import { listFilesOperation } from "./tools/files/list-files-operation.js";
+import { projectDiscoveryOperation } from "./tools/files/project-discovery.js";
+import type { DiscoveryInput } from "../extension/project-discovery-rules.cjs";
 import { deleteFileOperation } from "./tools/files/delete-file-operation.js";
 import { editFileOperation } from "./tools/files/edit-file-operation.js";
 import type { EditFileInput } from "../extension/edit-file-rules.cjs";
@@ -163,6 +168,23 @@ export function createHub(
     return result;
   }
 
+  const projectPatchService: Partial<ReturnType<typeof createProjectPatchService>> =
+    projectExecution && enableFileEdits && enableFileReads
+    ? createProjectPatchService({
+        now,
+        getGrant(account, projectId) {
+          const binding = projectExecution.get(account, projectId);
+          const device = activeDevice(account);
+          if (!binding || !projectExecution.canExecute(account, binding))
+            return { error: "project_execution_required" } as const;
+          if (!device || projectDeviceId(device.keyHash) !== binding.deviceBindingId)
+            return { error: "device_unavailable" } as const;
+          return { projectId, folderGrantId: binding.folderGrantId, deviceBindingId: binding.deviceBindingId };
+        },
+        dispatch: runDeviceOperation,
+      })
+    : {};
+
   function remove(device: Device) {
     jobs?.cancel(device.keyHash);
     devices.delete(device.account);
@@ -257,6 +279,7 @@ export function createHub(
         }
       : {}),
     projectScopedFiles: !!projectExecution,
+    ...projectPatchService,
     ...(projectExecution && enableFileReads
       ? {
           async readProjectFile(
@@ -265,6 +288,8 @@ export function createHub(
             path: string,
             offset: number,
             chunkBytes: number,
+            lines?: { startLine: number; endLine: number },
+            followImports = false,
           ) {
             const binding = projectExecution.get(account, projectId);
             if (!binding || !projectExecution.canExecute(account, binding))
@@ -275,27 +300,52 @@ export function createHub(
               projectDeviceId(device.keyHash) !== binding.deviceBindingId
             )
               return { error: "device_unavailable" } as const;
-            const operation = readFileOperation(path, offset, chunkBytes);
-            const result = await runDeviceOperation(account, {
-              ...operation,
-              name: "project_read_file",
-              input: {
-                projectId,
-                folderGrantId: binding.folderGrantId,
-                path,
-                offset,
-                chunkBytes,
-              },
-            });
+            const grant = { projectId, folderGrantId: binding.folderGrantId };
+            const result = followImports
+              ? await runDeviceOperation(account, readProjectImportsOperation(grant, path, offset, chunkBytes, lines))
+              : lines
+              ? await runDeviceOperation(account, readProjectLinesOperation(grant, path, lines, chunkBytes))
+              : await runDeviceOperation(account, {
+                  ...readFileOperation(path, offset, chunkBytes),
+                  name: "project_read_file",
+                  input: { ...grant, path, offset, chunkBytes },
+                });
             // A newer selection must not receive results from an older local folder.
             if (!projectExecution.canExecute(account, binding))
               return { error: "project_execution_required" } as const;
             return result;
           },
+          async readProjectFiles(account: string, projectId: string, paths: string[], chunkBytes: number) {
+            const binding = projectExecution.get(account, projectId);
+            if (!binding || !projectExecution.canExecute(account, binding))
+              return { error: "project_execution_required" } as const;
+            const device = activeDevice(account);
+            if (!device || projectDeviceId(device.keyHash) !== binding.deviceBindingId)
+              return { error: "device_unavailable" } as const;
+            const result = await runDeviceOperation(account, readProjectBatchOperation(
+              { projectId, folderGrantId: binding.folderGrantId }, paths, chunkBytes,
+            ));
+            return projectExecution.canExecute(account, binding) ? result : { error: "project_execution_required" } as const;
+          },
         }
       : {}),
     ...(projectExecution && enableFileListings
       ? {
+          async discoverProjectFiles(account: string, projectId: string, input: DiscoveryInput) {
+            if (input.mode === "search" && !enableFileReads)
+              return { error: "project_execution_required" } as const;
+            const binding = projectExecution.get(account, projectId);
+            if (!binding || !projectExecution.canExecute(account, binding))
+              return { error: "project_execution_required" } as const;
+            const device = activeDevice(account);
+            if (!device || projectDeviceId(device.keyHash) !== binding.deviceBindingId)
+              return { error: "device_unavailable" } as const;
+            const result = await runDeviceOperation(
+              account, projectDiscoveryOperation(input, projectId, binding.folderGrantId),
+            );
+            return projectExecution.canExecute(account, binding)
+              ? result : { error: "project_execution_required" } as const;
+          },
           async listProjectFiles(
             account: string,
             projectId: string,

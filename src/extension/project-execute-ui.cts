@@ -15,8 +15,9 @@ export async function approveProjectWrite(
 ): Promise<ProjectWritePermission | undefined> {
   const { projectId, path, text } = request;
   const position = request.position;
-  const action = position ? "Insert This Text" : "Create This File";
-  const location = !position ? "New file: " : "Existing file: ";
+  const patch = request.patch;
+  const action = patch ? "Apply This Patch" : position ? "Insert This Text" : "Create This File";
+  const location = position || patch ? "Existing file: " : "New file: ";
   const where =
     position?.at === "position"
       ? "line " + position.line + ", column " + position.column
@@ -29,7 +30,7 @@ export async function approveProjectWrite(
     async (root) => {
       return (
         (await vscode.window.showWarningMessage(
-          position
+          patch || position
             ? "Allow this one HooshiX project edit?"
             : "Allow this one HooshiX project file creation?",
           {
@@ -42,9 +43,11 @@ export async function approveProjectWrite(
               "\n" +
               location +
               path +
-              (where ? "\nInsert at: " + where : "") +
-              "\n\nProposed UTF-8 content:\n" +
-              text,
+              (patch?.type === "replace" ? "\n\nReplace exact text:\n" + patch.find
+                : patch?.type === "append" ? "\nAppend at: " + patch.at
+                : where ? "\nInsert at: " + where : "") +
+              (patch?.type === "replace" && !text ? "\n\nWith: empty text (remove exact match)."
+                : "\n\nProposed UTF-8 content:\n" + text),
           },
           action,
         )) === action

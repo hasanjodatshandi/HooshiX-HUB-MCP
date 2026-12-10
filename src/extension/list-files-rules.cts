@@ -8,7 +8,7 @@ export const listFilesErrors = [
   "directory_too_large",
 ] as const;
 export type ListFilesInput = { path: string; cursor?: string };
-export type ListedEntry = { name: string; kind: "file" | "directory" };
+export type ListedEntry = { name: string; kind: "file" | "directory"; size?: number };
 export type ListFilesResult =
   | { entries: ListedEntry[]; nextCursor: string | null }
   | { error: (typeof listFilesErrors)[number] };

@@ -19,8 +19,13 @@ import {
 } from "./project-delete-job.cjs";
 import {
   projectReadDeviceJob,
+  projectLineReadDeviceJob,
+  projectImportReadDeviceJob,
+  projectBatchReadDeviceJob,
   type ProjectReadRequest,
 } from "./project-read-job.cjs";
+import { projectDiscoveryDeviceJob } from "./project-discovery.cjs";
+import { projectPatchPreviewJob, projectPatchApplyJob } from "./project-patch-jobs.cjs";
 import { terminalShellCommandDeviceJob } from "./terminal.cjs";
 import { listFilesDeviceJob } from "./directory-lister.cjs";
 import { deleteFileDeviceJob } from "./file-deleter.cjs";
@@ -68,7 +73,13 @@ export type DeviceJobHandler = {
 const handlers: readonly DeviceJobHandler[] = [
   projectWriteDeviceJob,
   projectReadDeviceJob,
+  projectLineReadDeviceJob,
+  projectImportReadDeviceJob,
+  projectBatchReadDeviceJob,
   projectListDeviceJob,
+  projectDiscoveryDeviceJob,
+  projectPatchPreviewJob,
+  projectPatchApplyJob,
   projectEditDeviceJob,
   projectDeleteDeviceJob,
   readFileDeviceJob,

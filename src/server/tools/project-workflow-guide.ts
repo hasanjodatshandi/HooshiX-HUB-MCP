@@ -149,7 +149,11 @@ const definitions: Record<ProjectGoal, Workflow> = {
     intent: "Read or change files in the approved folder of one project",
     primary: [
       "project_list_files",
+      "project_find_files",
+      "project_search_code",
+      "project_tree",
       "project_read_file",
+      "project_read_files",
       "project_write_file",
       "project_edit_file",
       "project_delete_file",
@@ -157,8 +161,13 @@ const definitions: Record<ProjectGoal, Workflow> = {
     steps: [
       resolve,
       {
+        when: "The user wants to find a source file, locate literal text, or see a folder map",
+        tools: ["project_find_files", "project_search_code", "project_tree"],
+        guidance: "Use the same approved Execute project. Use project_search for memories or checkpoints, not project_search_code. If a scan is truncated, narrow its path or depth.",
+      },
+      {
         when: "The path is unknown or the user requests file content",
-        tools: ["project_list_files", "project_read_file"],
+        tools: ["project_list_files", "project_read_file", "project_read_files"],
         guidance:
           "The user must first choose Execute for this project in VS Code via HooshiX: Select Project Folder. Use the same project ID and relative paths inside its approved folder. Do not substitute generic device tools if access fails.",
       },

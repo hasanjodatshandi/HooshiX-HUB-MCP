@@ -7,6 +7,9 @@ export const editFileErrors = [
   "invalid_position",
   "file_unavailable",
   "file_changed",
+  "no_match",
+  "multiple_matches",
+  "file_too_large_or_invalid",
   "file_has_unsaved_changes",
   "unsupported_platform",
 ] as const;

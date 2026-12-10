@@ -132,12 +132,28 @@ const guides: Record<string, Guide> = {
     notes: "List titles and IDs a page at a time; use get for full note text.",
   },
   project_read_file: {
-    examples: [{ projectId, path }],
-    notes: "Use nextOffset for the next chunk; null means end of file.",
+    examples: [{ projectId, path }, { projectId, path, startLine: 10, endLine: 20 }],
+    notes: "Use nextOffset for byte chunks. Line ranges are inclusive; follow nextLine when truncated. followImports is opt-in and limited to static local JS/TS imports.",
+  },
+  project_read_files: {
+    examples: [{ projectId, paths: [path, "src/index.ts"] }],
+    notes: "Read a bounded first chunk from each explicit path; follow individual nextOffset with project_read_file.",
   },
   project_list_files: {
     examples: [{ projectId, path: "." }],
     notes: "Use nextCursor for the same project and path.",
+  },
+  project_find_files: {
+    examples: [{ projectId, path: ".", query: "*.ts", depth: 3 }],
+    notes: "Searches basenames, not file contents. Reuse nextCursor with the same project and options.",
+  },
+  project_search_code: {
+    examples: [{ projectId, path: ".", query: "exampleFunction", depth: 3 }],
+    notes: "Literal text in files, not project memories. Check truncated and skipped and narrow the path if needed.",
+  },
+  project_tree: {
+    examples: [{ projectId, path: ".", depth: 2 }],
+    notes: "A read-only relative-path map; use depth 1 for immediate children.",
   },
   project_write_file: {
     examples: [{ projectId, path, text: "Sample text" }],

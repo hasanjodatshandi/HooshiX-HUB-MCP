@@ -7,6 +7,7 @@ import {
   type ProjectWorkflowMode,
   type ToolAudience,
 } from "../tool-policy.js";
+import { projectFindFilesTool, projectSearchCodeTool, projectTreeTool } from "./files/project-discovery.js";
 import { deviceStatusTool } from "./device-status.js";
 import { readFileTool } from "./files/read-file.js";
 import {
@@ -15,6 +16,7 @@ import {
 } from "./files/write-file-transfer-tool.js";
 import type { FileTransfers } from "./files/file-transfers.js";
 import { terminalTool } from "./terminal.js";
+import { terminalCommandTool } from "./terminal-command.js";
 import { listFilesTool } from "./files/list-files.js";
 import { deleteFileTool } from "./files/delete-file.js";
 import { editFileTool } from "./files/edit-file.js";
@@ -25,6 +27,8 @@ import {
 } from "./files/project-file-tools.js";
 import { projectDeleteFileTool } from "./files/project-delete-file.js";
 import { projectReadFileTool } from "./files/project-read-file.js";
+import { projectReadFilesTool } from "./files/project-read-files.js";
+import { projectPatchTools } from "./files/project-patch-tools.js";
 import { projectWriteFileTool } from "./files/project-write-file.js";
 import { backgroundJobsToolset } from "./background-jobs.js";
 import type { openProjectStore } from "../project-store.js";
@@ -72,7 +76,11 @@ export type ToolServices = {
     | "projectScopedFiles"
     | "writeProjectFile"
     | "readProjectFile"
+    | "readProjectFiles"
+    | "previewProjectPatch"
+    | "applyProjectPatch"
     | "listProjectFiles"
+    | "discoverProjectFiles"
     | "editProjectFile"
     | "deleteProjectFile"
   > & {
@@ -110,10 +118,16 @@ const tools: readonly McpTool[] = [
   deleteFileTool,
   listFilesTool,
   terminalTool,
+  terminalCommandTool,
   backgroundJobsToolset,
   projectWriteFileTool,
   projectReadFileTool,
+  projectReadFilesTool,
+  projectPatchTools,
   projectListFilesTool,
+  projectFindFilesTool,
+  projectSearchCodeTool,
+  projectTreeTool,
   projectEditFileTool,
   projectDeleteFileTool,
   projectCreateTool,
@@ -168,9 +182,15 @@ export function registerMcpTools(server: McpServer, context: ToolContext) {
       context.services.hub?.projectScopedFiles &&
       tool !== projectWriteFileTool &&
       tool !== projectReadFileTool &&
+      tool !== projectReadFilesTool &&
+      tool !== projectPatchTools &&
       tool !== projectListFilesTool &&
+      tool !== projectFindFilesTool &&
+      tool !== projectSearchCodeTool &&
+      tool !== projectTreeTool &&
       tool !== projectEditFileTool &&
       tool !== projectDeleteFileTool &&
+      tool !== terminalCommandTool &&
       !(tool === backgroundJobsToolset && context.services.hub?.runnerJobs) &&
       (!planningTools.has(tool) ||
         tool === readFileTool ||
