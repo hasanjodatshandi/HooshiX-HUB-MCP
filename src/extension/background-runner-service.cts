@@ -61,12 +61,15 @@ async function main() {
           const latest=read();
           return Boolean(latest && latest.grant.root===initial.grant.root &&
             latest.grant.inode===initial.grant.inode && latest.grant.device===initial.grant.device &&
-            latest.toolchain===initial.toolchain);
+            latest.toolchain===initial.toolchain && latest.mode===initial.mode && latest.manifestHash===initial.manifestHash);
         };
         const revoked=new AbortController();
         const timer=setInterval(()=>{if(!current()) revoked.abort();},500);
         try {
-          return await project.profile.runNodeBuildTest({...initial,signal:AbortSignal.any([signal,revoked.signal]),remainsApproved:current});
+          const job = { ...initial, signal: AbortSignal.any([signal,revoked.signal]), remainsApproved: current };
+          return job.mode === "direct-linux-v1"
+            ? await project.profile.runDirectLinuxBuild(job)
+            : await project.profile.runNodeBuildTest(job);
         } finally {clearInterval(timer);}
       } : windows ? async (input, signal) => {
         const credential = pairedCredential;

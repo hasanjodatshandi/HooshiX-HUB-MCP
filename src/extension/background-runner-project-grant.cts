@@ -3,7 +3,7 @@ import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, rea
 import { rename, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { loadRunnerCredential } from "./background-runner-credential.cjs";
-import { makeNodeBuildGrant } from "./background-runner-project-profile.cjs";
+import { inspectDirectLinuxManifest, makeNodeBuildGrant } from "./background-runner-project-profile.cjs";
 
 type Key = {projectId:string;folderGrantId:string};
 const name = "node-project-approval.json";
@@ -14,7 +14,7 @@ function privatePath(path:string, dir:boolean) {
   return (dir ? stat.isDirectory() : stat.isFile() && stat.nlink===1) &&
     stat.uid===process.getuid?.() && (stat.mode&0o077)===0 && realpathSync(path)===path;
 }
-export async function saveNodeProjectApproval(storage:string,key:Key,root:string,toolchain:string,origin:string,current:()=>boolean) {
+export async function saveNodeProjectApproval(storage:string,key:Key,root:string,toolchain:string,origin:string,current:()=>boolean,mode:"isolated"|"direct-linux-v1"="isolated") {
   if(process.platform!=="linux" || !privatePath(storage,true) ||
      !uuid.test(key.projectId) || !uuid.test(key.folderGrantId) || !isAbsolute(toolchain)) return false;
   const credentialFile=join(storage,"runner-credential.json");
@@ -22,10 +22,12 @@ export async function saveNodeProjectApproval(storage:string,key:Key,root:string
   if(connection.origin!==origin) return false;
   const grant=await makeNodeBuildGrant(root);
   if(!grant || !current()) return false;
+  const manifestHash=mode==="direct-linux-v1" ? await inspectDirectLinuxManifest(grant.root) : undefined;
+  if(mode==="direct-linux-v1" && !manifestHash) return false;
   const tmp=join(storage,"node-grant-"+randomUUID());
   try {
     await writeFile(tmp,JSON.stringify({
-      ...key,root:grant.root,device:String(grant.device),inode:String(grant.inode),
+      ...key,mode,manifestHash,root:grant.root,device:String(grant.device),inode:String(grant.inode),
       credentialHash:digest(connection.credential),toolchain:realpathSync(toolchain),
       credentialRevision:lstatSync(credentialFile).mtimeMs, expiresAt:Date.now()+86_400_000,
     }),{mode:0o600,flag:"wx"});
@@ -52,6 +54,10 @@ export function readNodeProjectApproval(storage:string,key:Key,credential:string
        !/^[1-9]\d{0,19}$/.test(entry.inode)) return;
     const connection=join(storage,"runner-credential.json");
     if(!privatePath(connection,false) || lstatSync(connection).mtimeMs!==entry.credentialRevision) return;
-    return {grant:{root:entry.root as string,device:BigInt(entry.device),inode:BigInt(entry.inode)},toolchain:entry.toolchain as string};
+    const common = {grant:{root:entry.root as string,device:BigInt(entry.device),inode:BigInt(entry.inode)},toolchain:entry.toolchain as string};
+    if (entry.mode === "direct-linux-v1" && typeof entry.manifestHash === "string" && /^[a-f0-9]{64}$/.test(entry.manifestHash))
+      return { ...common, mode: "direct-linux-v1" as const, manifestHash: entry.manifestHash as string };
+    if (entry.mode !== undefined && entry.mode !== "isolated") return;
+    return { ...common, mode: "isolated" as const, manifestHash: undefined };
   } catch { return; }
 }

@@ -716,9 +716,7 @@ export async function activate(context: vscode.ExtensionContext) {
                 ")" +
                 "\nFile change prompts follow the hub policy." +
                 (chosenMode.value==="execute" && runner.acceptsProjectBuild
-                  ? process.platform === "win32"
-                    ? "\nOptional: allow this project's npm build and test scripts to run directly on Windows as your user, without a sandbox, for up to 24 hours, even while VS Code is closed. Approve only projects you trust."
-                    : "\nOptional: allow isolated npm build/test for this folder while the editor is closed, for up to 24 hours."
+                  ? "\nOptional: run this project's npm build and test scripts directly in this folder as your user, without a sandbox, for up to 24 hours, even while VS Code is closed. These scripts can access your files and network. Approve only projects you trust."
                   : ""),
             },
             "Link This Folder",
