@@ -1,7 +1,9 @@
 import type { DeviceJobHandler } from "./device-job-handlers.cjs";
-import { readApprovedFile } from "./file-reader.cjs";
+import { decodeText, readApprovedFile, withApprovedTextFile } from "./file-reader.cjs";
 import { readApprovedLines } from "./project-line-reader.cjs";
 import { readProjectImportGraph } from "./project-import-reader.cjs";
+
+import { fullProjectReadBudget, fullProjectReadOperation } from "./project-batch-read-rules.cjs";
 
 export type ProjectReadRequest = { projectId: string; folderGrantId: string };
 const id = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -89,19 +91,49 @@ export const projectBatchReadDeviceJob: DeviceJobHandler = {
         data.chunkBytes < 4 || data.chunkBytes > 4096 ||
         !data.paths.every(p => typeof p === "string" && p.length > 0 && p.length <= 240) ||
         new Set(data.paths).size !== data.paths.length) return deny();
+    const full = job.operation.name === fullProjectReadOperation;
     const grant = { projectId: data.projectId, folderGrantId: data.folderGrantId };
     try {
       const root = await context.resolveProjectRead?.(grant);
       if (!root) return deny();
-      const files = [];
-      for (const path of data.paths as string[]) {
+      const paths = data.paths as string[];
+      const files: Record<string, unknown>[] = paths.map(path => ({ path, error: "response_limit" }));
+      for (const [index, path] of paths.entries()) {
         try {
-          files.push({ path, ...await readApprovedFile(root, path, 0, data.chunkBytes) });
+          if (!full) {
+            files[index] = { path, ...await readApprovedFile(root, path, 0, data.chunkBytes) };
+            continue;
+          }
+          // Keep the entire batch bounded, including JSON escaping and error rows.
+          const row = await withApprovedTextFile(root, path, async (handle, size) => {
+            if (size > BigInt(fullProjectReadBudget)) return undefined;
+            const bytes = Buffer.alloc(Number(size));
+            let offset = 0;
+            while (offset < bytes.length) {
+              const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+              if (!bytesRead) throw new Error("File changed during read");
+              offset += bytesRead;
+            }
+            if ((await handle.stat({ bigint: true })).size !== size) throw new Error("File changed during read");
+            return { path, text: decodeText(bytes, false), nextOffset: null };
+          });
+          if (row) {
+            const previous = files[index]!;
+            files[index] = row;
+            if (Buffer.byteLength(JSON.stringify({ files })) > fullProjectReadBudget)
+              files[index] = previous;
+          }
         } catch {
-          files.push({ path, error: "file_unavailable" });
+          files[index] = { path, error: "file_unavailable" };
         }
       }
       return (await context.resolveProjectRead?.(grant)) === root ? finish({ files }) : deny();
     } catch { return deny(); }
   },
+};
+
+// Older extensions never interpret a full batch as a short preview.
+export const projectFullBatchReadDeviceJob: DeviceJobHandler = {
+  ...projectBatchReadDeviceJob,
+  name: fullProjectReadOperation,
 };

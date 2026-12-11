@@ -1,7 +1,9 @@
 import { parseWriteFileInput } from "./write-file-rules.cjs";
 
+export const copyExecutionMs = 30 * 60_000;
+export const pathApprovalMs = 55_000;
 export const projectPathJobName = "project_path_operation_v1";
-export const projectPathKinds = ["mkdir", "copy_file", "move_file", "rename_file", "move_directory", "rmdir"] as const;
+export const projectPathKinds = ["mkdir", "copy_file", "move_file", "rename_file", "move_directory", "rmdir", "rmdir_tree"] as const;
 export type ProjectPathKind = typeof projectPathKinds[number];
 export type ProjectPathInput = { kind: ProjectPathKind; path: string; to?: string };
 export type ProjectPathRequest = ProjectPathInput & { projectId: string; folderGrantId: string; expiresAt: number };
@@ -13,7 +15,7 @@ export function parseProjectPathInput(value: unknown): ProjectPathInput | undefi
   const kind = raw.kind as ProjectPathKind;
   const from = parseWriteFileInput({ path: raw.path, text: "" });
   if (!from) return;
-  if (kind === "mkdir" || kind === "rmdir")
+  if (kind === "mkdir" || kind === "rmdir" || kind === "rmdir_tree")
     return raw.to === undefined ? { kind, path: from.path } : undefined;
   const to = parseWriteFileInput({ path: raw.to, text: "" });
   if (!to || from.path === to.path) return;

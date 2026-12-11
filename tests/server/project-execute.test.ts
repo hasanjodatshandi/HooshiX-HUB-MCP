@@ -211,6 +211,28 @@ test("Execute creates a confirmed file only in its own project; Design remains n
         { path: "second-only.txt", error: "file_unavailable" }],
     });
     assert.equal(await readFile(join(aRoot, "main.ts"), "utf8"), main);
+    const batchDir = join(aRoot, "batch-fixture");
+    await mkdir(batchDir);
+    try {
+      const paths = Array.from({ length: 8 }, (_, i) => "batch-fixture/sample-" + i + ".txt");
+      const sample = "complete fixture\n".repeat(900);
+      for (const path of paths) await writeFile(join(aRoot, path), sample);
+      const short = await runProjectJob(mcp.call("project_read_files", {
+        projectId: left, paths, readFull: false,
+      }), "project_read_files") as { files: Array<{ text: string; nextOffset: number }> };
+      assert.equal(short.files.length, 8);
+      assert.ok(short.files.every(row => Buffer.byteLength(row.text) === 4096 && row.nextOffset === 4096));
+      const full = await runProjectJob(mcp.call("project_read_files", {
+        projectId: left, paths, readFull: true, chunkBytes: 4,
+      }), "project_read_files_full");
+      assert.deepEqual(full, { files: paths.map(path => ({ path, text: sample, nextOffset: null })) });
+      await writeFile(join(aRoot, paths[0]!), "x".repeat(190 * 1024));
+      const limited = await runProjectJob(mcp.call("project_read_files", {
+        projectId: left, paths: paths.slice(0, 2), readFull: true,
+      }), "project_read_files_full");
+      assert.deepEqual(limited, { files: [{ path: paths[0], error: "response_limit" },
+        { path: paths[1], text: sample, nextOffset: null }] });
+    } finally { await rm(batchDir, { recursive: true, force: true }); }
     await writeFile(join(aRoot, "ambiguous.txt"), "value value");
 
     const deniedPreview = await runProjectJob(mcp.call("project_edit_file", {

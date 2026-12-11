@@ -81,17 +81,27 @@ test("phase four runs through local MCP, authenticated hub and extension handler
   const readonly = await mcp.call("project_create_directory", { projectId, path: "denied" }, "readonly");
   assert.match(readonly.error, /tool_unavailable|Tool project_create_directory not found/);
   let prompts = 0;
-  async function run(name: string, path: string, to?: string, approved = true, revoke = false) {
-    const pending = mcp.call(name, { projectId, path, ...(to ? { to } : {}) });
+  async function run(name: string, path: string, to?: string, approved = true, revoke = false, recursive = false) {
+    const pending = mcp.call(name, { projectId, path, ...(to ? { to } : {}), ...(recursive ? { recursive } : {}) });
     void pending.catch(() => {});
     const next = await (await post("/jobs/patch-next", token, undefined, "path-v1")).json();
     assert.equal(next.job.operation.name, projectPathJobName);
+    const copyReceipt = name === "project_copy_file" ? await pending : undefined;
+    if (copyReceipt) {
+      assert.equal(copyReceipt.jobId, next.job.id);
+      assert.ok(["queued","running"].includes(copyReceipt.status));
+      const running = await mcp.call(name, { projectId, jobId: copyReceipt.jobId });
+      assert.deepEqual(running, { jobId: copyReceipt.jobId, status: "running" });
+      assert.deepEqual(await hub.runProjectPathOperation!("other", projectId, { jobId: copyReceipt.jobId }),
+        { error: "project_execution_required" });
+    }
     let checks = 0;
     const ran = await executeDeviceJob(next.job, {
       workFolder: undefined, log() { assert.fail("Paths must not be logged"); },
       async approveProjectPath(request) {
         prompts++;
         assert.equal(request.path, path);
+        if (recursive) assert.equal(request.kind, "rmdir_tree");
         assert.equal(request.to, to);
         assert.equal(request.projectId, projectId);
         assert.equal(request.folderGrantId, folderGrantId);
@@ -102,7 +112,7 @@ test("phase four runs through local MCP, authenticated hub and extension handler
     });
     assert.ok(ran);
     assert.equal((await post("/jobs/result", token, { id: next.job.id, ...ran.result })).status, 200);
-    return pending;
+    return copyReceipt ? mcp.call(name, { projectId, jobId: copyReceipt.jobId }) : pending;
   }
   assert.deepEqual(await run("project_create_directory", "sub", undefined, false), { error: "approval_denied" });
   assert.deepEqual(await run("project_create_directory", "sub", undefined, true, true), { error: "approval_denied" });
@@ -111,6 +121,15 @@ test("phase four runs through local MCP, authenticated hub and extension handler
   assert.deepEqual(await run("project_create_directory", "sub"), { error: "destination_exists" });
   assert.deepEqual(await run("project_copy_file", "first.txt", "sub/copied.txt"), { applied: true });
   assert.equal(await readFile(join(root, "first.txt"), "utf8"), "fixture");
+  const large = Buffer.alloc(20 * 1024 * 1024 + 17, 0x6a);
+  await writeFile(join(root, "large.dat"), large);
+  try {
+    assert.deepEqual(await run("project_copy_file", "large.dat", "large-copy.dat"), { applied: true });
+    assert.ok((await readFile(join(root,"large-copy.dat"))).equals(large));
+  } finally {
+    await rm(join(root,"large.dat"), { force: true });
+    await rm(join(root,"large-copy.dat"), { force: true });
+  }
   await writeFile(join(root, "sub", "copied.txt"), "preserve");
   assert.deepEqual(await run("project_copy_file", "first.txt", "sub/copied.txt"), { error: "destination_exists" });
   assert.deepEqual(await run("project_move_file", "first.txt", "sub/copied.txt"), { error: "destination_exists" });
@@ -121,6 +140,17 @@ test("phase four runs through local MCP, authenticated hub and extension handler
   assert.deepEqual(await run("project_move_directory", "sub", "new"), { applied: true });
   assert.deepEqual((await readdir(join(root, "new"))).sort(), ["copied.txt", "renamed.txt"]);
   assert.deepEqual(await run("project_delete_directory", "new"), { error: "directory_not_empty" });
+  assert.deepEqual(await run("project_delete_directory", "new", undefined, false, false, true), { error: "approval_denied" });
+  assert.equal(await readFile(join(root,"new","copied.txt"),"utf8"), "preserve");
+  await mkdir(join(root,"new","nested"));
+  await writeFile(join(root,"new","nested","deep.txt"),"nested fixture");
+  await symlink(outside, join(root,"new","outside-link"), "dir");
+  assert.deepEqual(await run("project_delete_directory","new",undefined,true,false,true), { error: "path_unavailable" });
+  assert.equal(await readFile(join(root,"new","nested","deep.txt"),"utf8"), "nested fixture");
+  assert.equal(await readFile(join(outside,"other.txt"),"utf8"), "outside");
+  await rm(join(root,"new","outside-link"));
+  assert.deepEqual(await run("project_delete_directory","new",undefined,true,false,true), { applied: true });
+  assert.equal(existsSync(join(root,"new")),false);
   assert.deepEqual(await run("project_create_directory", "empty"), { applied: true });
   assert.deepEqual(await run("project_delete_directory", "empty"), { applied: true });
   assert.equal(existsSync(join(root, "empty")), false);

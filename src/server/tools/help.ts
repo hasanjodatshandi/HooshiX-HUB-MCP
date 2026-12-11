@@ -138,8 +138,9 @@ const guides: Record<string, Guide> = {
     notes: "Use nextOffset for byte chunks. Line ranges are inclusive; follow nextLine when truncated. followImports is opt-in and limited to static local JS/TS imports.",
   },
   project_read_files: {
-    examples: [{ projectId, paths: [path, "src/index.ts"] }],
-    notes: "Read a bounded first chunk from each explicit path; follow individual nextOffset with project_read_file.",
+    examples: [{ projectId, paths: [path, "src/index.ts"] },
+      { projectId, paths: [path, "src/index.ts"], readFull: true }],
+    notes: "Default (readFull=false or omitted): up to 4 KiB per file and 32 KiB across eight files. Set readFull=true to request full contents; chunkBytes is ignored. The serialized batch budget is 180 KiB. Files that do not fit report response_limit; use paged project_read_file for those. Full mode requires an updated extension.",
   },
   project_list_files: {
     examples: [{ projectId, path: "." }],
@@ -151,7 +152,7 @@ const guides: Record<string, Guide> = {
   },
   project_search_code: {
     examples: [{ projectId, path: ".", query: "exampleFunction", depth: 3 }],
-    notes: "Literal text in files, not project memories. Check truncated and skipped and narrow the path if needed.",
+    notes: "Literal case-sensitive text in files, not project memories. Scans beyond the first 32 KiB within the overall search budget. Check truncated and skipped and narrow the path if needed.",
   },
   project_tree: {
     examples: [{ projectId, path: ".", depth: 2 }],
@@ -191,8 +192,8 @@ const guides: Record<string, Guide> = {
     notes: "Creates just one directory under an existing parent. Use a relative path inside the linked Execute project.",
   },
   project_copy_file: {
-    examples: [{ projectId, path, to: "notes/example-copy.txt" }],
-    notes: "Copy one regular file of up to 16 MiB. The destination must not exist and its parent must exist. Verify the destination after an uncertain reply.",
+    examples: [{ projectId, path, to: "notes/example-copy.txt" }, { projectId, jobId: taskId }],
+    notes: "Copy a regular file to a new relative destination whose parent exists. Approve within 55 seconds; copying then has up to 30 minutes on the updated extension. To check progress or final result, pass the returned jobId and the same projectId instead of paths. Keep the editor connected. Do not start a duplicate copy after an uncertain reply.",
   },
   project_move_file: {
     examples: [{ projectId, path, to: "archive/example.txt" }],
@@ -207,8 +208,8 @@ const guides: Record<string, Guide> = {
     notes: "Move the directory and its contents within the same approved folder. Cannot merge with a destination or move the project root.",
   },
   project_delete_directory: {
-    examples: [{ projectId, path: "notes/empty" }],
-    notes: "Only an empty directory can be permanently removed. It does not delete contents recursively or move anything to Trash.",
+    examples: [{ projectId, path: "notes/empty" }, { projectId, path: "notes/drafts", recursive: true }],
+    notes: "Default removes an empty folder only. Set recursive=true to permanently delete the named folder and its files and subfolders after local confirmation. Links, mount points, and special files are refused; an interrupted deletion may be partial. It never uses Trash.",
   },
   terminal_execute: {
     examples: [

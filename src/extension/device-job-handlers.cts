@@ -22,6 +22,7 @@ import {
   projectLineReadDeviceJob,
   projectImportReadDeviceJob,
   projectBatchReadDeviceJob,
+  projectFullBatchReadDeviceJob,
   type ProjectReadRequest,
 } from "./project-read-job.cjs";
 import { projectDiscoveryDeviceJob } from "./project-discovery.cjs";
@@ -57,7 +58,7 @@ export type DeviceJobContext = {
   approveProjectWrite?: (
     request: ProjectWriteRequest,
   ) => Promise<ProjectWritePermission | undefined>;
-  approveProjectPath?: (request: ProjectPathRequest) => Promise<ProjectWritePermission | undefined>;
+  approveProjectPath?: (request: ProjectPathRequest) => Promise<(ProjectWritePermission & { canContinue?: () => boolean }) | undefined>;
   hasUnsavedChanges?: (path: string) => boolean;
 };
 export type DeviceJobExecution = {
@@ -80,6 +81,7 @@ const handlers: readonly DeviceJobHandler[] = [
   projectLineReadDeviceJob,
   projectImportReadDeviceJob,
   projectBatchReadDeviceJob,
+  projectFullBatchReadDeviceJob,
   projectListDeviceJob,
   projectDiscoveryDeviceJob,
   projectPatchPreviewJob,

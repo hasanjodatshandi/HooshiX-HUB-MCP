@@ -51,12 +51,16 @@ test("discovery is read-only, scoped, paginated, binary-safe, and accepts Persia
   assert.equal(await readFile(join(outside, "outside.txt"), "utf8"), "جست‌وجو");
 });
 
-test("code search reports incomplete large files and never returns a partial trailing line", async (t) => {
+test("code search reads past 32 KiB and handles chunk boundaries", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "hooshix-discovery-large-")));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await writeFile(join(root, "large.txt"), "hit on first line\n" + "a".repeat(75_000) + "\nhit after limit");
-  const result = await discoverApprovedProject(root, { mode: "search", path: ".", depth: 1, query: "hit" }, "grant");
+  await writeFile(join(root,"large.txt"), "a".repeat(75_000) + "\nنشانگر after boundary");
+  await writeFile(join(root,"utf8.custom"), "a".repeat(32_767) + "نشانگر crosses a chunk");
+  await writeFile(join(root,"crlf"), "a".repeat(32_767) + "\r\nنشانگر after CRLF");
+  await writeFile(join(root,"blocked.exe"), "نشانگر");
+  const result = await discoverApprovedProject(root, { mode: "search", path: ".", depth: 1, query: "نشانگر" }, "grant");
   assert.ok("entries" in result);
-  assert.equal(result.truncated, true);
-  assert.deepEqual(result.entries, [{ path: "large.txt", kind: "file", line: 1, excerpt: "hit on first line" }]);
+  assert.equal(result.truncated, false);
+  assert.deepEqual(result.entries.map(x=>[x.path,x.line]).sort(), [["crlf",2],["large.txt",2],["utf8.custom",1]]);
+  assert.ok(result.entries.every(x=>x.excerpt?.includes("نشانگر")));
 });

@@ -1,11 +1,11 @@
 use super::{bad_input, open_ancestors, parse_path};
 use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
+use std::ffi::OsStr;
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const COPY_LIMIT: u64 = 16 * 1024 * 1024;
 fn denied() -> io::Error {
     io::Error::from(io::ErrorKind::PermissionDenied)
 }
@@ -32,6 +32,69 @@ fn move_new(from: &Dir, name: &str, to: &Dir, dest: &str) -> io::Result<()> {
 fn move_new(_: &Dir, _: &str, _: &Dir, _: &str) -> io::Result<()> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
 }
+// Never descend into links or cross mounted filesystems while deleting.
+fn deletion_dir(parent: &Dir, name: &OsStr, expected: &cap_std::fs::Metadata) -> io::Result<Dir> {
+    #[cfg(target_os = "linux")]
+    let child = {
+        use rustix::fs::{openat2, Mode, OFlags, ResolveFlags};
+        let fd = openat2(
+            parent,
+            name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
+        )
+        .map_err(io::Error::from)?;
+        Dir::from_std_file(fd.into())
+    };
+    #[cfg(not(target_os = "linux"))]
+    let child = parent.open_dir_nofollow(name)?;
+    let opened = child.dir_metadata()?;
+    if opened.ino() == 0
+        || opened.ino() != expected.ino()
+        || opened.dev() != expected.dev()
+        || opened.dev() != parent.dir_metadata()?.dev()
+    {
+        return Err(denied());
+    }
+    Ok(child)
+}
+
+fn delete_contents(dir: &Dir, deadline: u128, depth: usize, remove: bool) -> io::Result<()> {
+    if depth > 128 || !time_ok(deadline) {
+        return Err(denied());
+    }
+    for entry in dir.entries()? {
+        if !time_ok(deadline) {
+            return Err(denied());
+        }
+        let name = entry?.file_name();
+        let data = dir.symlink_metadata(&name)?;
+        if data.file_type().is_symlink() {
+            return Err(denied());
+        }
+        if data.is_dir() {
+            let child = deletion_dir(dir, &name, &data)?;
+            delete_contents(&child, deadline, depth + 1, remove)?;
+            if remove {
+                let current = dir.symlink_metadata(&name)?;
+                if current.ino() != data.ino() || current.dev() != data.dev() || !time_ok(deadline)
+                {
+                    return Err(denied());
+                }
+                dir.remove_dir(&name)?;
+            }
+        } else if data.is_file() {
+            if remove {
+                dir.remove_file(&name)?;
+            }
+        } else {
+            return Err(denied());
+        }
+    }
+    Ok(())
+}
+
 pub fn run(
     op: &str,
     root: &Path,
@@ -46,7 +109,13 @@ pub fn run(
     let pair = moving || op == "copy_file";
     if !matches!(
         op,
-        "mkdir" | "rmdir" | "copy_file" | "move_file" | "rename_file" | "move_directory"
+        "mkdir"
+            | "rmdir"
+            | "rmdir_tree"
+            | "copy_file"
+            | "move_file"
+            | "rename_file"
+            | "move_directory"
     ) || !root.is_absolute()
         || !time_ok(deadline)
         || !stage_name
@@ -88,7 +157,7 @@ pub fn run(
     } else {
         let data = from.symlink_metadata(name)?;
         if data.file_type().is_symlink()
-            || (if matches!(op, "rmdir" | "move_directory") {
+            || (if matches!(op, "rmdir" | "rmdir_tree" | "move_directory") {
                 !data.is_dir()
             } else {
                 !data.is_file() || data.nlink() != 1
@@ -134,6 +203,27 @@ pub fn run(
     match op {
         "mkdir" => from.create_dir(name),
         "rmdir" => from.remove_dir(name),
+        "rmdir_tree" => {
+            let expected = before.as_ref().ok_or_else(bad_input)?;
+            let child = deletion_dir(from, OsStr::new(name), expected)?;
+            // Reject unsupported entries before touching any contents.
+            delete_contents(&child, deadline, 1, false)?;
+            recheck(root, parents, from)?;
+            let current = from.symlink_metadata(name)?;
+            if current.ino() != expected.ino() || current.dev() != expected.dev() {
+                return Err(denied());
+            }
+            delete_contents(&child, deadline, 1, true)?;
+            recheck(root, parents, from)?;
+            let current = from.symlink_metadata(name)?;
+            if current.ino() != expected.ino()
+                || current.dev() != expected.dev()
+                || !time_ok(deadline)
+            {
+                return Err(denied());
+            }
+            from.remove_dir(name)
+        }
         "move_file" | "rename_file" | "move_directory" => move_new(from, name, to.unwrap(), target),
         "copy_file" => {
             let to = to.unwrap();
@@ -141,7 +231,7 @@ pub fn run(
             opts.read(true).follow(FollowSymlinks::No);
             let mut file = from.open_with(name, &opts)?;
             let info = file.metadata()?;
-            if !info.is_file() || info.nlink() != 1 || info.len() > COPY_LIMIT {
+            if !info.is_file() || info.nlink() != 1 {
                 return Err(bad_input());
             }
             // Bind the opened source to the inode checked before approval.
@@ -166,9 +256,23 @@ pub fn run(
                     opts.mode(0o600);
                 }
                 let mut new = stage.open_with("content", &opts)?;
-                let written = io::copy((&mut file).take(COPY_LIMIT + 1).by_ref(), &mut new)?;
-                if written > COPY_LIMIT || !time_ok(deadline) {
-                    return Err(denied());
+                // Stream the inspected source length; do not follow a growing file indefinitely.
+                let mut source = (&mut file).take(info.len());
+                let mut buffer = vec![0_u8; 128 * 1024];
+                let mut written = 0_u64;
+                loop {
+                    if !time_ok(deadline) {
+                        return Err(denied());
+                    }
+                    let n = source.read(&mut buffer)?;
+                    if n == 0 {
+                        break;
+                    }
+                    new.write_all(&buffer[..n])?;
+                    written += n as u64;
+                }
+                if written != info.len() {
+                    return Err(io::ErrorKind::WouldBlock.into());
                 }
                 let copied = file.metadata()?;
                 if copied.len() != info.len() || copied.modified()? != info.modified()? {
