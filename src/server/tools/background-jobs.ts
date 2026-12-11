@@ -24,7 +24,7 @@ export const backgroundJobsToolset: McpTool = {
       registerRunnerHistoryTools(server, subject, runner);
       if (runner.projectProfilesEnabled && scopes.includes(PROJECTS_READ_SCOPE))
         server.registerTool("start_project_build_test", {
-          description: "Queue an isolated npm build and test for a locally approved Execute project on the Linux Runner. Only the fixed profile is allowed. No commands, credentials or paths.",
+          description: "Queue npm build and test for a locally approved Execute project on its paired Runner. Current direct approvals run in the selected folder on Linux or Windows; earlier isolated Linux approvals stay isolated. Requires prior approval for the exact project in VS Code. Only the fixed profile is accepted; no commands, credentials or paths.",
           inputSchema: z.strictObject({projectId:z.uuid(),requestId:z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/)}),
           annotations: {readOnlyHint:false,idempotentHint:true,destructiveHint:false},
         }, async ({projectId,requestId}) => {

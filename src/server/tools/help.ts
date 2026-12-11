@@ -22,7 +22,7 @@ type Guide = { notes?: string; examples?: Record<string, unknown>[] };
 
 // Examples illustrate the argument shape only; IDs, revisions and request keys are placeholders.
 const guides: Record<string, Guide> = {
-  help: { examples: [{}, { tool: "project_memory_list" }, { goal: "memory" }] },
+  help: { notes: "Call without arguments for the available catalog, with a tool name for exact usage, or with a goal for an adaptive workflow.", examples: [{}, { tool: "project_memory_list" }, { goal: "memory" }] },
   device_status: {
     examples: [{}],
     notes: "Checks device connectivity; project memory does not depend on it.",
@@ -33,6 +33,7 @@ const guides: Record<string, Guide> = {
       "Use the user's exact wording. Supply one selector only. If ambiguous, ask; do not guess or fall back to file search.",
   },
   project_create: {
+    notes: "Creates project metadata on the Hub. It does not create or link a local folder.",
     examples: [
       {
         name: "Example project",
@@ -68,7 +69,7 @@ const guides: Record<string, Guide> = {
     notes:
       "Only an archived project can be deleted. Obtain explicit confirmation for the exact title and project. The hub removes its records, not local files or backups.",
   },
-  project_rename: { examples: [{ ...revision, name: "New display name" }] },
+  project_rename: { notes: "Changes the project title on the Hub, not the local folder name.", examples: [{ ...revision, name: "New display name" }] },
   task_upsert: {
     examples: [{ ...revision, title: "Review notes", status: "todo" }],
     notes:
@@ -107,6 +108,7 @@ const guides: Record<string, Guide> = {
     ],
   },
   project_memory_create: {
+    notes: "Save a lasting decision or preference in one named note. This does not edit local files.",
     examples: [
       {
         ...revision,
@@ -126,7 +128,7 @@ const guides: Record<string, Guide> = {
     examples: [{ ...revision, memoryId }],
     notes: "Delete only the specifically authorized note.",
   },
-  project_memory_get: { examples: [{ projectId, memoryId }] },
+  project_memory_get: { notes: "Read the content of a specific owned note. Find the memoryId with project_memory_list if needed.", examples: [{ projectId, memoryId }] },
   project_memory_list: {
     examples: [{ projectId }],
     notes: "List titles and IDs a page at a time; use get for full note text.",
@@ -167,6 +169,67 @@ const guides: Record<string, Guide> = {
     examples: [{ projectId, path }],
     notes: "Permanent; use only for the exact authorized file.",
   },
+
+  project_preview_patch: {
+    examples: [{ projectId, patches: [{ type: "replace", path, find: "Old text", text: "New text" }] }],
+    notes: "Use up to eight exact edits on existing files in an Execute folder. This is read-only. Check each preview result and use its previewId to apply approved changes.",
+  },
+  project_search_replace_multi: {
+    examples: [{ projectId, paths: [path, "notes/second.txt"], find: "Old text", text: "New text" }],
+    notes: "Preview the same literal replacement in up to eight existing files. Missing and ambiguous matches are not edits. Use project_apply_patch to write.",
+  },
+  project_append_file_multi: {
+    examples: [{ projectId, paths: [path, "notes/second.txt"], at: "end", text: "\nNew note." }],
+    notes: "Preview a prepend or append for up to eight explicit existing files. It does not create files or write.",
+  },
+  project_apply_patch: {
+    examples: [{ projectId, previewId: taskId, requestId: "apply-reviewed-preview" }],
+    notes: "Use the preview ID and project it was issued for. Review failed or stale entries; files can apply independently. On an uncertain reply, reuse the exact same requestId and inputs, then verify the files.",
+  },
+  project_create_directory: {
+    examples: [{ projectId, path: "notes/new" }],
+    notes: "Creates just one directory under an existing parent. Use a relative path inside the linked Execute project.",
+  },
+  project_copy_file: {
+    examples: [{ projectId, path, to: "notes/example-copy.txt" }],
+    notes: "Copy one regular file of up to 16 MiB. The destination must not exist and its parent must exist. Verify the destination after an uncertain reply.",
+  },
+  project_move_file: {
+    examples: [{ projectId, path, to: "archive/example.txt" }],
+    notes: "Move one regular file inside the same approved project. Never overwrites an existing destination; check both paths after an uncertain reply.",
+  },
+  project_rename_file: {
+    examples: [{ projectId, path, to: "notes/renamed.txt" }],
+    notes: "Use a different name in the same parent folder. For a different parent use project_move_file. Never overwrites a destination.",
+  },
+  project_move_directory: {
+    examples: [{ projectId, path: "notes/drafts", to: "archive/drafts" }],
+    notes: "Move the directory and its contents within the same approved folder. Cannot merge with a destination or move the project root.",
+  },
+  project_delete_directory: {
+    examples: [{ projectId, path: "notes/empty" }],
+    notes: "Only an empty directory can be permanently removed. It does not delete contents recursively or move anything to Trash.",
+  },
+  terminal_execute: {
+    examples: [
+      { mode: "isolated", command: "pwd" },
+      { mode: "project", projectId, command: "pwd" },
+      { mode: "host", operation: "gpu_status" },
+    ],
+    notes: "Linux only. Project mode views approved original files read-only, with temporary output. Host mode is limited to GPU status or the Ollama model list. This tool is separate from direct Runner builds and does not allow sudo.",
+  },
+  start_project_build_test: {
+    examples: [{ projectId, requestId: "build-example" }],
+    notes: "Approve background build/test when linking the exact Execute folder in VS Code. The paired Runner can then run the project's npm build and test scripts while VS Code is closed. Current direct approvals run in the actual project folder as the ordinary user; older isolated Linux approvals remain isolated. Approve only trusted projects. Approve again if the manifest changes. Read background_job_result using the returned jobId.",
+  },
+  background_job_list: {
+    examples: [{ limit: 10 }, { limit: 10, beforeJobId: taskId }],
+    notes: "Lists the current account's saved jobs, newest first. Pass nextBeforeJobId as beforeJobId to continue. Job status does not show whether the device is online.",
+  },
+  background_job_logs: {
+    examples: [{ jobId: taskId, limit: 10 }],
+    notes: "Returns a limited history of saved progress reports for an owned job. It is not raw stdout or stderr. Use background_job_result for the most recent status.",
+  },
   read_file: {
     examples: [{ path }],
     notes: "Use nextOffset for the next chunk; null means end of file.",
@@ -175,8 +238,8 @@ const guides: Record<string, Guide> = {
     examples: [{ path: "." }],
     notes: "Use nextCursor with the same path.",
   },
-  write_file: { examples: [{ path, text: "Sample text" }] },
-  edit_file: { examples: [insert] },
+  write_file: { notes: "Creates a new UTF-8 file; does not overwrite existing files.", examples: [{ path, text: "Sample text" }] },
+  edit_file: { notes: "Insert text into an existing UTF-8 file using the requested position.", examples: [insert] },
   delete_file: {
     examples: [{ path }],
     notes: "Permanent; use only for the exact authorized file.",
@@ -196,16 +259,47 @@ const guides: Record<string, Guide> = {
       "Pass the genuine ChatGPT attachment object, not an invented file ID or URL.",
   },
   start_background_job: {
-    notes:
-      "Supply only a supported and allowed operation and its corresponding input.",
+    examples: [{ operation: "validate_sample_data", input: { requestId: "sample-validation" } }],
+    notes: "For the paired Runner, queue only the bundled sample-data validation. It does not build the project or run a command. Save the returned jobId and use it to check the result.",
   },
-  background_job_result: { examples: [{ jobId: projectId }, {}] },
+  background_job_result: {
+    examples: [{ jobId: taskId }, {}],
+    notes: "Read the latest saved status by jobId. Only the legacy variant supports omitting it to list finished jobs. A pending or running status is not a success.",
+  },
   cancel_background_job: {
     examples: [{ jobId: projectId }],
     notes:
       "Cancel only an exact job requested by the user. Cancelling means requested, not yet stopped; read its final result before reporting termination.",
   },
 };
+
+
+const fileMutationsWithOptionalPrompt = new Set([
+  "project_write_file", "project_edit_file", "project_delete_file",
+]);
+const exactLocalApproval = new Set([
+  "terminal_execute", "project_apply_patch", "project_create_directory",
+  "project_copy_file", "project_move_file", "project_rename_file",
+  "project_move_directory", "project_delete_directory",
+]);
+const genericFileMutations = new Set([
+  "write_file", "edit_file", "delete_file", "write_file_transfer", "write_uploaded_file",
+]);
+
+function approvalFor(name: string) {
+  if (name === "start_project_build_test")
+    return "Prior local approval for this exact Execute project in VS Code; there is no new prompt per queued build.";
+  if (name === "project_delete")
+    return "Ask the user to confirm this exact archived project and its permanent deletion in chat; the exact title is required, not a local prompt.";
+  if (name === "project_memory_delete")
+    return "Only act on an explicit request naming the exact note. No local confirmation prompt.";
+  if (fileMutationsWithOptionalPrompt.has(name))
+    return "Normally prompts in VS Code. A hub setting can skip the prompt, not the current approved Execute scope.";
+  if (exactLocalApproval.has(name)) return "Local VS Code confirmation for the specific action.";
+  if (genericFileMutations.has(name)) return "Follows the configured local device file policy.";
+  if (name === "start_background_job") return "Runner operations require prior device enrollment; no per-job editor prompt for bundled validation.";
+  return "No separate prompt. Account permissions and any project access requirements still apply.";
+}
 
 const rules = [
   "Choose the mode per project in VS Code via HooshiX: Select Project Folder. Choose Plan to decide what to do and record tasks; choose Design to decide how to do it and record technical decisions.",
@@ -243,11 +337,17 @@ export function createDocumentedTools(server: McpServer) {
     },
   };
   function describe(name: string, tool: RegisteredTool, detailed: boolean) {
+    const guide = guides[name];
+    const schema = tool.inputSchema;
+    // Keep examples valid for the variant actually registered for this account.
+    const examples = detailed ? guide?.examples?.filter((example) =>
+      !(schema instanceof z.ZodType) || schema.safeParse(example).success) : undefined;
     return {
       name,
       description: tool.description ?? "",
       inputSchema: inputFor(tool),
-      ...(detailed ? (guides[name] ?? {}) : {}),
+      approval: approvalFor(name),
+      ...(detailed ? { notes: guide?.notes ?? tool.description ?? "", examples: examples ?? [] } : {}),
     };
   }
   return {
