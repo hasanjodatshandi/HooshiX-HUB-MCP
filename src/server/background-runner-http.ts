@@ -66,7 +66,7 @@ export function createRunnerHttp(
           ? reply(200, { token })
           : reply(403, { error: "runner_unavailable" });
       }
-      const jobs = ledger.poll(bearer);
+      const jobs = ledger.poll(bearer, req.headers["x-hooshix-runner-profile"] === "node-build-test-v1");
       if (!jobs) return reply(401, { error: "unauthorized" });
       if (req.url === "/runner/poll") return reply(200, { jobs });
       const parsed = await boundedReport(req);

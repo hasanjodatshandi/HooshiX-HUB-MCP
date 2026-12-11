@@ -205,11 +205,17 @@ export function createHub(
     return { deviceToken: token };
   }
 
+  const runnerProjectGrant = (account:string, key:string, projectId:string) => {
+    const binding = projectExecution?.get(account,projectId);
+    return binding && projectDeviceId(key) === binding.deviceBindingId &&
+      projectExecution?.canExecute(account,binding) ? binding.folderGrantId : undefined;
+  };
   const runnerLedger = backgroundRunnerDb
     ? openRunnerLedger(
         backgroundRunnerDb,
         (account, deviceKeyHash) =>
           canAccess(account) && devices.get(account)?.keyHash === deviceKeyHash,
+        (account,key,input) => runnerProjectGrant(account,key,input.projectId) === input.folderGrantId,
       )
     : undefined;
   const runnerRoute = runnerLedger
@@ -632,6 +638,13 @@ export function createHub(
     ...(runnerLedger
       ? {
           runnerJobs: {
+            projectProfilesEnabled: Boolean(projectExecution),
+            submitProject(account:string, requestId:string, projectId:string) {
+              const device=devices.get(account);
+              if (!device || !canAccess(account)) return;
+              const folderGrantId=runnerProjectGrant(account,device.keyHash,projectId);
+              if (folderGrantId) return runnerLedger.submit(account,device.keyHash,requestId,"node_build_test_v1",{projectId,folderGrantId});
+            },
             submit(account: string, requestId: string, operation: string) {
               const device = devices.get(account);
               return device && canAccess(account)
@@ -652,6 +665,12 @@ export function createHub(
               return canAccess(account)
                 ? runnerLedger.result(account, id)
                 : undefined;
+            },
+            list(account: string, limit: number, beforeJobId?: string) {
+              return canAccess(account) ? runnerLedger.list(account, limit, beforeJobId) : undefined;
+            },
+            logs(account: string, id: string, limit: number) {
+              return canAccess(account) ? runnerLedger.logs(account, id, limit) : undefined;
             },
           },
         }

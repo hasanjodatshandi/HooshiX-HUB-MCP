@@ -7,9 +7,11 @@ import {
   mkdir,
   readFile,
   realpath,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { basename, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -75,6 +77,11 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
     "..",
     "background-runner-preview-store.cjs",
   );
+  const hubModules = [
+    "background-runner-credential.cjs","background-runner-sync.cjs",
+    "background-runner-project-grant.cjs","background-runner-project-profile.cjs",
+    "device-work-folder.cjs","original-project-view.cjs",
+  ];
   const installedStore = join(
     options.storage,
     "background-runner-preview-store.cjs",
@@ -181,10 +188,7 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
         await copyFile(bundledStore, installedStore, fsConstants.COPYFILE_EXCL);
         copiedStore = true;
         if (options.withHubSync)
-          for (const name of [
-            "background-runner-credential.cjs",
-            "background-runner-sync.cjs",
-          ]) {
+          for (const name of hubModules) {
             const destination = join(options.storage, name);
             await copyFile(
               join(options.bundledWorker, "..", name),
@@ -199,6 +203,37 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
         if (copiedStore) await rm(installedStore, { force: true });
         for (const file of copiedModules) await rm(file, { force: true });
         throw error;
+      }
+    }
+    if (previous !== undefined && options.withHubSync) {
+      // Only replace an older packaged worker while disabled and fully stopped.
+      const updates = [[options.bundledWorker,worker],[bundledStore,installedStore],
+        ...hubModules.map(name => [join(options.bundledWorker,"..",name),join(options.storage,name)])] as [string,string][];
+      const changed: [string,string][]=[];
+      for (const [source,dest] of updates) {
+        const expected=await readFile(source);
+        const installed=await readFile(dest).catch((e:NodeJS.ErrnoException)=>{
+          if(e.code==="ENOENT") return undefined;
+          throw e;
+        });
+        if(!installed?.equals(expected)) changed.push([source,dest]);
+      }
+      if(changed.length) {
+        const state=await status();
+        if(state!=="stopped") throw new Error("disable_runner_and_wait_before_upgrade");
+        const staged: [string,string][]=[];
+        try {
+          for(const [source,dest] of changed) {
+            const temporary=join(options.storage,"runner-upgrade-"+randomUUID());
+            await copyFile(source,temporary,fsConstants.COPYFILE_EXCL);
+            staged.push([temporary,dest]);
+          }
+          // Install dependencies before the entry point; no job can run while stopped.
+          staged.sort((a,b)=>Number(a[1]===worker)-Number(b[1]===worker));
+          for(const [temporary,dest] of staged) await rename(temporary,dest);
+        } finally {
+          for(const [temporary] of staged) await rm(temporary,{force:true});
+        }
       }
     }
     await run("daemon-reload");
