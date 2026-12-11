@@ -182,7 +182,7 @@ test(
         "task_archive",
         "task_list",
         "task_upsert",
-        "terminal_execute",
+        "terminal",
       ]);
     } finally {
       if (child) {

@@ -382,39 +382,25 @@ test(
         expectedList,
       );
       const terminal = basic + " mcp:terminal:shell";
-      assert.deepEqual(await names(terminal), ["device_status", "terminal_execute", "help"]);
+      assert.deepEqual(await names(terminal), ["device_status", "terminal", "help"]);
       assert.deepEqual(await names(terminal, disabledAddress.port), ["device_status", "help"]);
-      assert.equal((await rpc(terminal, "tools/call", {
-        name: "terminal_shell_command", arguments: {cmd: "pwd"},
-      })).result.isError, true);
-      const listed = (await rpc(terminal, "tools/list")).result.tools.find((t: {name: string}) => t.name === "terminal_execute");
-      assert.deepEqual(Object.keys(listed.inputSchema.properties).sort(), ["command", "cwd", "mode", "operation", "projectId"]);
-      assert.deepEqual(listed.inputSchema.required, ["mode"]);
-      assert.equal((await rpc(terminal, "tools/call", {name:"terminal_execute",arguments:{mode:"host",command:"printf fixture"}})).result.content[0].text,"invalid_input");
-      const deniedProject = await rpc(terminal,"tools/call",{name:"terminal_execute",arguments:{mode:"project",projectId:"00000000-0000-0000-0000-000000000000",command:"printf fixture"}});
-      assert.equal(deniedProject.result.content[0].text,"project_read_scope_required");
-      const noClient = await rpc(terminal, "tools/call", {name:"terminal_execute",arguments:{mode:"isolated",command:"printf fixture"}});
-      assert.equal(noClient.result.content[0].text,"terminal_client_not_ready");
-      const legacy = post("/jobs/next",alice);
-      const nextTerminal = fetch(origin+"/jobs/next",{method:"POST",headers:{authorization:"Bearer "+alice,"x-hooshix-job-lane":"terminal-v2"}});
-      await new Promise(resolve=>setTimeout(resolve,30));
+      const listed = (await rpc(terminal, "tools/list")).result.tools.find((t: {name: string}) => t.name === "terminal");
+      assert.deepEqual(Object.keys(listed.inputSchema.properties).sort(), ["command", "cwd", "timeout_ms"]);
+      assert.deepEqual(listed.inputSchema.required, ["command"]);
       const pendingTerminal = rpc(terminal, "tools/call", {
-        name: "terminal_execute", arguments: {mode: "isolated", command: "printf fixture"},
+        name: "terminal", arguments: { command: "printf fixture", cwd: root },
       });
-      const {job: terminalJob} = await (await nextTerminal).json();
-      assert.equal(terminalJob.operation.name, "terminal_reviewed_v2");
-      assert.deepEqual(terminalJob.operation.input.request, {mode:"isolated",command:"printf fixture"});
-      let approvals = 0;
-      const declined = await handlers.executeDeviceJob(terminalJob, {
-        workFolder:undefined, terminalEnabled:true, canWrite:()=>true,log(){}, async approveTerminal(task) {
-          assert.match(task,/Temporary isolated/); assert.match(task,/printf fixture/); approvals++; return false;
-        },
+      const { job: terminalJob } = await (await post("/jobs/next", alice)).json();
+      assert.equal(terminalJob.operation.name, "terminal_run");
+      assert.deepEqual(terminalJob.operation.input, { command: "printf fixture", cwd: root, timeout_ms: 600_000 });
+      const terminalRun = await handlers.executeDeviceJob(terminalJob, {
+        workFolder: root, canWrite: () => true, log() {},
       });
-      assert.equal(approvals, 1);
-      assert.deepEqual(declined?.result, {error:"approval_denied"});
-      assert.equal((await post("/jobs/result",alice,{id:terminalJob.id,...declined!.result})).status,200);
-      assert.equal((await pendingTerminal).result.content[0].text,"approval_denied");
-      assert.equal((await (await legacy).json()).job,null);
+      assert.ok(terminalRun && "stdout" in terminalRun.result);
+      assert.equal(terminalRun.result.stdout, "fixture");
+      assert.equal(terminalRun.result.exitCode, 0);
+      assert.equal((await post("/jobs/result", alice, { id: terminalJob.id, ...terminalRun.result })).status, 200);
+      assert.equal((await pendingTerminal).result.structuredContent.stdout, "fixture");
       const transfer = (args: object) =>
         rpc(write, "tools/call", {
           name: "write_file_transfer",

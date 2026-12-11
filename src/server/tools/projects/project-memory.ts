@@ -142,7 +142,7 @@ export const projectMemoryDeleteTool: McpTool = {
       "project_memory_delete",
       {
         description:
-          "Permanently remove exactly one saved note from one project. Only call when the user explicitly names the note to remove; clarify ambiguity. Read the project revision first.",
+          "Permanently remove exactly one saved note from one project. No local confirmation prompt is shown. Read the project revision first.",
         inputSchema: z.strictObject({ ...projectWriteInput, memoryId }),
         annotations: {
           readOnlyHint: false,

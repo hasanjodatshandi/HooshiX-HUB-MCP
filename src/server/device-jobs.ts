@@ -16,10 +16,9 @@ export type DeviceOperation<Result extends DeviceJobResult = DeviceJobResult> =
 type Job = { id: string; operation: Pick<DeviceOperation, "name" | "input"> };
 type DeviceUnavailable = { error: "device_unavailable" };
 const unavailable: DeviceUnavailable = { error: "device_unavailable" };
-const terminalOperation = "terminal_reviewed_v2";
 const patchOperation = "project_apply_patch";
-type DeviceJobLane = boolean | "patch" | "path";
-const jobLane = (name:string): DeviceJobLane => name === projectPathJobName ? "path" : name === patchOperation ? "patch" : name === terminalOperation;
+type DeviceJobLane = false | "patch" | "path";
+const jobLane = (name:string): DeviceJobLane => name === projectPathJobName ? "path" : name === patchOperation ? "patch" : false;
 const hour = 60 * 60 * 1_000;
 const backgroundJobTimeout = 24 * hour;
 type BackgroundState =
@@ -44,10 +43,10 @@ export function createDeviceJobs(
   capacity = deviceJobCapacity(),
 ) {
   const background = new Map<string, BackgroundJob>();
-  const terminalSeen = new Map<string, number>();
-  const laneKey = (key: string, lane: DeviceJobLane) => lane === "path" ? key + ":path-v1" : lane === "patch" ? key + ":patch-v1" : lane ? key + ":terminal-v2" : key;
+  const laneSeen = new Map<string, number>();
+  const laneKey = (key: string, lane: DeviceJobLane) => lane === "path" ? key + ":path-v1" : lane === "patch" ? key + ":patch-v1" : key;
   function prune() {
-    for (const [key, expires] of terminalSeen) if (expires <= now()) terminalSeen.delete(key);
+    for (const [key, expires] of laneSeen) if (expires <= now()) laneSeen.delete(key);
     for (const [id, entry] of background)
       if (entry.expiresAt <= now()) background.delete(id);
     try {
@@ -266,16 +265,15 @@ export function createDeviceJobs(
      * Delivers the next unsent job for this device without waiting for earlier jobs to finish.
      * If none is available, waits up to 12 seconds for a new job, or until the request is aborted.
      */
-    terminalReady(key: string) { return (terminalSeen.get(laneKey(key,true)) ?? 0) > now(); },
-    pathReady(key: string) { return (terminalSeen.get(laneKey(key, "path")) ?? 0) > now(); },
-    patchReady(key:string) { return (terminalSeen.get(laneKey(key,"patch")) ?? 0) > now(); },
-    next(key: string, signal: AbortSignal, terminal: DeviceJobLane = false): Promise<Job | undefined> {
-      const lane = laneKey(key, terminal);
-      if (terminal && !signal.aborted && (terminalSeen.has(lane) || terminalSeen.size < capacity)) terminalSeen.set(lane, now() + 35_000);
-      if (signal.aborted || waiters.has(lane) || waiters.size >= capacity)
+    pathReady(key: string) { return (laneSeen.get(laneKey(key, "path")) ?? 0) > now(); },
+    patchReady(key:string) { return (laneSeen.get(laneKey(key,"patch")) ?? 0) > now(); },
+    next(key: string, signal: AbortSignal, lane: DeviceJobLane = false): Promise<Job | undefined> {
+      const laneKeyValue = laneKey(key, lane);
+      if (lane && !signal.aborted && (laneSeen.has(laneKeyValue) || laneSeen.size < capacity)) laneSeen.set(laneKeyValue, now() + 35_000);
+      if (signal.aborted || waiters.has(laneKeyValue) || waiters.size >= capacity)
         return Promise.resolve(undefined);
       const pending = [...(jobs.get(key)?.values() ?? [])].find(
-        (item) => !item.sent && jobLane(item.job.operation.name) === terminal,
+        (item) => !item.sent && jobLane(item.job.operation.name) === lane,
       );
       if (pending) {
         pending.sent = true;
@@ -285,12 +283,12 @@ export function createDeviceJobs(
         const finish = (job?: Job) => {
           clearTimeout(timer);
           signal.removeEventListener("abort", cancel);
-          waiters.delete(lane);
+          waiters.delete(laneKeyValue);
           resolve(job);
         };
         const cancel = () => finish();
         const timer = setTimeout(cancel, 12_000);
-        waiters.set(lane, finish);
+        waiters.set(laneKeyValue, finish);
         signal.addEventListener("abort", cancel, { once: true });
       });
     },
@@ -313,7 +311,7 @@ export function createDeviceJobs(
       for (const perDevice of jobs.values())
         for (const pending of perDevice.values()) pending.cancel();
       background.clear();
-      terminalSeen.clear();
+      laneSeen.clear();
       store?.close();
     },
     /**
@@ -322,12 +320,12 @@ export function createDeviceJobs(
      */
     cancel(key: string) {
       waiters.get(key)?.();
-      waiters.get(laneKey(key, true))?.();
       waiters.get(laneKey(key, "patch"))?.();
       waiters.get(laneKey(key, "path"))?.();
-      terminalSeen.delete(laneKey(key,true));
-      terminalSeen.delete(laneKey(key,"patch"));
-      terminalSeen.delete(laneKey(key,"path"));
+      waiters.get(laneKey(key,"patch"))?.();
+      waiters.get(laneKey(key,"path"))?.();
+      laneSeen.delete(laneKey(key,"patch"));
+      laneSeen.delete(laneKey(key,"path"));
       for (const pending of jobs.get(key)?.values() ?? []) pending.cancel();
     },
   };

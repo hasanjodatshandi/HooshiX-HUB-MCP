@@ -42,7 +42,7 @@ export const projectPatchTools: McpTool = {
     }, async ({ projectId, paths, at, text }) =>
       response(await preview(subject, projectId, paths.map(path => ({ type: "append", path, at, text })))));
     server.registerTool("project_apply_patch", {
-      description: "Apply only the exact preview to the approved Execute folder, with explicit device confirmation. Not atomic across files. Reuse the same requestId for an uncertain reply; do not generate a new preview to retry without inspecting files.",
+      description: "Apply only the exact preview to the approved Execute folder without a local confirmation prompt. Not atomic across files. Reuse the same requestId for an uncertain reply; do not generate a new preview to retry without inspecting files.",
       inputSchema: z.strictObject({ projectId, previewId: z.uuid(), requestId: z.string().min(1).max(120) }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true }, _meta,
     }, async ({ projectId, previewId, requestId }) => response(await apply(subject, projectId, previewId, requestId)));

@@ -120,7 +120,8 @@ export function openDeviceJobStore(path: string, now = Date.now) {
     },
     finish(id: string, result: DeviceJobResult, background: boolean) {
       const encoded = background ? JSON.stringify(result) : null;
-      if (encoded !== null && Buffer.byteLength(encoded) > 200_000)
+      // A terminal command result can be up to 10 MiB of text plus JSON overhead.
+      if (encoded !== null && Buffer.byteLength(encoded) > 32 * 1024 * 1024)
         return false;
       return (
         Number(

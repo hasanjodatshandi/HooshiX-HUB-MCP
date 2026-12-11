@@ -194,10 +194,10 @@ async function handleJob(
     const close = () => controller.abort();
     res.once("close", close);
     try {
-      const terminal = req.url === "/jobs/patch-next"
+      const lane = req.url === "/jobs/patch-next"
         ? req.headers["x-hooshix-job-lane"] === "path-v1" ? "path" : "patch"
-        : req.headers["x-hooshix-job-lane"] === "terminal-v2";
-      const job = await jobs.next(key, controller.signal, terminal);
+        : false;
+      const job = await jobs.next(key, controller.signal, lane);
       if (res.destroyed) return;
       if (!allowed()) return reply(401, { error: "unauthorized" });
       return reply(200, { job: job ?? null });
@@ -211,9 +211,11 @@ async function handleJob(
   try {
     const chunks: Buffer[] = [];
     let size = 0;
+    // Terminal and background command results can carry up to 10 MiB of text.
+    const maxResultBytes = 32 * 1024 * 1024;
     for await (const chunk of req) {
       size += chunk.length;
-      if (size > 6 * 32_768 + 512) throw new Error("Result too large");
+      if (size > maxResultBytes) throw new Error("Result too large");
       chunks.push(chunk);
     }
     data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
