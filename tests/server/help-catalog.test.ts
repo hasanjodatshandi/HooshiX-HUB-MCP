@@ -56,7 +56,7 @@ test("Help covers every tool in a full live-style HooshiX catalog", async (t) =>
   const help = async (args: object) => (await rpc("tools/call", { name: "help", arguments: args })).structuredContent;
   const { tools: listed } = await rpc("tools/list");
   const catalog = (await help({})).tools;
-  assert.equal(listed.length, 46);
+  assert.equal(listed.length, 45);
   assert.deepEqual(catalog.map((tool: {name: string}) => tool.name), listed.map((tool: {name: string}) => tool.name));
   const result = new Map<string, { description: string; approval: string; notes: string; examples: unknown[] }>();
   for (const { name } of listed) {
@@ -69,12 +69,8 @@ test("Help covers every tool in a full live-style HooshiX catalog", async (t) =>
     assert.ok(tool.examples?.length, name);
     result.set(name, tool);
   }
-  const build = result.get("start_project_build_test")!;
-  assert.match(build.description, /Linux or Windows/);
-  assert.match(build.notes, /ordinary user/);
-  assert.match(build.approval, /Prior local approval/);
-  assert.match(result.get("project_apply_patch")!.approval, /Local VS Code confirmation/);
-  assert.match(result.get("project_write_file")!.approval, /skip the prompt/);
-  assert.match(result.get("terminal_execute")!.notes, /separate from direct Runner builds/);
+  assert.match(result.get("project_apply_patch")!.approval, /No local confirmation prompt/);
+  assert.match(result.get("project_write_file")!.approval, /No local confirmation prompt/);
+  assert.match(result.get("terminal")!.notes, /no allow-list and no sandbox/);
   assert.deepEqual(result.get("background_job_result")!.examples.length, 1);
 });

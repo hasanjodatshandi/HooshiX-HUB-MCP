@@ -209,19 +209,15 @@ const guides: Record<string, Guide> = {
   },
   project_delete_directory: {
     examples: [{ projectId, path: "notes/empty" }, { projectId, path: "notes/drafts", recursive: true }],
-    notes: "Default removes an empty folder only. Set recursive=true to permanently delete the named folder and its files and subfolders after local confirmation. Links, mount points, and special files are refused; an interrupted deletion may be partial. It never uses Trash.",
+    notes: "Default removes an empty folder only. Set recursive=true to permanently delete the named folder and its files and subfolders. Links, mount points, and special files are refused; an interrupted deletion may be partial. It never uses Trash.",
   },
-  terminal_execute: {
+  terminal: {
     examples: [
-      { mode: "isolated", command: "pwd" },
-      { mode: "project", projectId, command: "pwd" },
-      { mode: "host", operation: "gpu_status" },
+      { command: "pwd" },
+      { command: "git status --short", cwd: "src" },
+      { command: "sudo systemctl restart nginx" },
     ],
-    notes: "Linux only. Project mode views approved original files read-only, with temporary output. Host mode is limited to GPU status or the Ollama model list. This tool is separate from direct Runner builds and does not allow sudo.",
-  },
-  start_project_build_test: {
-    examples: [{ projectId, requestId: "build-example" }],
-    notes: "Approve background build/test when linking the exact Execute folder in VS Code. The paired Runner can then run the project's npm build and test scripts while VS Code is closed. Current direct approvals run in the actual project folder as the ordinary user; older isolated Linux approvals remain isolated. Approve only trusted projects. Approve again if the manifest changes. Read background_job_result using the returned jobId.",
+    notes: "Runs the exact command through the device shell on Linux, macOS, or Windows with no allow-list and no sandbox. Returns stdout, stderr, exitCode, timedOut, and truncated. When the command uses sudo, VS Code asks the user for the password; cancelling the prompt cancels the command.",
   },
   background_job_list: {
     examples: [{ limit: 10 }, { limit: 10, beforeJobId: taskId }],
@@ -260,8 +256,12 @@ const guides: Record<string, Guide> = {
       "Pass the genuine ChatGPT attachment object, not an invented file ID or URL.",
   },
   start_background_job: {
-    examples: [{ operation: "validate_sample_data", input: { requestId: "sample-validation" } }],
-    notes: "For the paired Runner, queue only the bundled sample-data validation. It does not build the project or run a command. Save the returned jobId and use it to check the result.",
+    examples: [
+      { command: "npm run build", cwd: "project", timeout_ms: 600000 },
+      { command: "sudo systemctl restart nginx" },
+      { operation: "validate_sample_data", input: { requestId: "sample-validation" } },
+    ],
+    notes: "Queues any shell command on the connected device and returns a jobId without waiting. It uses the same terminal handler as the terminal tool, including the VS Code sudo password prompt. Read the output with background_job_result. The legacy bundled sample operation is still accepted.",
   },
   background_job_result: {
     examples: [{ jobId: taskId }, {}],
@@ -275,30 +275,22 @@ const guides: Record<string, Guide> = {
 };
 
 
-const fileMutationsWithOptionalPrompt = new Set([
+const noLocalPrompt = new Set([
   "project_write_file", "project_edit_file", "project_delete_file",
-]);
-const exactLocalApproval = new Set([
-  "terminal_execute", "project_apply_patch", "project_create_directory",
+  "terminal", "project_apply_patch", "project_create_directory",
   "project_copy_file", "project_move_file", "project_rename_file",
   "project_move_directory", "project_delete_directory",
-]);
-const genericFileMutations = new Set([
   "write_file", "edit_file", "delete_file", "write_file_transfer", "write_uploaded_file",
 ]);
 
 function approvalFor(name: string) {
-  if (name === "start_project_build_test")
-    return "Prior local approval for this exact Execute project in VS Code; there is no new prompt per queued build.";
+  if (noLocalPrompt.has(name))
+    return "No local confirmation prompt. Account scopes, the project Execute grant, request expiry, and path rules still apply.";
   if (name === "project_delete")
-    return "Ask the user to confirm this exact archived project and its permanent deletion in chat; the exact title is required, not a local prompt.";
+    return "No chat confirmation is enforced; the archived project, exact revision, and stored title still must match.";
   if (name === "project_memory_delete")
-    return "Only act on an explicit request naming the exact note. No local confirmation prompt.";
-  if (fileMutationsWithOptionalPrompt.has(name))
-    return "Normally prompts in VS Code. A hub setting can skip the prompt, not the current approved Execute scope.";
-  if (exactLocalApproval.has(name)) return "Local VS Code confirmation for the specific action.";
-  if (genericFileMutations.has(name)) return "Follows the configured local device file policy.";
-  if (name === "start_background_job") return "Runner operations require prior device enrollment; no per-job editor prompt for bundled validation.";
+    return "No local confirmation prompt; only the named note in the owned project is removed.";
+  if (name === "start_background_job") return "No confirmation prompt. A sudo command asks for the password in VS Code when it runs.";
   return "No separate prompt. Account permissions and any project access requirements still apply.";
 }
 

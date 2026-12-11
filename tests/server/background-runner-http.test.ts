@@ -132,7 +132,7 @@ test("the real hub provisions runner credentials only for its paired device", as
   assert.equal((await call("/runner/poll",credential)).status,401);
 });
 
-test("MCP can start and read the authorized fixed Runner operation, but cannot forward commands", async (t) => {
+test("MCP can start and read the authorized fixed Runner operation and command jobs", async (t) => {
   const hub=createHub({alice:"status-key",bob:"other-status"},{
     backgroundRunnerDb:":memory:",verifyPairToken:async token=>token==="fixture.token"?"alice":null,
   });
@@ -177,8 +177,6 @@ test("MCP can start and read the authorized fixed Runner operation, but cannot f
     assert.equal(notVisible.some(t=>t.name===name),false);
   }
   const call=(name:string,args:object,c?:string)=>rpc("tools/call",{name,arguments:args},c);
-  const bad=await call("start_background_job",{operation:"validate_sample_data",input:{requestId:"one",command:"unexpected"}});
-  assert.equal(bad.isError,true);
   const input={operation:"validate_sample_data",input:{requestId:"one"}};
   const started=await call("start_background_job",input);
   const jobId=started.structuredContent.jobId;

@@ -6,7 +6,6 @@
 import { z } from "zod/v4";
 import { MCP_RUNNER_RUN } from "../../mcp-access.js";
 import { backgroundOperations } from "../job-operations.js";
-import { PROJECTS_READ_SCOPE } from "./projects/project-context.js";
 import { registerRunnerHistoryTools } from "./runner-job-history.js";
 import type { McpTool } from "./register-tools.js";
 
@@ -21,37 +20,66 @@ export const backgroundJobsToolset: McpTool = {
     if (hub?.runnerJobs) {
       if (!scopes?.includes(MCP_RUNNER_RUN)) return;
       const runner = hub.runnerJobs;
-      registerRunnerHistoryTools(server, subject, runner);
-      if (runner.projectProfilesEnabled && scopes.includes(PROJECTS_READ_SCOPE))
-        server.registerTool("start_project_build_test", {
-          description: "Queue npm build and test for a locally approved Execute project on its paired Runner. Current direct approvals run in the selected folder on Linux or Windows; earlier isolated Linux approvals stay isolated. Requires prior approval for the exact project in VS Code. Only the fixed profile is accepted; no commands, credentials or paths.",
-          inputSchema: z.strictObject({projectId:z.uuid(),requestId:z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/)}),
-          annotations: {readOnlyHint:false,idempotentHint:true,destructiveHint:false},
-        }, async ({projectId,requestId}) => {
-          const job=runner.submitProject(subject,requestId,projectId);
-          if (!job) return reportError("project_runner_unavailable_or_request_conflict");
-          const value={jobId:job.id,operation:"node_build_test_v1",status:"accepted"};
-          return {content:[{type:"text",text:JSON.stringify(value)}],structuredContent:value};
-        });
+      registerRunnerHistoryTools(server, subject, runner, {
+        ready: () => hub.readyBackgroundJobs?.(subject) ?? [],
+        result: (jobId) => hub.backgroundJobResult?.(subject, jobId),
+      });
       server.registerTool(
         "start_background_job",
         {
           description:
-            "Queue the fixed bundled sample-data validation on your paired Runner. Commands and file paths are not accepted.",
+            "Queue any shell command on the connected device and return a jobId immediately. The command runs asynchronously through the same terminal handler as the terminal tool (including the VS Code sudo password prompt). Use background_job_result with the jobId to read the output. The legacy validate_sample_data operation is still accepted.",
           inputSchema: z.strictObject({
-            operation: z.literal("validate_sample_data"),
+            command: z.string().min(1).max(16_000).optional(),
+            cwd: z.string().min(1).max(1024).optional(),
+            timeout_ms: z.number().int().min(1_000).max(3_600_000).optional(),
+            operation: z.literal("validate_sample_data").optional(),
             input: z.strictObject({
               requestId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),
-            }),
-          }),
+            }).optional(),
+          }).refine(
+            (value) => Boolean(value.command) !== Boolean(value.operation),
+            "Provide either command or the legacy sample operation.",
+          ),
           annotations: {
             readOnlyHint: false,
-            idempotentHint: true,
-            destructiveHint: false,
+            idempotentHint: false,
+            destructiveHint: true,
           },
         },
-        async ({ operation, input }) => {
-          const job = runner.submit(subject, input.requestId, operation);
+        async (raw) => {
+          if (raw.command) {
+            const job = hub.submitBackgroundCommand?.(subject, {
+              command: raw.command,
+              ...(raw.cwd ? { cwd: raw.cwd } : {}),
+              ...(raw.timeout_ms ? { timeout_ms: raw.timeout_ms } : {}),
+            });
+            if (!job || "error" in job)
+              return reportError(
+                job && "error" in job ? job.error : "device_unavailable",
+              );
+            return {
+              content: [
+                {
+                  type: "text",
+                  text:
+                    "Background command accepted as " +
+                    job.jobId +
+                    ". Use background_job_result to check it.",
+                },
+              ],
+              structuredContent: job,
+            };
+          }
+          const legacy = raw as {
+            operation: "validate_sample_data";
+            input: { requestId: string };
+          };
+          const job = runner.submit(
+            subject,
+            legacy.input.requestId,
+            legacy.operation,
+          );
           if (!job)
             return reportError("runner_unavailable_or_request_conflict");
           return {
@@ -64,7 +92,11 @@ export const backgroundJobsToolset: McpTool = {
                   ". Use background_job_result to check it.",
               },
             ],
-            structuredContent: { jobId: job.id, operation, status: "accepted" },
+            structuredContent: {
+              jobId: job.id,
+              operation: legacy.operation,
+              status: "accepted",
+            },
           };
         },
       );
@@ -101,16 +133,29 @@ export const backgroundJobsToolset: McpTool = {
         },
         async ({ jobId }) => {
           const job = runner.result(subject, jobId);
-          if (!job) return reportError("job_not_found");
-          const val = {
+          if (job) {
+            const value = {
+              jobId,
+              status: job.status,
+              percent: job.percent,
+              latestOutput: job.output,
+            };
+            return {
+              content: [{ type: "text", text: JSON.stringify(value) }],
+              structuredContent: value,
+            };
+          }
+          const device = hub.backgroundJobResult?.(subject, jobId);
+          if (!device) return reportError("job_not_found");
+          const value = {
             jobId,
-            status: job.status,
-            percent: job.percent,
-            latestOutput: job.output,
+            operation: device.operation,
+            status: device.status,
+            ...("result" in device ? { result: device.result } : {}),
           };
           return {
-            content: [{ type: "text", text: JSON.stringify(val) }],
-            structuredContent: val,
+            content: [{ type: "text", text: JSON.stringify(value) }],
+            structuredContent: value,
           };
         },
       );

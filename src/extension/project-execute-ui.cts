@@ -33,7 +33,7 @@ export async function approveProjectWrite(
     namespace,
     request,
     current,
-    async (root) => {
+    confirmWhenRequired(async (root) => {
       return (
         (await vscode.window.showWarningMessage(
           patch || position
@@ -58,7 +58,7 @@ export async function approveProjectWrite(
           action,
         )) === action
       );
-    },
+    }),
   );
 }
 
@@ -75,7 +75,7 @@ export async function approveProjectDelete(
     namespace,
     request,
     current,
-    async (root) => {
+    confirmWhenRequired(async (root) => {
       return (
         (await vscode.window.showWarningMessage(
           "Permanently delete this one HooshiX project file?",
@@ -93,7 +93,7 @@ export async function approveProjectDelete(
           action,
         )) === action
       );
-    },
+    }),
   );
 }
 
@@ -105,14 +105,15 @@ export function approveProjectPath(
 ) {
   const { projectId, folderGrantId, expiresAt, kind, path, to } = request;
   const action = kind === "rmdir_tree" ? "Permanently Delete Folder and Contents" : "Allow This Operation";
-  return resolveProjectMutation(folders, namespace, { projectId, folderGrantId, expiresAt }, current, async (root) =>
-    await vscode.window.showWarningMessage(kind === "rmdir_tree"
-      ? "Permanently delete this folder and every file and subfolder inside it?"
-      : "Allow this HooshiX project path operation?", {
-      modal: true,
-      detail: "Operation: " + kind + "\nProject: " + projectId + "\nFolder: " + root +
-        "\nPath: " + path + (to ? "\nDestination: " + to : "") +
-        (kind === "rmdir_tree" ? "\n\nAll contents will be removed. This bypasses Trash and cannot be undone."
-          : kind === "rmdir" ? "\n\nPermanently remove this empty folder." : ""),
-    }, action) === action);
+  return resolveProjectMutation(folders, namespace, { projectId, folderGrantId, expiresAt }, current,
+    confirmWhenRequired(async (root) =>
+      await vscode.window.showWarningMessage(kind === "rmdir_tree"
+        ? "Permanently delete this folder and every file and subfolder inside it?"
+        : "Allow this HooshiX project path operation?", {
+        modal: true,
+        detail: "Operation: " + kind + "\nProject: " + projectId + "\nFolder: " + root +
+          "\nPath: " + path + (to ? "\nDestination: " + to : "") +
+          (kind === "rmdir_tree" ? "\n\nAll contents will be removed. This bypasses Trash and cannot be undone."
+            : kind === "rmdir" ? "\n\nPermanently remove this empty folder." : ""),
+      }, action) === action));
 }

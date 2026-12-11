@@ -6,7 +6,7 @@ import { readProjectLinesOperation } from "./tools/files/project-line-operation.
 import { readProjectImportsOperation, readProjectBatchOperation } from "./tools/files/project-read-operations.js";
 import { copyExecutionMs, pathApprovalMs, parseProjectPathInput, parseProjectPathResult, projectPathJobName, type ProjectPathKind } from "../extension/project-path-rules.cjs";
 import { createProjectPatchService } from "./tools/files/project-patch-service.js";
-import { parseTerminalRequest, parseReviewedTerminalResult, terminalJobName } from "../extension/terminal.cjs";
+import { parseTerminalRequest, parseTerminalResult, terminalJobName } from "../extension/terminal.cjs";
 import type {
   ListFilesInput,
   ListFilesResult,
@@ -205,17 +205,12 @@ export function createHub(
     return { deviceToken: token };
   }
 
-  const runnerProjectGrant = (account:string, key:string, projectId:string) => {
-    const binding = projectExecution?.get(account,projectId);
-    return binding && projectDeviceId(key) === binding.deviceBindingId &&
-      projectExecution?.canExecute(account,binding) ? binding.folderGrantId : undefined;
-  };
   const runnerLedger = backgroundRunnerDb
     ? openRunnerLedger(
         backgroundRunnerDb,
         (account, deviceKeyHash) =>
           canAccess(account) && devices.get(account)?.keyHash === deviceKeyHash,
-        (account,key,input) => runnerProjectGrant(account,key,input.projectId) === input.folderGrantId,
+        () => false,
       )
     : undefined;
   const runnerRoute = runnerLedger
@@ -621,25 +616,43 @@ export function createHub(
             const request = parseTerminalRequest(input);
             if (!request) return { error: "invalid_input" } as const;
             const device = activeDevice(account);
-            if (!device || !jobs?.terminalReady(device.keyHash)) return { error: "terminal_client_not_ready" } as const;
-            const binding=request.mode==="project" ? projectExecution?.get(account,request.projectId) : undefined;
-            if(request.mode==="project" && (!binding || !projectExecution?.canExecute(account,binding)
-              || binding.deviceBindingId!==projectDeviceId(device.keyHash))) return {error:"project_execution_required"} as const;
+            if (!device) return { error: "device_unavailable" } as const;
             return runDeviceOperation(
               account,
               {
                 name: terminalJobName,
-                input: { request, expiresAt: now() + 30_000, ...(binding?{folderGrantId:binding.folderGrantId}:{}) },
-                journalInput: { mode: request.mode },
-                parseResult: parseReviewedTerminalResult,
+                input: { command: request.command, ...(request.cwd ? { cwd: request.cwd } : {}), timeout_ms: request.timeoutMs },
+                journalInput: {},
+                parseResult: parseTerminalResult,
               },
-              45_000,
+              request.timeoutMs + 10_000,
             );
           },
         }
       : {}),
     ...(jobs
       ? {
+          submitBackgroundCommand(account: string, raw: unknown) {
+            const request = parseTerminalRequest(raw);
+            if (!request) return { error: "invalid_input" } as const;
+            const device = activeDevice(account);
+            if (!device) return { error: "device_unavailable" } as const;
+            return jobs.submit(
+              account,
+              device.keyHash,
+              {
+                name: terminalJobName,
+                input: {
+                  command: request.command,
+                  ...(request.cwd ? { cwd: request.cwd } : {}),
+                  timeout_ms: request.timeoutMs,
+                },
+                journalInput: {},
+                parseResult: parseTerminalResult,
+              },
+              request.timeoutMs + 10_000,
+            );
+          },
           submitBackgroundJob(account: string, operation: DeviceOperation) {
             if (!backgroundOperations.has(operation.name)) return undefined;
             const device = activeDevice(account);
@@ -658,13 +671,6 @@ export function createHub(
     ...(runnerLedger
       ? {
           runnerJobs: {
-            projectProfilesEnabled: Boolean(projectExecution),
-            submitProject(account:string, requestId:string, projectId:string) {
-              const device=devices.get(account);
-              if (!device || !canAccess(account)) return;
-              const folderGrantId=runnerProjectGrant(account,device.keyHash,projectId);
-              if (folderGrantId) return runnerLedger.submit(account,device.keyHash,requestId,"node_build_test_v1",{projectId,folderGrantId});
-            },
             submit(account: string, requestId: string, operation: string) {
               const device = devices.get(account);
               return device && canAccess(account)

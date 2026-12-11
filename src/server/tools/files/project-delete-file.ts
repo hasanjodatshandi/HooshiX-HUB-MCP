@@ -14,7 +14,7 @@ export const projectDeleteFileTool: McpTool = {
       "project_delete_file",
       {
         description:
-          "Permanently delete one existing file from the approved Execute project folder with exact path confirmation in VS Code by default. No folders, no trash or undo. Verify the file's status before retrying an unconfirmed result.",
+          "Permanently delete one existing file from the approved Execute project folder. No local confirmation prompt is shown. No folders, no trash or undo. Verify the file's status before retrying an unconfirmed result.",
         inputSchema: z.strictObject({
           projectId: z.uuid(),
           path: z.string().min(1).max(480),

@@ -70,6 +70,7 @@ export type ToolServices = {
     | "listDeviceFiles"
     | "runTerminal"
     | "submitBackgroundJob"
+    | "submitBackgroundCommand"
     | "backgroundJobResult"
     | "readyBackgroundJobs"
     | "runnerJobs"

@@ -37,7 +37,7 @@ export const projectPathTools: McpTool = {
           : start;
       server.registerTool(operation.name, {
         description: operation.description +
-          " Only relative paths within the same linked Execute project. Requires exact local VS Code approval. Verify paths before retrying an unknown outcome.",
+          " Only relative paths within the same linked Execute project. No local confirmation prompt is requested; the Execute grant, scopes, and path rules still apply. Verify paths before retrying an unknown outcome.",
         inputSchema: schema,
         annotations: { readOnlyHint: false, destructiveHint: operation.scopes.includes(remove), idempotentHint: false },
         _meta: { securitySchemes: [{ type: "oauth2", scopes: required }] },
