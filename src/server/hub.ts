@@ -4,7 +4,7 @@ import { LARGE_FILE_IO_TIMEOUT_MS } from "../extension/write-file-rules.cjs";
 import { readFileOperation } from "./tools/files/file-device-operation.js";
 import { readProjectLinesOperation } from "./tools/files/project-line-operation.js";
 import { readProjectImportsOperation, readProjectBatchOperation } from "./tools/files/project-read-operations.js";
-import { parseProjectPathInput, parseProjectPathResult, projectPathJobName, type ProjectPathKind } from "../extension/project-path-rules.cjs";
+import { copyExecutionMs, pathApprovalMs, parseProjectPathInput, parseProjectPathResult, projectPathJobName, type ProjectPathKind } from "../extension/project-path-rules.cjs";
 import { createProjectPatchService } from "./tools/files/project-patch-service.js";
 import { parseTerminalRequest, parseReviewedTerminalResult, terminalJobName } from "../extension/terminal.cjs";
 import type {
@@ -288,15 +288,29 @@ export function createHub(
     ...projectPatchService,
     ...(projectExecution ? {
       projectPathEnabled(kind: ProjectPathKind) {
-        if (kind === "rmdir") return enableFileDeletes;
+        if (kind === "rmdir" || kind === "rmdir_tree") return enableFileDeletes;
         if (kind === "mkdir") return enableFileWrites;
         if (kind === "copy_file") return enableFileReads && enableFileWrites;
         return enableFileWrites && enableFileDeletes;
       },
       async runProjectPathOperation(account: string, projectId: string, raw: unknown) {
+        // Long-copy receipts are isolated by authenticated account and project.
+        const copyOwner = JSON.stringify(["project-copy", account, projectId]);
+        if (raw && typeof raw === "object" && "jobId" in raw) {
+          const binding = projectExecution.get(account, projectId);
+          if (!enableFileReads || !enableFileWrites || !canAccess(account) ||
+              !binding || !projectExecution.canExecute(account, binding))
+            return { error: "project_execution_required" } as const;
+          if (typeof raw.jobId !== "string") return { error: "invalid_input" } as const;
+          const state = jobs?.result(copyOwner, raw.jobId);
+          if (!state || state.operation !== projectPathJobName) return { error: "job_not_found" } as const;
+          if ("result" in state)
+            return parseProjectPathResult(state.result) ?? { error: "path_outcome_unknown" } as const;
+          return { jobId: raw.jobId, status: state.status };
+        }
         const input = parseProjectPathInput(raw);
         if (!input) return { error: "invalid_input" } as const;
-        const enabled = input.kind === "rmdir" ? enableFileDeletes
+        const enabled = (input.kind === "rmdir" || input.kind === "rmdir_tree") ? enableFileDeletes
           : enableFileWrites && (input.kind === "mkdir" ||
             (input.kind === "copy_file" ? enableFileReads : enableFileDeletes));
         if (!enabled) return { error: "project_execution_required" } as const;
@@ -306,12 +320,18 @@ export function createHub(
         const device = activeDevice(account);
         if (!device || projectDeviceId(device.keyHash) !== binding.deviceBindingId || !jobs?.pathReady(device.keyHash))
           return { error: "device_unavailable" } as const;
-        const result = await runDeviceOperation(account, {
+        const operation = {
           name: projectPathJobName,
-          input: { ...input, projectId, folderGrantId: binding.folderGrantId, expiresAt: now() + 55_000 },
+          input: { ...input, projectId, folderGrantId: binding.folderGrantId, expiresAt: now() + pathApprovalMs },
           journalInput: { projectId },
           parseResult: parseProjectPathResult,
-        }, 60_000);
+        };
+        if (input.kind === "copy_file") {
+          const receipt = jobs.submit(copyOwner, device.keyHash, operation, pathApprovalMs + copyExecutionMs + 15_000);
+          return receipt ? { jobId: receipt.jobId, status: receipt.status }
+            : { error: "device_unavailable" } as const;
+        }
+        const result = await runDeviceOperation(account, operation, 60_000);
         return "error" in result && result.error === "device_unavailable"
           ? { error: "path_outcome_unknown" } as const : result;
       },
@@ -351,7 +371,7 @@ export function createHub(
               return { error: "project_execution_required" } as const;
             return result;
           },
-          async readProjectFiles(account: string, projectId: string, paths: string[], chunkBytes: number) {
+          async readProjectFiles(account: string, projectId: string, paths: string[], chunkBytes: number, readFull = false) {
             const binding = projectExecution.get(account, projectId);
             if (!binding || !projectExecution.canExecute(account, binding))
               return { error: "project_execution_required" } as const;
@@ -359,7 +379,7 @@ export function createHub(
             if (!device || projectDeviceId(device.keyHash) !== binding.deviceBindingId)
               return { error: "device_unavailable" } as const;
             const result = await runDeviceOperation(account, readProjectBatchOperation(
-              { projectId, folderGrantId: binding.folderGrantId }, paths, chunkBytes,
+              { projectId, folderGrantId: binding.folderGrantId }, paths, chunkBytes, readFull,
             ));
             return projectExecution.canExecute(account, binding) ? result : { error: "project_execution_required" } as const;
           },

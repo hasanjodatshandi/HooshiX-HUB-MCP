@@ -2,6 +2,8 @@ import type { DeviceOperation } from "../../device-jobs.js";
 import { readFileOperation, type FileResult } from "./file-device-operation.js";
 import { readProjectLinesOperation, type ProjectLineResult } from "./project-line-operation.js";
 
+import { fullProjectReadBudget, fullProjectReadOperation } from "../../../extension/project-batch-read-rules.cjs";
+
 type MainResult = FileResult | ProjectLineResult;
 type ImportResult = Extract<MainResult, { error: string }> |
   (Exclude<MainResult, { error: string }> & { imports: Row[]; importsTruncated: boolean });
@@ -50,9 +52,9 @@ export function readProjectImportsOperation(
   };
 }
 
-export function readProjectBatchOperation(grant: Grant, paths: string[], chunkBytes: number): DeviceOperation {
+export function readProjectBatchOperation(grant: Grant, paths: string[], chunkBytes: number, readFull = false): DeviceOperation {
   return {
-    name: "project_read_files",
+    name: readFull ? fullProjectReadOperation : "project_read_files",
     input: { ...grant, paths, chunkBytes },
     parseResult(raw) {
       if (!record(raw)) return undefined;
@@ -62,10 +64,21 @@ export function readProjectBatchOperation(grant: Grant, paths: string[], chunkBy
       for (let i = 0; i < paths.length; i++) {
         const path = paths[i], row = raw.files[i];
         if (!path || !record(row) || row.path !== path) return undefined;
+        if (readFull && row.error === "response_limit") {
+          files.push({ path, error: "response_limit" });
+          continue;
+        }
+        if (readFull && typeof row.text === "string" && row.nextOffset === null &&
+            row.error === undefined && Buffer.byteLength(row.text) <= fullProjectReadBudget) {
+          files.push({ path, text: row.text, nextOffset: null });
+          continue;
+        }
         const part = readFileOperation(path, 0, chunkBytes).parseResult(row);
+        if (readFull && (!part || !("error" in part))) return undefined;
         if (!part) return undefined;
         files.push({ path, ...part });
       }
+      if (readFull && Buffer.byteLength(JSON.stringify({ files })) > fullProjectReadBudget) return undefined;
       return { files };
     },
   };

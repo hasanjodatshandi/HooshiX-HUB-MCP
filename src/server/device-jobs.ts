@@ -187,7 +187,7 @@ export function createDeviceJobs(
      * Allows up to 24 hours for a result. The owning account can check the job
      * by ID; a finished result is kept for one hour.
      */
-    submit(account: string, key: string, operation: DeviceOperation) {
+    submit(account: string, key: string, operation: DeviceOperation, timeoutMs = backgroundJobTimeout) {
       prune();
       if (
         background.size >= capacity ||
@@ -200,7 +200,7 @@ export function createDeviceJobs(
         account,
         operation: operation.name,
         state: { status: "queued" },
-        expiresAt: now() + backgroundJobTimeout + hour,
+        expiresAt: now() + timeoutMs + hour,
       };
       background.set(job.id, entry);
       const accepted = enqueue(
@@ -209,7 +209,7 @@ export function createDeviceJobs(
         account,
         true,
         operation,
-        backgroundJobTimeout,
+        timeoutMs,
         (result) => {
           if (store) {
             background.delete(job.id);

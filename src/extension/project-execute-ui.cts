@@ -97,13 +97,16 @@ export function approveProjectPath(
   request: import("./project-path-rules.cjs").ProjectPathRequest,
   current: () => boolean,
 ) {
-  const action = "Allow This Operation";
   const { projectId, folderGrantId, expiresAt, kind, path, to } = request;
+  const action = kind === "rmdir_tree" ? "Permanently Delete Folder and Contents" : "Allow This Operation";
   return resolveProjectMutation(folders, namespace, { projectId, folderGrantId, expiresAt }, current, async (root) =>
-    await vscode.window.showWarningMessage("Allow this HooshiX project path operation?", {
+    await vscode.window.showWarningMessage(kind === "rmdir_tree"
+      ? "Permanently delete this folder and every file and subfolder inside it?"
+      : "Allow this HooshiX project path operation?", {
       modal: true,
       detail: "Operation: " + kind + "\nProject: " + projectId + "\nFolder: " + root +
         "\nPath: " + path + (to ? "\nDestination: " + to : "") +
-        (kind === "rmdir" ? "\n\nPermanently remove this empty folder." : ""),
+        (kind === "rmdir_tree" ? "\n\nAll contents will be removed. This bypasses Trash and cannot be undone."
+          : kind === "rmdir" ? "\n\nPermanently remove this empty folder." : ""),
     }, action) === action);
 }
