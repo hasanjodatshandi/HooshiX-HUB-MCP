@@ -172,6 +172,10 @@ test("MCP can start and read the authorized fixed Runner operation, but cannot f
   assert.ok(visible.some(t=>t.name==="start_background_job"));
   const notVisible=(await rpc("tools/list",{},ordinary)).tools as {name:string}[];
   assert.equal(notVisible.some(t=>t.name==="start_background_job"),false);
+  for (const name of ["background_job_list", "background_job_logs"]) {
+    assert.ok(visible.some(t=>t.name===name));
+    assert.equal(notVisible.some(t=>t.name===name),false);
+  }
   const call=(name:string,args:object,c?:string)=>rpc("tools/call",{name,arguments:args},c);
   const bad=await call("start_background_job",{operation:"validate_sample_data",input:{requestId:"one",command:"unexpected"}});
   assert.equal(bad.isError,true);
@@ -184,6 +188,14 @@ test("MCP can start and read the authorized fixed Runner operation, but cannot f
   assert.equal((await hubCall("/runner/report",runner,{id:jobId,status:"running",seq:1,percent:10,output:"started"})).status,200);
   assert.equal((await hubCall("/runner/report",runner,{id:jobId,status:"complete",seq:2,percent:100,output:"validated"})).status,200);
   assert.equal((await call("background_job_result",{jobId})).structuredContent.status,"complete");
+  assert.deepEqual((await call("background_job_list",{},other)).structuredContent,{jobs:[],nextBeforeJobId:null});
+  assert.equal((await call("background_job_list",{beforeJobId:jobId},other)).isError,true);
+  assert.equal((await call("background_job_logs",{jobId},other)).isError,true);
+  assert.deepEqual((await call("background_job_logs",{jobId,limit:1})).structuredContent,{
+    jobId,latest:{seq:2,status:"complete",percent:100,output:"validated"},
+    reports:[{seq:2,status:"complete",percent:100,output:"validated"}],moreRetainedReports:true,
+  });
+  assert.equal((await call("background_job_logs",{jobId})).structuredContent.reports.length,2);
   const queued=(await call("start_background_job",{...input,input:{requestId:"cancel-queued"}})).structuredContent.jobId;
   assert.equal((await call("cancel_background_job",{jobId:queued},other)).isError,true);
   assert.equal((await call("cancel_background_job",{jobId:queued})).structuredContent.status,"cancelled");
@@ -195,4 +207,9 @@ test("MCP can start and read the authorized fixed Runner operation, but cannot f
   assert.deepEqual(await poll.json(),{jobs:[{id:active,status:"running",operation:"validate_sample_data",cancelRequested:true}]});
   assert.equal((await hubCall("/runner/report",runner,{id:active,status:"cancelled",seq:2,percent:10,output:"cancelled"})).status,200);
   assert.equal((await call("background_job_result",{jobId:active})).structuredContent.status,"cancelled");
+  const first=(await call("background_job_list",{limit:1})).structuredContent;
+  assert.deepEqual(first,{jobs:[{jobId:active,operation:"validate_sample_data",status:"cancelled",percent:10}],nextBeforeJobId:active});
+  const next=(await call("background_job_list",{limit:2,beforeJobId:active})).structuredContent;
+  assert.deepEqual(next.jobs.map((j:{jobId:string})=>j.jobId),[queued,jobId]);
+  assert.equal(next.nextBeforeJobId,null);
 });

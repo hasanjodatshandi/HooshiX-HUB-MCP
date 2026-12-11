@@ -104,6 +104,7 @@ export function projectWorkspaceBindings(
       );
     },
     canExecute(owner: string, binding: ProjectWorkspaceBinding): boolean {
+      if (!ownsProject.get(owner, binding.projectId)) return false;
       return !!db
         .prepare(
           "SELECT 1 FROM project_workspaces WHERE owner=? AND project_id=? AND device_binding_id=? AND folder_grant_id=? AND mode='execute'",

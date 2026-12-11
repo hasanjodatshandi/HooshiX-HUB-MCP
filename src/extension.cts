@@ -714,9 +714,16 @@ export async function activate(context: vscode.ExtensionContext) {
                 " (" +
                 projectId +
                 ")" +
-                "\nFile change prompts follow the hub policy.",
+                "\nFile change prompts follow the hub policy." +
+                (chosenMode.value==="execute" && runner.acceptsProjectBuild
+                  ? process.platform === "win32"
+                    ? "\nOptional: allow this project's npm build and test scripts to run directly on Windows as your user, without a sandbox, for up to 24 hours, even while VS Code is closed. Approve only projects you trust."
+                    : "\nOptional: allow isolated npm build/test for this folder while the editor is closed, for up to 24 hours."
+                  : ""),
             },
             "Link This Folder",
+            ...(chosenMode.value==="execute" && runner.acceptsProjectBuild
+              ? ["Link and Approve Background Build/Test"] : []),
           );
           if (
             !approved ||
@@ -757,7 +764,16 @@ export async function activate(context: vscode.ExtensionContext) {
                 );
               return;
             }
-            if (current())
+            if (approved === "Link and Approve Background Build/Test") {
+              const enabled = await runner.approveProjectBuild(projectId,folderGrantId,root,
+                () => Boolean(current()) && projectFolders.canExecute(namespace,projectId,folderGrantId));
+              if (current()) {
+                const message = enabled ? "HooshiX project linked and background npm build/test approved."
+                  : "Project linked, but background approval could not be saved. Enable Background Runner before approving again.";
+                if (enabled) void vscode.window.showInformationMessage(message);
+                else void vscode.window.showWarningMessage(message);
+              }
+            } else if (current())
               void vscode.window.showInformationMessage(
                 "HooshiX project folder linked.",
               );
