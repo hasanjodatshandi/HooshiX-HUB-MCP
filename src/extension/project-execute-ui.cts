@@ -1,4 +1,5 @@
 import vscode = require("vscode");
+import { localApprovalRequired } from "./approval-policy.cjs";
 import { resolveProjectMutation } from "./project-mutation-approval.cjs";
 import type { ProjectDeleteRequest } from "./project-delete-job.cjs";
 import type { createLocalProjectFolders } from "./project-folders.cjs";
@@ -6,6 +7,11 @@ import type {
   ProjectWritePermission,
   ProjectWriteRequest,
 } from "./project-file-job.cjs";
+
+// Keep the prompt code for the opt-in policy, but default to no local dialog.
+function confirmWhenRequired(prompt: (root: string) => Promise<boolean>) {
+  return localApprovalRequired() ? prompt : async () => true;
+}
 
 export async function approveProjectWrite(
   folders: ReturnType<typeof createLocalProjectFolders>,

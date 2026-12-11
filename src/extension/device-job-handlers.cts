@@ -29,7 +29,7 @@ import { projectDiscoveryDeviceJob } from "./project-discovery.cjs";
 import { projectPatchPreviewJob, projectPatchApplyJob } from "./project-patch-jobs.cjs";
 import { projectPathDeviceJob } from "./project-path-jobs.cjs";
 import type { ProjectPathRequest } from "./project-path-rules.cjs";
-import { reviewedTerminalJob } from "./terminal.cjs";
+import { terminalRunDeviceJob } from "./terminal.cjs";
 import { listFilesDeviceJob } from "./directory-lister.cjs";
 import { deleteFileDeviceJob } from "./file-deleter.cjs";
 import { editFileDeviceJob } from "./file-editor.cjs";
@@ -46,8 +46,7 @@ export type DeviceJob = {
 export type DeviceJobContext = {
   workFolder: string | undefined;
   log(line: string): void;
-  terminalEnabled?: boolean;
-  approveTerminal?: (task: string) => Promise<boolean>;
+  requestSudoPassword?: () => Promise<string | undefined>;
   canWrite?: () => boolean;
   resolveProjectRead?: (
     request: ProjectReadRequest,
@@ -94,7 +93,7 @@ const handlers: readonly DeviceJobHandler[] = [
   editFileDeviceJob,
   deleteFileDeviceJob,
   listFilesDeviceJob,
-  reviewedTerminalJob,
+  terminalRunDeviceJob,
   projectPathDeviceJob,
 ];
 

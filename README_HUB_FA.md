@@ -6,7 +6,7 @@
 ۲. `src/server/start-hub.ts` سرور را راه می‌اندازد. مسیر MCP در `src/mcp-server.ts` و بررسی اعتبار توکن در `src/mcp-access.ts` است.
 ۳. `src/server/hub.ts` وضعیت دستگاه را نگه می‌دارد. درخواست‌های ثبت دستگاه، وضعیت، پیام آنلاین‌بودن و قطع اتصال در `src/server/device-routes.ts` هستند. جدول مجوزها: `src/server/tool-policy.ts`. تعریف هر ابزار در `src/server/tools/` است و `register-tools.ts` ابزارهای مجاز را ثبت می‌کند.
 
-ابزار `device_status` وضعیت دستگاه را می‌خواند. ابزار `terminal_shell_command` (خاموش به‌صورت پیش‌فرض) در پوشهٔ فعال و تأییدشده فرمان شل اجرا می‌کند؛ جزئیات در `ops/TERMINAL_FA.md`.
+ابزار `device_status` وضعیت دستگاه را می‌خواند. ابزار `terminal` هر فرمان شل را روی لینوکس، مک یا ویندوز اجرا می‌کند و برای sudo رمز را در VS Code می‌پرسد؛ جزئیات در `ops/TERMINAL_FA.md`.
 
 کد اصلی فقط در `src/` است. `out/` خروجی ساخت و نسخهٔ اجرایی مستقل سرویس است، نه جای ویرایش. تست‌ها در `tests/` هستند. بستهٔ افزونهٔ فعلی: `hooshix-0.0.9-pre-release.vsix`.
 

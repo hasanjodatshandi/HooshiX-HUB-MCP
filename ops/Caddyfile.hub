@@ -11,9 +11,13 @@ hub.hooshix-agent.ir {
 		method GET HEAD
 		path /.well-known/oauth-protected-resource/mcp
 	}
+	@jobResult {
+		method POST
+		path /jobs/result
+	}
 	@devicePost {
 		method POST
-		path /pair/oauth /poll /disconnect /project-folders/bind /jobs/next /jobs/result /runner/enroll /runner/poll /runner/report
+		path /pair/oauth /poll /disconnect /project-folders/bind /jobs/next /runner/enroll /runner/poll /runner/report
 	}
 	@issuerGet {
 		method GET HEAD
@@ -24,6 +28,11 @@ hub.hooshix-agent.ir {
 		path /realms/hooshix-hub/protocol/openid-connect/token /realms/hooshix-hub/protocol/openid-connect/auth/device /realms/hooshix-hub/protocol/openid-connect/device /realms/hooshix-hub/login-actions/authenticate /realms/hooshix-hub/login-actions/consent /realms/hooshix-hub/login-actions/required-action
 	}
 	route {
+		# Terminal results can carry up to 10 MiB of text.
+		request_body @jobResult {
+			max_size 32MB
+		}
+		reverse_proxy @jobResult 127.0.0.1:45894
 		request_body {
 			max_size 32KB
 		}

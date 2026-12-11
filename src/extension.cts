@@ -62,7 +62,6 @@ let generation = 0;
 let pairing = false;
 let disconnecting = false;
 let workFolder: string | undefined;
-let terminalEnabled = false;
 let deviceJobs: AbortController | undefined;
 const activeDeviceJobs = new Set<Promise<void>>();
 const projectFolders = createLocalProjectFolders();
@@ -154,7 +153,6 @@ function startDeviceJobs(token: string) {
   const namespace = projectNamespace(token);
   const context = {
     workFolder,
-    terminalEnabled,
     resolveProjectRead: async ({
       projectId,
       folderGrantId,
@@ -189,15 +187,13 @@ function startDeviceJobs(token: string) {
       ),
     approveProjectPath: (request: import("./extension/project-path-rules.cjs").ProjectPathRequest) =>
       approveProjectPath(projectFolders, namespace, request, isCurrent),
-    approveTerminal: async (detail: string) => {
-      if (!isCurrent() || !terminalEnabled) return false;
-      const answer = await vscode.window.showWarningMessage(
-        "Run this HooshiX terminal request?",
-        { modal: true, detail },
-        "Run once",
-      );
-      return answer === "Run once" && isCurrent() && terminalEnabled;
-    },
+    requestSudoPassword: async () =>
+      await vscode.window.showInputBox({
+        title: "sudo password",
+        prompt: "Enter the sudo password. It stays in this VS Code window.",
+        password: true,
+        ignoreFocusOut: true,
+      }),
     log: (line: string) => output.appendLine(line),
   };
   if (
@@ -256,8 +252,7 @@ function startDeviceJobs(token: string) {
       }
     }
   })();
-  if(terminalEnabled && process.platform==="linux") pollSpecial(true,"terminal_reviewed_v2");
-  if(terminalEnabled) pollSpecial("patch","project_apply_patch");
+  pollSpecial("patch","project_apply_patch");
   if (process.platform === "linux") pollSpecial("path", projectPathJobName);
   void (async () => {
     try {
@@ -567,7 +562,6 @@ export async function activate(context: vscode.ExtensionContext) {
   output = vscode.window.createOutputChannel("HooshiX");
   secrets = context.secrets;
   workFolder = undefined;
-  terminalEnabled = false;
   let folderRevision = 0;
   const localFolders = () =>
     (vscode.workspace.workspaceFolders ?? [])
@@ -584,8 +578,9 @@ export async function activate(context: vscode.ExtensionContext) {
       : undefined;
     if (revision !== folderRevision || !localWorkspaceAllowed()) return;
     workFolder = root;
-    terminalEnabled = choice()?.mode !== "disabled";
-    if (deviceToken) startDeviceJobs(deviceToken);
+    // Disabling local tools must stop every handler, including the terminal.
+    if (deviceToken && choice()?.mode !== "disabled")
+      startDeviceJobs(deviceToken);
   }
   const runner = createBackgroundRunnerControls(context, {
     origin: connectionConfig.origin,
@@ -714,14 +709,9 @@ export async function activate(context: vscode.ExtensionContext) {
                 " (" +
                 projectId +
                 ")" +
-                "\nFile change prompts follow the hub policy." +
-                (chosenMode.value==="execute" && runner.acceptsProjectBuild
-                  ? "\nOptional: run this project's npm build and test scripts directly in this folder as your user, without a sandbox, for up to 24 hours, even while VS Code is closed. These scripts can access your files and network. Approve only projects you trust."
-                  : ""),
+                "\nFile operations use this project's Execute grant.",
             },
             "Link This Folder",
-            ...(chosenMode.value==="execute" && runner.acceptsProjectBuild
-              ? ["Link and Approve Background Build/Test"] : []),
           );
           if (
             !approved ||
@@ -762,16 +752,7 @@ export async function activate(context: vscode.ExtensionContext) {
                 );
               return;
             }
-            if (approved === "Link and Approve Background Build/Test") {
-              const enabled = await runner.approveProjectBuild(projectId,folderGrantId,root,
-                () => Boolean(current()) && projectFolders.canExecute(namespace,projectId,folderGrantId));
-              if (current()) {
-                const message = enabled ? "HooshiX project linked and background npm build/test approved."
-                  : "Project linked, but background approval could not be saved. Enable Background Runner before approving again.";
-                if (enabled) void vscode.window.showInformationMessage(message);
-                else void vscode.window.showWarningMessage(message);
-              }
-            } else if (current())
+            if (current())
               void vscode.window.showInformationMessage(
                 "HooshiX project folder linked.",
               );
@@ -852,7 +833,6 @@ export async function activate(context: vscode.ExtensionContext) {
         projectFolderRestoreEpoch++;
         projectFolders.clearAll();
         workFolder = undefined;
-        terminalEnabled = false;
         stopDeviceJobs();
         if (token) {
           await forgetProjectFolders(token).catch(() => {
@@ -887,7 +867,7 @@ export async function activate(context: vscode.ExtensionContext) {
     if (restoreEpoch === projectFolderRestoreEpoch)
       projectFolders.restore(projectNamespace(token), saved);
     deviceToken = token;
-    startDeviceJobs(token);
+    if (choice()?.mode !== "disabled") startDeviceJobs(token);
     updateState("checking", "HooshiX: checking the saved device connection.");
     void pollDevice(token, step);
   } catch {
