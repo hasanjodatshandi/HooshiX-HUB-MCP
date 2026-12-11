@@ -106,8 +106,12 @@ test("Execute creates a confirmed file only in its own project; Design remains n
     assert.deepEqual(await list("owner", right, { path: "." }), { error: "project_execution_required" });
     assert.deepEqual(await edit("owner", right, insertion), { error: "project_execution_required" });
     assert.deepEqual(await edit("other", left, insertion), { error: "project_execution_required" });
+    await assert.rejects(fetch(origin + "/jobs/patch-next", {
+      method: "POST", headers: {authorization:"Bearer "+device},
+      signal: AbortSignal.timeout(200),
+    }), {name:"TimeoutError"});
     async function runProjectJob<T>(pending: Promise<T>, name: string, approve = false) {
-      const next = await (await post("/jobs/next", device)).json();
+      const next = await (await post(name === "project_apply_patch" ? "/jobs/patch-next" : "/jobs/next", device)).json();
       assert.equal(next.job.operation.name, name);
       async function resolveProjectRead({ projectId, folderGrantId }: { projectId: string; folderGrantId: string }) {
         return picker.canExecute("local", projectId, folderGrantId)
@@ -207,6 +211,28 @@ test("Execute creates a confirmed file only in its own project; Design remains n
         { path: "second-only.txt", error: "file_unavailable" }],
     });
     assert.equal(await readFile(join(aRoot, "main.ts"), "utf8"), main);
+    const batchDir = join(aRoot, "batch-fixture");
+    await mkdir(batchDir);
+    try {
+      const paths = Array.from({ length: 8 }, (_, i) => "batch-fixture/sample-" + i + ".txt");
+      const sample = "complete fixture\n".repeat(900);
+      for (const path of paths) await writeFile(join(aRoot, path), sample);
+      const short = await runProjectJob(mcp.call("project_read_files", {
+        projectId: left, paths, readFull: false,
+      }), "project_read_files") as { files: Array<{ text: string; nextOffset: number }> };
+      assert.equal(short.files.length, 8);
+      assert.ok(short.files.every(row => Buffer.byteLength(row.text) === 4096 && row.nextOffset === 4096));
+      const full = await runProjectJob(mcp.call("project_read_files", {
+        projectId: left, paths, readFull: true, chunkBytes: 4,
+      }), "project_read_files_full");
+      assert.deepEqual(full, { files: paths.map(path => ({ path, text: sample, nextOffset: null })) });
+      await writeFile(join(aRoot, paths[0]!), "x".repeat(190 * 1024));
+      const limited = await runProjectJob(mcp.call("project_read_files", {
+        projectId: left, paths: paths.slice(0, 2), readFull: true,
+      }), "project_read_files_full");
+      assert.deepEqual(limited, { files: [{ path: paths[0], error: "response_limit" },
+        { path: paths[1], text: sample, nextOffset: null }] });
+    } finally { await rm(batchDir, { recursive: true, force: true }); }
     await writeFile(join(aRoot, "ambiguous.txt"), "value value");
 
     const deniedPreview = await runProjectJob(mcp.call("project_edit_file", {

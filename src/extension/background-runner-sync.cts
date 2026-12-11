@@ -2,50 +2,42 @@ import { DatabaseSync } from "node:sqlite";
 const jobId =
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const operation = "validate_sample_data";
-type Poll = {
-  id: string;
-  status: "queued" | "running";
-  operation: typeof operation;
-  cancelRequested?: true;
-};
-function parseJobs(value: unknown): Poll[] {
+const profile = "node_build_test_v1";
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+type NodeTask = { projectId: string; folderGrantId: string };
+type Poll = { id: string; status: "queued" | "running"; cancelRequested?: true }
+  & ({ operation: typeof operation } | { operation: typeof profile; input: NodeTask });
+type RunProfile = (input: NodeTask, signal: AbortSignal) =>
+  Promise<{ status: "complete" | "failed" | "interrupted"; percent: 0 | 100; output: string }>;
+
+function parseJobs(value: unknown, withProfile: boolean): Poll[] {
   if (
-    !value ||
-    typeof value !== "object" ||
-    Object.keys(value).length !== 1 ||
-    !("jobs" in value) ||
-    !Array.isArray(value.jobs) ||
-    value.jobs.length > 8
-  )
-    throw new Error("invalid_runner_jobs");
-  return value.jobs.map((job: unknown) => {
-    if (
-      !job ||
-      typeof job !== "object" ||
-      (Object.keys(job).length !== 3 && Object.keys(job).length !== 4) ||
-      (Object.keys(job).length === 4 &&
-        !("cancelRequested" in job && job.cancelRequested === true)) ||
-      !("id" in job) ||
-      typeof job.id !== "string" ||
-      !jobId.test(job.id) ||
-      !("status" in job) ||
-      (job.status !== "queued" && job.status !== "running") ||
-      !("operation" in job) ||
-      job.operation !== operation
-    )
-      throw new Error("invalid_runner_jobs");
-    return {
-      id: job.id,
-      status: job.status,
-      operation,
-      ...("cancelRequested" in job && job.cancelRequested === true
-        ? { cancelRequested: true as const }
-        : {}),
-    };
+    !value || typeof value !== "object" || Object.keys(value).length !== 1 ||
+    !("jobs" in value) || !Array.isArray(value.jobs) || value.jobs.length > 8
+  ) throw new Error("invalid_runner_jobs");
+  return value.jobs.map((item: unknown) => {
+    if (!item || typeof item !== "object") throw new Error("invalid_runner_job");
+    const job = item as Record<string, unknown>;
+    const { id, status, cancelRequested, input } = job;
+    if (typeof id !== "string" || !jobId.test(id) ||
+        (status !== "queued" && status !== "running") ||
+        ("cancelRequested" in job && cancelRequested !== true)) throw new Error("invalid_runner_job");
+    const base = { id, status, ...(cancelRequested === true ? { cancelRequested: true as const } : {}) };
+    const expected = 3 + (cancelRequested === true ? 1 : 0);
+    if (Object.keys(job).length === expected && job.operation === operation && !("input" in job))
+      return { ...base, status, operation };
+    if (withProfile && Object.keys(job).length === expected + 1 && job.operation === profile && input && typeof input === "object") {
+      const { projectId, folderGrantId } = input as Record<string, unknown>;
+      if (Object.keys(input).length === 2 &&
+          typeof projectId === "string" && uuid.test(projectId) &&
+          typeof folderGrantId === "string" && uuid.test(folderGrantId))
+        return { ...base, status, operation: profile, input: { projectId, folderGrantId } };
+    }
+    throw new Error("invalid_runner_job");
   });
 }
 type Transport = (route: "poll" | "report", json?: object) => Promise<unknown>;
-type State = "running" | "complete" | "interrupted" | "cancelled";
+type State = "running" | "complete" | "failed" | "interrupted" | "cancelled";
 type Update = {
   id: string;
   status: State;
@@ -57,6 +49,7 @@ type Update = {
 export function secureRunnerTransport(
   origin: string,
   credential: string,
+  withProjectProfile = false,
 ): Transport {
   const url = new URL(origin);
   if (
@@ -76,6 +69,7 @@ export function secureRunnerTransport(
       cache: "no-store",
       signal: AbortSignal.timeout(6000),
       headers: {
+        ...(withProjectProfile ? {"x-hooshix-runner-profile":"node-build-test-v1"} : {}),
         authorization: "Bearer " + credential,
         "content-type": "application/json",
       },
@@ -104,16 +98,16 @@ export function secureRunnerTransport(
   };
 }
 
-export function openRunnerSync(file: string, transport: Transport) {
+export function openRunnerSync(file: string, transport: Transport, runProfile?: RunProfile) {
   const db = new DatabaseSync(file);
   db.exec(
     "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=1000;",
   );
   db.exec(
-    "CREATE TABLE IF NOT EXISTS runner_local (id TEXT PRIMARY KEY, status TEXT NOT NULL, seq INTEGER NOT NULL, percent INTEGER NOT NULL, output TEXT NOT NULL, ack INTEGER NOT NULL) STRICT; CREATE TABLE IF NOT EXISTS runner_outbox (id TEXT NOT NULL, seq INTEGER NOT NULL, status TEXT NOT NULL, percent INTEGER NOT NULL, output TEXT NOT NULL, PRIMARY KEY(id,seq)) STRICT;",
+    "CREATE TABLE IF NOT EXISTS runner_local (id TEXT PRIMARY KEY, status TEXT NOT NULL, seq INTEGER NOT NULL, percent INTEGER NOT NULL, output TEXT NOT NULL, ack INTEGER NOT NULL) STRICT; CREATE TABLE IF NOT EXISTS runner_outbox (id TEXT NOT NULL, seq INTEGER NOT NULL, status TEXT NOT NULL, percent INTEGER NOT NULL, output TEXT NOT NULL, PRIMARY KEY(id,seq)) STRICT; CREATE TABLE IF NOT EXISTS runner_local_profiles (id TEXT PRIMARY KEY, project TEXT NOT NULL, grant_id TEXT NOT NULL, started INTEGER NOT NULL DEFAULT 0) STRICT;",
   );
   const observe = db.prepare(
-    "INSERT OR IGNORE INTO runner_local VALUES (?,'running',1,0,'Started validation',0)",
+    "INSERT OR IGNORE INTO runner_local VALUES (?,'running',1,0,?,0)",
   );
   const get = db.prepare(
     "SELECT id,status,seq,percent,output,ack FROM runner_local WHERE id=?",
@@ -126,7 +120,7 @@ export function openRunnerSync(file: string, transport: Transport) {
     "UPDATE runner_local SET status=?,seq=seq+1,percent=?,output=? WHERE id=? AND status='running'",
   );
   const available = db.prepare(
-    "SELECT id,status,seq,percent,output FROM runner_local WHERE status='running' AND ack>=1 ORDER BY rowid LIMIT 2",
+    "SELECT id,status,seq,percent,output FROM runner_local WHERE status='running' AND ack>=1 AND id NOT IN (SELECT id FROM runner_local_profiles) ORDER BY rowid LIMIT 2",
   );
   const enqueue = db.prepare(
     "INSERT INTO runner_outbox SELECT id,seq,status,percent,output FROM runner_local WHERE id=?",
@@ -156,6 +150,34 @@ export function openRunnerSync(file: string, transport: Transport) {
       enqueue.run(id);
       return true;
     });
+  }
+  const pendingProfiles = db.prepare("SELECT p.id,p.project,p.grant_id,p.started FROM runner_local_profiles p JOIN runner_local l ON l.id=p.id WHERE l.status='running' AND l.ack>=1 ORDER BY l.rowid LIMIT 2");
+  const seenProfile = db.prepare("INSERT INTO runner_local_profiles(id,project,grant_id) VALUES (?,?,?)");
+  const markProfileStarted = db.prepare("UPDATE runner_local_profiles SET started=1 WHERE id=? AND started=0");
+  const working = new Map<string,{controller:AbortController; task:Promise<void>; cancelled:boolean}>();
+  let stopped = false;
+  function tickProfiles() {
+    if (!runProfile || stopped) return;
+    for (const row of pendingProfiles.all() as {id:string;project:string;grant_id:string;started:number}[]) {
+      if (working.has(row.id)) continue;
+      if (row.started) {
+        advance("interrupted",0,"Project build and test interrupted before recovery",row.id);
+        continue;
+      }
+      if (working.size >= 1 || markProfileStarted.run(row.id).changes !== 1) continue;
+      const controller = new AbortController();
+      const worker = {controller,cancelled:false,task:Promise.resolve()};
+      worker.task = Promise.resolve().then(() => runProfile({
+        projectId:row.project,folderGrantId:row.grant_id,
+      },controller.signal)).then(result => {
+        advance(worker.cancelled?"cancelled":result.status,worker.cancelled?0:result.percent,
+          worker.cancelled?"Project build and test cancelled":result.output,row.id);
+      }, () => {
+        advance(worker.cancelled?"cancelled":"failed",0,
+          worker.cancelled?"Project build and test cancelled":"Project build worker unavailable",row.id);
+      }).finally(() => working.delete(row.id));
+      working.set(row.id,worker);
+    }
   }
   let syncing = false;
   async function sendPending() {
@@ -192,17 +214,19 @@ export function openRunnerSync(file: string, transport: Transport) {
       syncing = true;
       try {
         await sendPending();
-        const response = parseJobs(await transport("poll"));
+        const response = parseJobs(await transport("poll"), !!runProfile);
         for (const job of response) {
           const existing = get.get(job.id);
           if (existing) {
-            if (job.cancelRequested && existing.status === "running")
-              advance(
-                "cancelled",
-                Number(existing.percent),
-                "Cancelled on runner",
-                job.id,
-              );
+            if (job.cancelRequested && existing.status === "running") {
+              const worker = working.get(job.id);
+              if (worker) {
+                worker.cancelled = true;
+                worker.controller.abort();
+              } else {
+                advance("cancelled", Number(existing.percent), "Cancelled on runner", job.id);
+              }
+            }
             continue;
           }
           if (
@@ -212,7 +236,9 @@ export function openRunnerSync(file: string, transport: Transport) {
           )
             continue;
           transaction(() => {
-            if (observe.run(job.id).changes === 1) enqueue.run(job.id);
+            if (observe.run(job.id, job.operation === operation ? "Started validation" : "Accepted project build and test").changes !== 1) return;
+            if (job.operation === profile) seenProfile.run(job.id,job.input.projectId,job.input.folderGrantId);
+            enqueue.run(job.id);
           });
         }
         await sendPending();
@@ -260,6 +286,12 @@ export function openRunnerSync(file: string, transport: Transport) {
           row.id,
         );
       }
+    },
+    advanceProjectProfiles: tickProfiles,
+    async stopProjectProfiles() {
+      stopped = true;
+      for (const worker of working.values()) worker.controller.abort();
+      await Promise.all([...working.values()].map(({task}) => task));
     },
     active: () => Number(active.get()?.n ?? 0),
     state: (id: string) => get.get(id),

@@ -6,6 +6,8 @@
 import { z } from "zod/v4";
 import { MCP_RUNNER_RUN } from "../../mcp-access.js";
 import { backgroundOperations } from "../job-operations.js";
+import { PROJECTS_READ_SCOPE } from "./projects/project-context.js";
+import { registerRunnerHistoryTools } from "./runner-job-history.js";
 import type { McpTool } from "./register-tools.js";
 
 function reportError(code: string) {
@@ -19,6 +21,18 @@ export const backgroundJobsToolset: McpTool = {
     if (hub?.runnerJobs) {
       if (!scopes?.includes(MCP_RUNNER_RUN)) return;
       const runner = hub.runnerJobs;
+      registerRunnerHistoryTools(server, subject, runner);
+      if (runner.projectProfilesEnabled && scopes.includes(PROJECTS_READ_SCOPE))
+        server.registerTool("start_project_build_test", {
+          description: "Queue npm build and test for a locally approved Execute project on its paired Runner. Current direct approvals run in the selected folder on Linux or Windows; earlier isolated Linux approvals stay isolated. Requires prior approval for the exact project in VS Code. Only the fixed profile is accepted; no commands, credentials or paths.",
+          inputSchema: z.strictObject({projectId:z.uuid(),requestId:z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/)}),
+          annotations: {readOnlyHint:false,idempotentHint:true,destructiveHint:false},
+        }, async ({projectId,requestId}) => {
+          const job=runner.submitProject(subject,requestId,projectId);
+          if (!job) return reportError("project_runner_unavailable_or_request_conflict");
+          const value={jobId:job.id,operation:"node_build_test_v1",status:"accepted"};
+          return {content:[{type:"text",text:JSON.stringify(value)}],structuredContent:value};
+        });
       server.registerTool(
         "start_background_job",
         {

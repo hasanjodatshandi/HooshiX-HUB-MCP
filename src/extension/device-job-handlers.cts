@@ -22,11 +22,14 @@ import {
   projectLineReadDeviceJob,
   projectImportReadDeviceJob,
   projectBatchReadDeviceJob,
+  projectFullBatchReadDeviceJob,
   type ProjectReadRequest,
 } from "./project-read-job.cjs";
 import { projectDiscoveryDeviceJob } from "./project-discovery.cjs";
 import { projectPatchPreviewJob, projectPatchApplyJob } from "./project-patch-jobs.cjs";
-import { terminalShellCommandDeviceJob } from "./terminal.cjs";
+import { projectPathDeviceJob } from "./project-path-jobs.cjs";
+import type { ProjectPathRequest } from "./project-path-rules.cjs";
+import { terminalRunDeviceJob } from "./terminal.cjs";
 import { listFilesDeviceJob } from "./directory-lister.cjs";
 import { deleteFileDeviceJob } from "./file-deleter.cjs";
 import { editFileDeviceJob } from "./file-editor.cjs";
@@ -43,7 +46,7 @@ export type DeviceJob = {
 export type DeviceJobContext = {
   workFolder: string | undefined;
   log(line: string): void;
-  runSudoCommand?: (command: string) => Promise<Record<string, unknown>>;
+  requestSudoPassword?: () => Promise<string | undefined>;
   canWrite?: () => boolean;
   resolveProjectRead?: (
     request: ProjectReadRequest,
@@ -54,6 +57,7 @@ export type DeviceJobContext = {
   approveProjectWrite?: (
     request: ProjectWriteRequest,
   ) => Promise<ProjectWritePermission | undefined>;
+  approveProjectPath?: (request: ProjectPathRequest) => Promise<(ProjectWritePermission & { canContinue?: () => boolean }) | undefined>;
   hasUnsavedChanges?: (path: string) => boolean;
 };
 export type DeviceJobExecution = {
@@ -76,6 +80,7 @@ const handlers: readonly DeviceJobHandler[] = [
   projectLineReadDeviceJob,
   projectImportReadDeviceJob,
   projectBatchReadDeviceJob,
+  projectFullBatchReadDeviceJob,
   projectListDeviceJob,
   projectDiscoveryDeviceJob,
   projectPatchPreviewJob,
@@ -88,7 +93,8 @@ const handlers: readonly DeviceJobHandler[] = [
   editFileDeviceJob,
   deleteFileDeviceJob,
   listFilesDeviceJob,
-  terminalShellCommandDeviceJob,
+  terminalRunDeviceJob,
+  projectPathDeviceJob,
 ];
 
 export function hasEnabledDeviceJobHandler(context: DeviceJobContext) {

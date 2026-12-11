@@ -16,7 +16,6 @@ import {
 } from "./files/write-file-transfer-tool.js";
 import type { FileTransfers } from "./files/file-transfers.js";
 import { terminalTool } from "./terminal.js";
-import { terminalCommandTool } from "./terminal-command.js";
 import { listFilesTool } from "./files/list-files.js";
 import { deleteFileTool } from "./files/delete-file.js";
 import { editFileTool } from "./files/edit-file.js";
@@ -28,6 +27,7 @@ import {
 import { projectDeleteFileTool } from "./files/project-delete-file.js";
 import { projectReadFileTool } from "./files/project-read-file.js";
 import { projectReadFilesTool } from "./files/project-read-files.js";
+import { projectPathTools } from "./files/project-path-tools.js";
 import { projectPatchTools } from "./files/project-patch-tools.js";
 import { projectWriteFileTool } from "./files/project-write-file.js";
 import { backgroundJobsToolset } from "./background-jobs.js";
@@ -83,6 +83,8 @@ export type ToolServices = {
     | "discoverProjectFiles"
     | "editProjectFile"
     | "deleteProjectFile"
+    | "projectPathEnabled"
+    | "runProjectPathOperation"
   > & {
     cancelBackgroundJob?(
       account: string,
@@ -118,12 +120,12 @@ const tools: readonly McpTool[] = [
   deleteFileTool,
   listFilesTool,
   terminalTool,
-  terminalCommandTool,
   backgroundJobsToolset,
   projectWriteFileTool,
   projectReadFileTool,
   projectReadFilesTool,
   projectPatchTools,
+  projectPathTools,
   projectListFilesTool,
   projectFindFilesTool,
   projectSearchCodeTool,
@@ -170,7 +172,6 @@ const planningTools = new Set<McpTool>([
   projectMemoryCreateTool,
   projectMemoryUpdateTool,
   projectMemoryDeleteTool,
-  terminalTool,
 ]);
 
 export function registerMcpTools(server: McpServer, context: ToolContext) {
@@ -184,13 +185,14 @@ export function registerMcpTools(server: McpServer, context: ToolContext) {
       tool !== projectReadFileTool &&
       tool !== projectReadFilesTool &&
       tool !== projectPatchTools &&
+      tool !== projectPathTools &&
       tool !== projectListFilesTool &&
       tool !== projectFindFilesTool &&
       tool !== projectSearchCodeTool &&
       tool !== projectTreeTool &&
       tool !== projectEditFileTool &&
       tool !== projectDeleteFileTool &&
-      tool !== terminalCommandTool &&
+      tool !== terminalTool &&
       !(tool === backgroundJobsToolset && context.services.hub?.runnerJobs) &&
       (!planningTools.has(tool) ||
         tool === readFileTool ||

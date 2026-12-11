@@ -1,4 +1,5 @@
 import vscode = require("vscode");
+import { localApprovalRequired } from "./approval-policy.cjs";
 import { resolveProjectMutation } from "./project-mutation-approval.cjs";
 import type { ProjectDeleteRequest } from "./project-delete-job.cjs";
 import type { createLocalProjectFolders } from "./project-folders.cjs";
@@ -6,6 +7,11 @@ import type {
   ProjectWritePermission,
   ProjectWriteRequest,
 } from "./project-file-job.cjs";
+
+// Keep the prompt code for the opt-in policy, but default to no local dialog.
+function confirmWhenRequired(prompt: (root: string) => Promise<boolean>) {
+  return localApprovalRequired() ? prompt : async () => true;
+}
 
 export async function approveProjectWrite(
   folders: ReturnType<typeof createLocalProjectFolders>,
@@ -89,4 +95,24 @@ export async function approveProjectDelete(
       );
     },
   );
+}
+
+export function approveProjectPath(
+  folders: ReturnType<typeof createLocalProjectFolders>,
+  namespace: string,
+  request: import("./project-path-rules.cjs").ProjectPathRequest,
+  current: () => boolean,
+) {
+  const { projectId, folderGrantId, expiresAt, kind, path, to } = request;
+  const action = kind === "rmdir_tree" ? "Permanently Delete Folder and Contents" : "Allow This Operation";
+  return resolveProjectMutation(folders, namespace, { projectId, folderGrantId, expiresAt }, current, async (root) =>
+    await vscode.window.showWarningMessage(kind === "rmdir_tree"
+      ? "Permanently delete this folder and every file and subfolder inside it?"
+      : "Allow this HooshiX project path operation?", {
+      modal: true,
+      detail: "Operation: " + kind + "\nProject: " + projectId + "\nFolder: " + root +
+        "\nPath: " + path + (to ? "\nDestination: " + to : "") +
+        (kind === "rmdir_tree" ? "\n\nAll contents will be removed. This bypasses Trash and cannot be undone."
+          : kind === "rmdir" ? "\n\nPermanently remove this empty folder." : ""),
+    }, action) === action);
 }

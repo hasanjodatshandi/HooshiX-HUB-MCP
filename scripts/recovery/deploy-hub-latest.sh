@@ -152,10 +152,10 @@ if [[ $ok != 1 ]]; then
     fail 'The staged hub did not start.'
 fi
 meta=$(curl -fsS --max-time 2 http://127.0.0.1:45915/.well-known/oauth-protected-resource/mcp)
-if grep -q 'mcp:terminal:shell' <<<"$meta"; then
+if ! grep -q 'mcp:terminal:shell' <<<"$meta"; then
   stop_staged
   remove_stage
-  fail 'The terminal scope is enabled unexpectedly; refusing to deploy.'
+  fail 'The staged hub did not advertise the terminal scope.'
 fi
 if [[ $(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 -X POST http://127.0.0.1:45915/mcp) != 401 ]]; then
   stop_staged

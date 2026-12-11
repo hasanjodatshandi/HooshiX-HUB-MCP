@@ -100,14 +100,14 @@ try {
     for (const file of [runtimeBinary, "node.sha256", "NODE-LICENSE.txt"])
       copyFileSync(join(runtimeInput, file), join(runtimeOutput, file));
   }
-  if (platform !== "linux") {
-    const dir = join(stage, "out", "extension", "native");
-    mkdirSync(dir);
-    copyFileSync(binary, join(dir, nativeName));
-    if (platform === "win32") {
-      const launcher = "hooshix-runner-launcher.exe";
-      copyFileSync(join(dirname(binary), launcher), join(dir, launcher));
-    }
+  if (!existsSync(binary))
+    throw new Error("Build the native file writer for this target first.");
+  const nativeDir = join(stage, "out", "extension", "native");
+  mkdirSync(nativeDir, { recursive: true });
+  copyFileSync(binary, join(nativeDir, nativeName));
+  if (platform === "win32") {
+    const launcher = "hooshix-runner-launcher.exe";
+    copyFileSync(join(dirname(binary), launcher), join(nativeDir, launcher));
   }
   const packaged = spawnSync(
     process.execPath,

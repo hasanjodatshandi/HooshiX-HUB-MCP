@@ -4,13 +4,9 @@ import { LARGE_FILE_IO_TIMEOUT_MS } from "../extension/write-file-rules.cjs";
 import { readFileOperation } from "./tools/files/file-device-operation.js";
 import { readProjectLinesOperation } from "./tools/files/project-line-operation.js";
 import { readProjectImportsOperation, readProjectBatchOperation } from "./tools/files/project-read-operations.js";
+import { copyExecutionMs, pathApprovalMs, parseProjectPathInput, parseProjectPathResult, projectPathJobName, type ProjectPathKind } from "../extension/project-path-rules.cjs";
 import { createProjectPatchService } from "./tools/files/project-patch-service.js";
-import {
-  parseTerminalResult,
-  parseTerminalText,
-  TERMINAL_COMMAND_TIMEOUT_MS,
-  type TerminalResult,
-} from "../extension/terminal.cjs";
+import { parseTerminalRequest, parseReviewedTerminalResult, terminalJobName } from "../extension/terminal.cjs";
 import type {
   ListFilesInput,
   ListFilesResult,
@@ -182,6 +178,10 @@ export function createHub(
           return { projectId, folderGrantId: binding.folderGrantId, deviceBindingId: binding.deviceBindingId };
         },
         dispatch: runDeviceOperation,
+        approvalReady(account) {
+          const device = activeDevice(account);
+          return !!device && jobs?.patchReady(device.keyHash) === true;
+        },
       })
     : {};
 
@@ -205,11 +205,17 @@ export function createHub(
     return { deviceToken: token };
   }
 
+  const runnerProjectGrant = (account:string, key:string, projectId:string) => {
+    const binding = projectExecution?.get(account,projectId);
+    return binding && projectDeviceId(key) === binding.deviceBindingId &&
+      projectExecution?.canExecute(account,binding) ? binding.folderGrantId : undefined;
+  };
   const runnerLedger = backgroundRunnerDb
     ? openRunnerLedger(
         backgroundRunnerDb,
         (account, deviceKeyHash) =>
           canAccess(account) && devices.get(account)?.keyHash === deviceKeyHash,
+        (account,key,input) => runnerProjectGrant(account,key,input.projectId) === input.folderGrantId,
       )
     : undefined;
   const runnerRoute = runnerLedger
@@ -280,6 +286,56 @@ export function createHub(
       : {}),
     projectScopedFiles: !!projectExecution,
     ...projectPatchService,
+    ...(projectExecution ? {
+      projectPathEnabled(kind: ProjectPathKind) {
+        if (kind === "rmdir" || kind === "rmdir_tree") return enableFileDeletes;
+        if (kind === "mkdir") return enableFileWrites;
+        if (kind === "copy_file") return enableFileReads && enableFileWrites;
+        return enableFileWrites && enableFileDeletes;
+      },
+      async runProjectPathOperation(account: string, projectId: string, raw: unknown) {
+        // Long-copy receipts are isolated by authenticated account and project.
+        const copyOwner = JSON.stringify(["project-copy", account, projectId]);
+        if (raw && typeof raw === "object" && "jobId" in raw) {
+          const binding = projectExecution.get(account, projectId);
+          if (!enableFileReads || !enableFileWrites || !canAccess(account) ||
+              !binding || !projectExecution.canExecute(account, binding))
+            return { error: "project_execution_required" } as const;
+          if (typeof raw.jobId !== "string") return { error: "invalid_input" } as const;
+          const state = jobs?.result(copyOwner, raw.jobId);
+          if (!state || state.operation !== projectPathJobName) return { error: "job_not_found" } as const;
+          if ("result" in state)
+            return parseProjectPathResult(state.result) ?? { error: "path_outcome_unknown" } as const;
+          return { jobId: raw.jobId, status: state.status };
+        }
+        const input = parseProjectPathInput(raw);
+        if (!input) return { error: "invalid_input" } as const;
+        const enabled = (input.kind === "rmdir" || input.kind === "rmdir_tree") ? enableFileDeletes
+          : enableFileWrites && (input.kind === "mkdir" ||
+            (input.kind === "copy_file" ? enableFileReads : enableFileDeletes));
+        if (!enabled) return { error: "project_execution_required" } as const;
+        const binding = projectExecution.get(account, projectId);
+        if (!binding || !projectExecution.canExecute(account, binding))
+          return { error: "project_execution_required" } as const;
+        const device = activeDevice(account);
+        if (!device || projectDeviceId(device.keyHash) !== binding.deviceBindingId || !jobs?.pathReady(device.keyHash))
+          return { error: "device_unavailable" } as const;
+        const operation = {
+          name: projectPathJobName,
+          input: { ...input, projectId, folderGrantId: binding.folderGrantId, expiresAt: now() + pathApprovalMs },
+          journalInput: { projectId },
+          parseResult: parseProjectPathResult,
+        };
+        if (input.kind === "copy_file") {
+          const receipt = jobs.submit(copyOwner, device.keyHash, operation, pathApprovalMs + copyExecutionMs + 15_000);
+          return receipt ? { jobId: receipt.jobId, status: receipt.status }
+            : { error: "device_unavailable" } as const;
+        }
+        const result = await runDeviceOperation(account, operation, 60_000);
+        return "error" in result && result.error === "device_unavailable"
+          ? { error: "path_outcome_unknown" } as const : result;
+      },
+    } : {}),
     ...(projectExecution && enableFileReads
       ? {
           async readProjectFile(
@@ -315,7 +371,7 @@ export function createHub(
               return { error: "project_execution_required" } as const;
             return result;
           },
-          async readProjectFiles(account: string, projectId: string, paths: string[], chunkBytes: number) {
+          async readProjectFiles(account: string, projectId: string, paths: string[], chunkBytes: number, readFull = false) {
             const binding = projectExecution.get(account, projectId);
             if (!binding || !projectExecution.canExecute(account, binding))
               return { error: "project_execution_required" } as const;
@@ -323,7 +379,7 @@ export function createHub(
             if (!device || projectDeviceId(device.keyHash) !== binding.deviceBindingId)
               return { error: "device_unavailable" } as const;
             const result = await runDeviceOperation(account, readProjectBatchOperation(
-              { projectId, folderGrantId: binding.folderGrantId }, paths, chunkBytes,
+              { projectId, folderGrantId: binding.folderGrantId }, paths, chunkBytes, readFull,
             ));
             return projectExecution.canExecute(account, binding) ? result : { error: "project_execution_required" } as const;
           },
@@ -562,16 +618,22 @@ export function createHub(
     ...(enableTerminal
       ? {
           async runTerminal(account: string, input: unknown) {
-            const parsed = parseTerminalText(input);
-            if (!parsed) return { error: "invalid_input" } as const;
-            return runDeviceOperation<TerminalResult>(
+            const request = parseTerminalRequest(input);
+            if (!request) return { error: "invalid_input" } as const;
+            const device = activeDevice(account);
+            if (!device || !jobs?.terminalReady(device.keyHash)) return { error: "terminal_client_not_ready" } as const;
+            const binding=request.mode==="project" ? projectExecution?.get(account,request.projectId) : undefined;
+            if(request.mode==="project" && (!binding || !projectExecution?.canExecute(account,binding)
+              || binding.deviceBindingId!==projectDeviceId(device.keyHash))) return {error:"project_execution_required"} as const;
+            return runDeviceOperation(
               account,
               {
-                name: "terminal_shell_command",
-                input: parsed,
-                parseResult: parseTerminalResult,
+                name: terminalJobName,
+                input: { request, expiresAt: now() + 30_000, ...(binding?{folderGrantId:binding.folderGrantId}:{}) },
+                journalInput: { mode: request.mode },
+                parseResult: parseReviewedTerminalResult,
               },
-              TERMINAL_COMMAND_TIMEOUT_MS + 1000_000,
+              45_000,
             );
           },
         }
@@ -596,6 +658,13 @@ export function createHub(
     ...(runnerLedger
       ? {
           runnerJobs: {
+            projectProfilesEnabled: Boolean(projectExecution),
+            submitProject(account:string, requestId:string, projectId:string) {
+              const device=devices.get(account);
+              if (!device || !canAccess(account)) return;
+              const folderGrantId=runnerProjectGrant(account,device.keyHash,projectId);
+              if (folderGrantId) return runnerLedger.submit(account,device.keyHash,requestId,"node_build_test_v1",{projectId,folderGrantId});
+            },
             submit(account: string, requestId: string, operation: string) {
               const device = devices.get(account);
               return device && canAccess(account)
@@ -616,6 +685,12 @@ export function createHub(
               return canAccess(account)
                 ? runnerLedger.result(account, id)
                 : undefined;
+            },
+            list(account: string, limit: number, beforeJobId?: string) {
+              return canAccess(account) ? runnerLedger.list(account, limit, beforeJobId) : undefined;
+            },
+            logs(account: string, id: string, limit: number) {
+              return canAccess(account) ? runnerLedger.logs(account, id, limit) : undefined;
             },
           },
         }

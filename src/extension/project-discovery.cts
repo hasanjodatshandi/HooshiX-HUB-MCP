@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { DeviceJobHandler } from "./device-job-handlers.cjs";
 import { listApprovedDirectory } from "./directory-lister.cjs";
-import { readApprovedFile } from "./file-reader.cjs";
+import { decodeText, withApprovedTextFile } from "./file-reader.cjs";
 import { parseListFilesInput } from "./list-files-rules.cjs";
 import { discoveryOperation, discoveryPage, parseDiscoveryInput, type DiscoveryEntry, type DiscoveryInput } from "./project-discovery-rules.cjs";
 
@@ -28,6 +28,66 @@ function nameMatches(pattern: string, value: string) {
   }
   while (pat[p] === "*") p++;
   return p === pat.length;
+}
+
+
+async function searchTextFile(root: string, path: string, query: string, maxHits: number, deadline: number) {
+  return withApprovedTextFile(root, path, async (handle, size) => {
+    const bytes = Buffer.alloc(32_768);
+    const entries: DiscoveryEntry[] = [];
+    let line = 1, tail = "", excerpt: string | undefined;
+    let offset = 0, skipLf = false;
+    function consume(part: string) {
+      if (excerpt !== undefined) {
+        if (excerpt.length < 220) excerpt = (excerpt + part.slice(0, 220)).slice(0, 220);
+        return;
+      }
+      const text = tail + part;
+      const at = text.indexOf(query);
+      if (at >= 0) {
+        const start = Math.max(0, at - 24);
+        excerpt = text.slice(start, start + 220);
+        tail = "";
+      } else {
+        // Keep enough text for a match crossing chunks and for its preceding excerpt.
+        tail = text.slice(-(query.length + 24));
+      }
+    }
+    function finishLine() {
+      if (excerpt !== undefined) entries.push({ path, kind: "file", line, excerpt });
+      line++;
+      tail = "";
+      excerpt = undefined;
+    }
+    while (BigInt(offset) < size) {
+      if (performance.now() >= deadline) return { entries, truncated: true };
+      const length = Number(size - BigInt(offset) < BigInt(bytes.length) ? size - BigInt(offset) : BigInt(bytes.length));
+      let filled = 0;
+      while (filled < length) {
+        const { bytesRead } = await handle.read(bytes, filled, length - filled, offset + filled);
+        if (!bytesRead) throw new Error("File changed during scan");
+        filled += bytesRead;
+      }
+      const more = BigInt(offset + filled) < size;
+      let text = decodeText(bytes.subarray(0, filled), more);
+      const consumed = Buffer.byteLength(text);
+      if (!consumed) throw new Error("No usable text");
+      offset += consumed;
+      if (skipLf && text.startsWith("\n")) text = text.slice(1);
+      skipLf = text.endsWith("\r");
+      let start = 0;
+      for (const match of text.matchAll(/\r\n|[\r\n]/g)) {
+        const end = match.index!;
+        consume(text.slice(start, end));
+        finishLine();
+        if (entries.length >= maxHits) return { entries, truncated: true };
+        start = end + match[0].length;
+      }
+      consume(text.slice(start));
+    }
+    finishLine();
+    return { entries, truncated: entries.length >= maxHits };
+  });
 }
 
 export async function discoverApprovedProject(root: string, input: DiscoveryInput, bindingTag: string) {
@@ -74,16 +134,9 @@ export async function discoverApprovedProject(root: string, input: DiscoveryInpu
           if (searched >= maxFilesRead) { truncated = true; break scan; }
           searched++;
           try {
-            const { text, nextOffset } = await readApprovedFile(root, path);
-            const lines = text.split(/\r\n|\n|\r/);
-            if (nextOffset !== null) { lines.pop(); truncated = true; }
-            for (const [i, line] of lines.entries()) {
-              const at = line.indexOf(input.query!);
-              if (at < 0) continue;
-              const start = Math.max(0, at - 24);
-              hits.push({ path, kind: "file", line: i + 1, excerpt: line.slice(start, start + 220) });
-              if (hits.length >= maxMatches) { truncated = true; break scan; }
-            }
+            const result = await searchTextFile(root, path, input.query!, maxMatches - hits.length, deadline);
+            hits.push(...result.entries);
+            if (result.truncated) { truncated = true; break scan; }
           } catch { skipped++; }
         }
       }

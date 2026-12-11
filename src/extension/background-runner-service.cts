@@ -4,7 +4,7 @@ import {
   secureRunnerTransport,
   openRunnerSync,
 } from "./background-runner-sync.cjs";
-import { renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, isAbsolute, basename } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -31,16 +31,63 @@ async function main() {
     const file = join(root, "runner-credential.json");
     let last = Number.NaN;
     let request: ReturnType<typeof secureRunnerTransport> | undefined;
+    let pairedCredential: string | undefined;
+    const project = process.platform === "linux" ? {
+      approval: await import("./background-runner-project-grant.cjs"),
+      profile: await import("./background-runner-project-profile.cjs"),
+    } : undefined;
+    const winRuntime = join(root, "windows-build-v1");
+    const winCli = join(winRuntime, "npm", "bin", "npm-cli.js");
+    const winLauncher = join(winRuntime, "hooshix-host-node-build.exe");
+    const windows = process.platform === "win32" && existsSync(winCli) && existsSync(winLauncher)
+      ? await import("./background-runner-windows-node-profile.cjs") : undefined;
     async function transport(route: "poll" | "report", body?: object) {
       const revision = statSync(file).mtimeMs;
       if (!request || revision !== last) {
         const { origin, credential } = await loadRunnerCredential(file);
-        request = secureRunnerTransport(origin, credential);
+        pairedCredential = credential;
+        request = secureRunnerTransport(origin, credential, Boolean(project || windows));
         last = revision;
       }
       return request(route, body);
     }
-    const runner = openRunnerSync(join(root, "runner-state.sqlite"), transport);
+    const runner = openRunnerSync(join(root, "runner-state.sqlite"), transport, project
+      ? async (input,signal) => {
+        const credential=pairedCredential;
+        const read=()=>credential && project.approval.readNodeProjectApproval(root,input,credential);
+        const initial=read();
+        if(!initial) return {status:"failed",percent:0,output:"Approve this project for background build in VS Code"};
+        const current=()=>{
+          const latest=read();
+          return Boolean(latest && latest.grant.root===initial.grant.root &&
+            latest.grant.inode===initial.grant.inode && latest.grant.device===initial.grant.device &&
+            latest.toolchain===initial.toolchain && latest.mode===initial.mode && latest.manifestHash===initial.manifestHash);
+        };
+        const revoked=new AbortController();
+        const timer=setInterval(()=>{if(!current()) revoked.abort();},500);
+        try {
+          const job = { ...initial, signal: AbortSignal.any([signal,revoked.signal]), remainsApproved: current };
+          return job.mode === "direct-linux-v1"
+            ? await project.profile.runDirectLinuxBuild(job)
+            : await project.profile.runNodeBuildTest(job);
+        } finally {clearInterval(timer);}
+      } : windows ? async (input, signal) => {
+        const credential = pairedCredential;
+        const read = () => credential && windows.readWindowsBuildApproval(root, input, credential);
+        const initial = read();
+        if (!initial) return { status: "failed", percent: 0, output: "Approve this project for direct Windows build in VS Code" };
+        const current = () => {
+          const latest = read();
+          return Boolean(latest && latest.root === initial.root && latest.inode === initial.inode &&
+            latest.device === initial.device && latest.manifestHash === initial.manifestHash);
+        };
+        const revoked = new AbortController();
+        const timer = setInterval(() => { if (!current()) revoked.abort(); }, 500);
+        try {
+          return await windows.runWindowsProjectBuild(initial, process.execPath, winCli, winLauncher,
+            AbortSignal.any([signal, revoked.signal]), current);
+        } finally { clearInterval(timer); }
+      } : undefined);
     let stopping = false;
     const stop = () => {
       stopping = true;
@@ -79,12 +126,14 @@ async function main() {
           break;
         }
         runner.advanceBundledValidation();
+        runner.advanceProjectProfiles();
         await sleep(500);
       }
       await syncing;
     } finally {
       process.off("SIGTERM", stop);
       process.off("SIGINT", stop);
+      await runner.stopProjectProfiles();
       runner.close();
     }
   } finally {

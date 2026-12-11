@@ -20,6 +20,7 @@ test(
     const resource = origin + "/mcp";
     const scopes = [
       "mcp:status:read",
+      "mcp:terminal:shell",
       "mcp:projects:read",
       "mcp:projects:write",
     ];
@@ -181,6 +182,7 @@ test(
         "task_archive",
         "task_list",
         "task_upsert",
+        "terminal_execute",
       ]);
     } finally {
       if (child) {

@@ -1,8 +1,10 @@
 import deviceJobConfig from "./device-job-config.json";
 import vscode = require("vscode");
+import { projectPathJobName } from "./extension/project-path-rules.cjs";
 import { createHash } from "node:crypto";
 import {
   approveProjectDelete,
+  approveProjectPath,
   approveProjectWrite,
 } from "./extension/project-execute-ui.cjs";
 import type { ProjectWriteRequest } from "./extension/project-file-job.cjs";
@@ -32,7 +34,6 @@ import {
   createConnectionView,
   type ConnectionState,
 } from "./extension/connection-view.cjs";
-import { executeSudoCommand } from "./extension/terminal.cjs";
 import { createBackgroundRunnerControls } from "./extension/background-runner-controls.cjs";
 
 const connectionConfig = require("./connection-config.json") as {
@@ -184,6 +185,15 @@ function startDeviceJobs(token: string) {
       approveProjectWrite(projectFolders, namespace, request, () =>
         isCurrent(),
       ),
+    approveProjectPath: (request: import("./extension/project-path-rules.cjs").ProjectPathRequest) =>
+      approveProjectPath(projectFolders, namespace, request, isCurrent),
+    requestSudoPassword: async () =>
+      await vscode.window.showInputBox({
+        title: "sudo password",
+        prompt: "Enter the sudo password. It stays in this VS Code window.",
+        password: true,
+        ignoreFocusOut: true,
+      }),
     log: (line: string) => output.appendLine(line),
   };
   if (
@@ -206,14 +216,6 @@ function startDeviceJobs(token: string) {
         ...context,
         // Recheck the connection and approved folder before publishing a new file.
         canWrite: () => isCurrent() && workFolder === context.workFolder,
-        // A modal approval can take time; recheck before running the privileged command.
-        runSudoCommand: async (command: string) =>
-          isCurrent() && workFolder === context.workFolder
-            ? runApprovedSudo(
-                command,
-                () => isCurrent() && workFolder === context.workFolder,
-              )
-            : { error: "sudo_cancelled" },
         hasUnsavedChanges: (path) =>
           vscode.workspace.textDocuments.some(
             (doc) =>
@@ -237,6 +239,21 @@ function startDeviceJobs(token: string) {
     activeDeviceJobs.add(task);
     void task.then(() => activeDeviceJobs.delete(task));
   }
+  const pollSpecial = (lane: true | "patch" | "path", name: string) => void (async () => {
+    while (isCurrent()) {
+      try {
+        const job = await device.nextDeviceJob(token, signal, lane);
+        if (!isCurrent()) return;
+        if (job?.operation.name === name) launch(job);
+        else await sleep(1000, undefined, {signal});
+      } catch (error) {
+        if (!isCurrent() || (error instanceof DeviceRequestError && [401,404].includes(error.status))) return;
+        await sleep(Math.min(2_147_483_647, Math.max(15_000, error instanceof DeviceRequestError ? error.retryAfterMs : 0)), undefined, {signal}).catch(() => undefined);
+      }
+    }
+  })();
+  pollSpecial("patch","project_apply_patch");
+  if (process.platform === "linux") pollSpecial("path", projectPathJobName);
   void (async () => {
     try {
       while (isCurrent()) {
@@ -284,6 +301,7 @@ function startDeviceJobs(token: string) {
     } catch {
       // Cancelling the channel also cancels a pending retry.
     } finally {
+      controller.abort();
       if (deviceJobs === controller) deviceJobs = undefined;
     }
   })();
@@ -401,95 +419,6 @@ async function pairInBrowser(signal: AbortSignal) {
 
 function localWorkspaceAllowed() {
   return !vscode.env.remoteName && vscode.workspace.isTrusted;
-}
-
-function waitForTerminalShellIntegration(
-  terminal: vscode.Terminal,
-  timeoutMs = 10_000,
-): Promise<vscode.TerminalShellIntegration | undefined> {
-  if (terminal.shellIntegration)
-    return Promise.resolve(terminal.shellIntegration);
-  return new Promise((resolve) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let subscription: vscode.Disposable | undefined;
-    const finish = (integration?: vscode.TerminalShellIntegration) => {
-      if (timer) clearTimeout(timer);
-      subscription?.dispose();
-      resolve(integration);
-    };
-    subscription = vscode.window.onDidChangeTerminalShellIntegration(
-      (event) => {
-        if (event.terminal === terminal) finish(event.shellIntegration);
-      },
-    );
-    if (terminal.shellIntegration) {
-      finish(terminal.shellIntegration);
-      return;
-    }
-    timer = setTimeout(() => finish(), timeoutMs);
-  });
-}
-
-// Keep the approval prompt on one short line so the request cannot hide text.
-function commandPreview(command: string) {
-  const flat = command.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
-  return flat.length > 300 ? flat.slice(0, 300) + "…" : flat;
-}
-
-async function runApprovedSudo(
-  command: string,
-  stillAllowed: () => boolean = localWorkspaceAllowed,
-) {
-  if (!stillAllowed()) return { error: "sudo_cancelled" };
-  const approval = await vscode.window.showWarningMessage(
-    `A device request wants to run: ${commandPreview(command)}`,
-    {
-      modal: true,
-      detail:
-        "The command will run with sudo in a visible local VS Code terminal after you enter your password.",
-    },
-    "Run command",
-  );
-  if (approval !== "Run command" || !stillAllowed())
-    return { error: "sudo_cancelled" };
-
-  const terminal = vscode.window.createTerminal({
-    name: "HooshiX sudo command",
-    ...(workFolder ? { cwd: workFolder } : {}),
-  });
-  terminal.show();
-  const integration = await waitForTerminalShellIntegration(terminal);
-  if (!integration) {
-    terminal.dispose();
-    return { error: "interactive_terminal_unavailable" };
-  }
-  const shellIntegration = {
-    executeCommand(executable: string, args: string[]) {
-      const execution = integration.executeCommand(executable, args);
-      let subscription: vscode.Disposable | undefined;
-      const exitCode = new Promise<number | undefined>((resolve) => {
-        subscription = vscode.window.onDidEndTerminalShellExecution((event) => {
-          if (event.terminal !== terminal || event.execution !== execution)
-            return;
-          subscription?.dispose();
-          resolve(event.exitCode);
-        });
-      });
-      return {
-        read: () => execution.read(),
-        exitCode,
-        dispose: () => subscription?.dispose(),
-      };
-    },
-  };
-  return executeSudoCommand(command, terminal, shellIntegration, () =>
-    vscode.window.showInputBox({
-      title: "sudo authentication",
-      prompt: "Enter your sudo password. It stays in this VS Code window.",
-      password: true,
-      ignoreFocusOut: true,
-    }),
-  );
 }
 
 /**
@@ -649,7 +578,9 @@ export async function activate(context: vscode.ExtensionContext) {
       : undefined;
     if (revision !== folderRevision || !localWorkspaceAllowed()) return;
     workFolder = root;
-    if (deviceToken) startDeviceJobs(deviceToken);
+    // Disabling local tools must stop every handler, including the terminal.
+    if (deviceToken && choice()?.mode !== "disabled")
+      startDeviceJobs(deviceToken);
   }
   const runner = createBackgroundRunnerControls(context, {
     origin: connectionConfig.origin,
@@ -778,7 +709,7 @@ export async function activate(context: vscode.ExtensionContext) {
                 " (" +
                 projectId +
                 ")" +
-                "\nFile change prompts follow the hub policy.",
+                "\nFile operations use this project's Execute grant.",
             },
             "Link This Folder",
           );
@@ -936,7 +867,7 @@ export async function activate(context: vscode.ExtensionContext) {
     if (restoreEpoch === projectFolderRestoreEpoch)
       projectFolders.restore(projectNamespace(token), saved);
     deviceToken = token;
-    startDeviceJobs(token);
+    if (choice()?.mode !== "disabled") startDeviceJobs(token);
     updateState("checking", "HooshiX: checking the saved device connection.");
     void pollDevice(token, step);
   } catch {
