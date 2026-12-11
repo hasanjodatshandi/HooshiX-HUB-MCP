@@ -1,7 +1,9 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open, realpath, stat } from "node:fs/promises";
-import { isAbsolute, join, parse } from "node:path";
-import { isProtectedDevicePath } from "./device-work-folder.cjs";
+import { lstat, open, realpath, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, parse } from "node:path";
+import { isBroadDeviceFolder, isProtectedDevicePath } from "./device-work-folder.cjs";
 import { runOriginalProject } from "./original-project-view.cjs";
 
 // A fixed profile, not a way to send remote shell text to a host.
@@ -82,5 +84,84 @@ export async function runNodeBuildTest({
     return failed("Project build or tests failed");
   } catch {
     return active() ? failed("Isolated project prerequisites unavailable") : interrupted();
+  }
+}
+
+export async function inspectDirectLinuxManifest(root: string) {
+  try {
+    if (await isBroadDeviceFolder(root) || root !== await realpath(root)) return;
+    const manifest = await open(join(root, "package.json"),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const first = await manifest.stat({ bigint: true });
+      if (!first.isFile() || first.nlink !== 1n || first.size > 65_536n) return;
+      const bytes = Buffer.alloc(65_537);
+      const { bytesRead } = await manifest.read(bytes, 0, bytes.length, 0);
+      if (BigInt(bytesRead) !== first.size) return;
+      const payload = bytes.subarray(0, bytesRead);
+      const data = JSON.parse(payload.toString("utf8"));
+      if (!["build", "test"].every((key) => typeof data?.scripts?.[key] === "string" &&
+        data.scripts[key].trim())) return;
+      return createHash("sha256").update(payload).digest("hex");
+    } finally { await manifest.close(); }
+  } catch { return; }
+}
+
+function runDirectScript(node: string, cli: string, root: string, script: "build" | "test", signal: AbortSignal) {
+  return new Promise<boolean>((resolve) => {
+    if (signal.aborted) { resolve(false); return; }
+    // A separate group lets cancellation stop the npm process and its ordinary child processes.
+    const child = spawn(node, [cli, "--offline", "--ignore-scripts", "--loglevel=error",
+      "--script-shell", "/bin/sh", "run", script], {
+      cwd: root, detached: true, shell: false, stdio: "ignore",
+      env: { PATH: dirname(node) + ":/usr/bin:/bin", LANG: "C.UTF-8" },
+    });
+    const abort = () => {
+      if (!child.pid) return;
+      try { process.kill(-child.pid, "SIGKILL"); } catch { /* Already stopped. */ }
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+    child.once("error", () => {
+      signal.removeEventListener("abort", abort);
+      resolve(false);
+    });
+    child.once("close", (status) => {
+      signal.removeEventListener("abort", abort);
+      resolve(status === 0 && !signal.aborted);
+    });
+  });
+}
+
+// No sandbox: direct execution is only reached after separate, explicit local consent.
+export async function runDirectLinuxBuild({ grant, toolchain, manifestHash, remainsApproved, signal }: {
+  grant: NodeBuildGrant; toolchain: string; manifestHash: string;
+  remainsApproved: () => boolean; signal: AbortSignal;
+}): Promise<NodeBuildResult> {
+  const running = () => !signal.aborted && remainsApproved();
+  if (process.platform !== "linux" || process.getuid?.() === 0)
+    return failed("Direct Linux build requires an ordinary user");
+  if (!running()) return interrupted();
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(600_000)]);
+  try {
+    const node = join(toolchain, "bin", "node");
+    const cli = join(toolchain, "lib", "node_modules", "npm", "bin", "npm-cli.js");
+    for (const path of [node, cli]) {
+      const info = await lstat(path);
+      if (!info.isFile() || info.isSymbolicLink() || await realpath(path) !== path)
+        return failed("Bundled Node toolchain unavailable");
+    }
+    for (const script of ["build", "test"] as const) {
+      const found = await makeNodeBuildGrant(grant.root);
+      if (found?.root !== grant.root || found.device !== grant.device || found.inode !== grant.inode ||
+          await inspectDirectLinuxManifest(grant.root) !== manifestHash)
+        return failed("Project or npm scripts changed; approve the project again");
+      if (!running()) return interrupted();
+      if (!await runDirectScript(node, cli, grant.root, script, deadline))
+        return running() ? failed(deadline.aborted ? "Project build timed out" : "Project build or tests failed") : interrupted();
+    }
+    return running() ? { status: "complete", percent: 100, output: "Project build and tests passed" } : interrupted();
+  } catch {
+    return running() ? failed("Direct Linux build prerequisites unavailable") : interrupted();
   }
 }

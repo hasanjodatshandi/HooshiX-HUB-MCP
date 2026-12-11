@@ -214,7 +214,7 @@ export function createBackgroundRunnerControls(
         }
         if (process.platform !== "linux") return false;
         return await saveNodeProjectApproval(storage,{projectId,folderGrantId},root,
-          join(context.extensionUri.fsPath,"dev-tools"),source.origin,()=>current() && vscode.workspace.isTrusted);
+          join(context.extensionUri.fsPath,"dev-tools"),source.origin,()=>current() && vscode.workspace.isTrusted,"direct-linux-v1");
       } catch { return false; }
     },
     visible: Boolean(manager),

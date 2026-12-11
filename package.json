@@ -2,7 +2,7 @@
   "name": "hooshix-mcp-hub-preview",
   "displayName": "HooshiX",
   "description": "Invite-only HooshiX: read device connection status from ChatGPT.",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "publisher": "hooshix",
   "private": true,
   "type": "module",

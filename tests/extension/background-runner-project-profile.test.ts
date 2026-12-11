@@ -136,3 +136,29 @@ test("the Runner records a build once, survives reconnect, and does not replay a
     assert.equal(report.findLast(row=>row.id===interruptedId)?.status,"interrupted");
   } finally {recovered.close();}
 });
+
+import { inspectDirectLinuxManifest, runDirectLinuxBuild } from "../../out/extension/background-runner-project-profile.cjs";
+
+test("the direct Linux profile writes to the approved project and refuses changed scripts", {
+  timeout: 25_000,
+  skip: process.platform !== "linux" || !toolchain || process.getuid?.() === 0,
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "hx-direct-linux-project-"));
+  t.after(() => rm(root,{recursive:true,force:true}));
+  const manifest = join(root,"package.json");
+  const config = {name:"direct-linux-fixture",version:"1.0.0",scripts:{build:"node build.cjs",test:"node --test verify.cjs"}};
+  await writeFile(manifest, JSON.stringify(config));
+  await writeFile(join(root,"build.cjs"),'require("node:fs").writeFileSync("direct-built.txt","project-root");');
+  await writeFile(join(root,"verify.cjs"),'require("node:assert/strict").equal(require("node:fs").readFileSync("direct-built.txt","utf8"),"project-root");');
+  const grant = await makeNodeBuildGrant(root);
+  const manifestHash = await inspectDirectLinuxManifest(root);
+  assert.ok(grant && manifestHash);
+  const input = {grant,manifestHash,toolchain:toolchain!,remainsApproved:()=>true,signal:new AbortController().signal};
+  assert.equal((await runDirectLinuxBuild(input)).status,"complete");
+  assert.equal(await readFile(join(root,"direct-built.txt"),"utf8"),"project-root");
+  config.scripts.build = "node changed.cjs";
+  await writeFile(manifest,JSON.stringify(config));
+  const changed=await runDirectLinuxBuild(input);
+  assert.equal(changed.status,"failed");
+  assert.match(changed.output,/approve the project again/);
+});

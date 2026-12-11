@@ -12,11 +12,12 @@ import { openProjectStore } from "../../out/server/project-store.js";
 import { createLocalProjectFolders } from "../../out/extension/project-folders.cjs";
 import { saveRunnerCredential } from "../../out/extension/background-runner-credential.cjs";
 import { readNodeProjectApproval, saveNodeProjectApproval } from "../../out/extension/background-runner-project-grant.cjs";
-import { runNodeBuildTest } from "../../out/extension/background-runner-project-profile.cjs";
+import { runDirectLinuxBuild, runNodeBuildTest } from "../../out/extension/background-runner-project-profile.cjs";
 import { openRunnerSync } from "../../out/extension/background-runner-sync.cjs";
 
 const toolchain = process.env.HOOSHIX_RUNNER_TEST_TOOLCHAIN;
-test("MCP project build crosses a real hub restart and reports once without an editor", {
+for (const mode of ["isolated", "direct-linux-v1"] as const) {
+test("MCP project build crosses a real hub restart and reports once without an editor (" + mode + ")", {
   timeout: 25_000, skip: process.platform!=="linux" || !toolchain,
 }, async t=>{
   const dir=await mkdtemp(join(tmpdir(),"hooshix-mcp-project-runner-"));
@@ -25,8 +26,9 @@ test("MCP project build crosses a real hub restart and reports once without an e
   await writeFile(join(root,"package.json"),JSON.stringify({name:"runner-live-fixture",version:"1.0.0",
     scripts:{build:"node build.cjs",test:"node --test verify.cjs"}}));
   await writeFile(join(root,"source.txt"),"phase-five");
-  await writeFile(join(root,"build.cjs"),'const fs=require("node:fs");setTimeout(()=>fs.writeFileSync("/tmp/compiled",fs.readFileSync("source.txt","utf8")),900);');
-  await writeFile(join(root,"verify.cjs"),'require("node:assert/strict").equal(require("node:fs").readFileSync("/tmp/compiled","utf8"),"phase-five");');
+  const artifact = mode === "isolated" ? "/tmp/compiled" : "direct-compiled.txt";
+  await writeFile(join(root,"build.cjs"),'const fs=require("node:fs");setTimeout(()=>fs.writeFileSync('+JSON.stringify(artifact)+',fs.readFileSync("source.txt","utf8")),900);');
+  await writeFile(join(root,"verify.cjs"),'require("node:assert/strict").equal(require("node:fs").readFileSync('+JSON.stringify(artifact)+',"utf8"),"phase-five");');
   const projects=openProjectStore(join(dir,"projects.sqlite"));
   const owned=projects.create("owner",{name:"Node Fixture",goal:"Runner build",requestId:"own"});
   if(owned.kind!=="ok") assert.fail("Cannot make fixture project");
@@ -64,7 +66,7 @@ test("MCP project build crosses a real hub restart and reports once without an e
   await saveRunnerCredential(join(storage,"runner-credential.json"),credential,issuer);
   const key={projectId,folderGrantId};
   assert.equal(readNodeProjectApproval(storage,key,credential),undefined);
-  assert.equal(await saveNodeProjectApproval(storage,key,root,toolchain!,issuer,()=>true),true);
+  assert.equal(await saveNodeProjectApproval(storage,key,root,toolchain!,issuer,()=>true,mode),true);
   assert.equal(readNodeProjectApproval(storage,key,"wrong"),undefined);
   assert.equal(readNodeProjectApproval(storage,{projectId,folderGrantId:projectId},credential),undefined);
 
@@ -105,7 +107,8 @@ test("MCP project build crosses a real hub restart and reports once without an e
     starts++;received();
     const approved=readNodeProjectApproval(storage,input,credential);
     assert.ok(approved);
-    return runNodeBuildTest({...approved,signal,remainsApproved:()=>Boolean(readNodeProjectApproval(storage,input,credential))});
+    const options = {...approved,signal,remainsApproved:()=>Boolean(readNodeProjectApproval(storage,input,credential))};
+    return options.mode === "direct-linux-v1" ? runDirectLinuxBuild(options) : runNodeBuildTest(options);
   });
   try {
     await runner.sync();
@@ -125,5 +128,7 @@ test("MCP project build crosses a real hub restart and reports once without an e
     assert.deepEqual(logs.structuredContent.reports.map((report:{status:string})=>report.status),["running","complete"]);
     assert.equal((await rpc("background_job_logs",{jobId:queued.jobId},"other")).isError,true);
     assert.equal(await readFile(join(root,"source.txt"),"utf8"),"phase-five");
+    if (mode === "direct-linux-v1") assert.equal(await readFile(join(root,artifact),"utf8"),"phase-five");
   } finally {await runner.stopProjectProfiles();runner.close();}
 });
+}
