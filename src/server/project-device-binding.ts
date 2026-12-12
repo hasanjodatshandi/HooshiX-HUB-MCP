@@ -1,3 +1,4 @@
+import type { DeviceSidebarActions } from "./device-sidebar-actions.js";
 import type { ProjectMemories } from "./projects/application/memories.js";
 import type { IncomingMessage } from "node:http";
 import { projectDeviceId, type Device } from "./devices/domain.js";
@@ -41,6 +42,7 @@ export async function bindDeviceProjectFolder(
   confirm?: BindDeviceProject,
   list?: ListDeviceProjects,
   memories?: DeviceProjectMemories,
+  sidebar?: DeviceSidebarActions,
 ) {
   if (!bind) return reply(404, { error: "not_found" });
   if (!device || !current()) return reply(401, { error: "unauthorized" });
@@ -53,7 +55,7 @@ export async function bindDeviceProjectFolder(
     for await (const chunk of request) {
       size += chunk.length;
       // JSON can encode one input byte in up to six escaped bytes.
-      if (size > (memories ? 6 * 16_384 + 512 : 512))
+      if (size > (memories || sidebar ? 6 * 16_384 + 512 : 512))
         return reply(400, { error: "invalid_input" });
       chunks.push(chunk);
     }
@@ -119,6 +121,38 @@ export async function bindDeviceProjectFolder(
       );
     } catch {
       return reply(503, { error: "project_storage_unavailable" });
+    }
+  }
+  if (
+    input &&
+    typeof input === "object" &&
+    "action" in input &&
+    [
+      "create_project",
+      "rename_project",
+      "delete_project",
+      "create_memory",
+      "delete_memory",
+      "list_jobs",
+      "delete_job",
+    ].includes(String(input.action))
+  ) {
+    if (!sidebar) return reply(404, { error: "not_found" });
+    try {
+      const result = await sidebar(device.account, input, current);
+      if (!current()) return reply(401, { error: "unauthorized" });
+      return reply(
+        "error" in result && result.error
+          ? result.error === "unauthorized"
+            ? 401
+            : result.error === "not_found"
+              ? 404
+              : 409
+          : 200,
+        result,
+      );
+    } catch {
+      return reply(503, { error: "sidebar_unavailable" });
     }
   }
   if (size > 512) return reply(400, { error: "invalid_input" });

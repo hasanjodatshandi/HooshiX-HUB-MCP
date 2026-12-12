@@ -50,6 +50,11 @@ export type DeviceJobStore = {
   ready(
     account: string,
   ): Promise<{ jobId: string; operation: string; status: DeviceJobStatus }[]>;
+  listBackground(
+    account: string,
+    before?: string,
+  ): Promise<{ jobId: string; operation: string; status: DeviceJobStatus }[]>;
+  removeFinished(account: string, id: string): Promise<boolean>;
   prune(): Promise<void>;
   close(): Promise<void>;
 };

@@ -123,6 +123,37 @@ export function createJobJournal(
         status: status === "interrupted" ? "failed" : status,
       }));
     },
+    async listBackground(account, before) {
+      const rows = await em.fork().find(
+        DeviceJobEntity,
+        {
+          account,
+          background: 1,
+          expiresAt: { $gt: now() },
+          ...(before ? { id: { $gt: before } } : {}),
+        },
+        {
+          fields: ["id", "operation", "status"],
+          orderBy: { id: "asc" },
+          limit: 26,
+        },
+      );
+      return rows.map(({ id, operation, status }) => ({
+        jobId: id,
+        operation,
+        status: status === "interrupted" ? "failed" : status,
+      }));
+    },
+    async removeFinished(account, id) {
+      return (
+        (await em.fork().nativeDelete(DeviceJobEntity, {
+          account,
+          id,
+          background: 1,
+          status: { $in: ["complete", "failed", "interrupted"] },
+        })) === 1
+      );
+    },
     async prune() {
       await em
         .fork()

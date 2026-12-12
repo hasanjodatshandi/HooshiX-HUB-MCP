@@ -1,3 +1,4 @@
+import type { DeviceSidebarActions } from "./device-sidebar-actions.js";
 import type {
   IncomingMessage,
   RequestListener,
@@ -32,6 +33,7 @@ type DeviceRoutes = {
   confirmProjectFolder?: BindDeviceProject;
   listDeviceProjects?: ListDeviceProjects;
   deviceProjectMemories?: DeviceProjectMemories;
+  sidebar?: DeviceSidebarActions;
 };
 
 // If the enrollment response is lost, the device can check with the key it already has.
@@ -297,6 +299,7 @@ export function createDeviceRequestHandler(
         routes.confirmProjectFolder,
         routes.listDeviceProjects,
         routes.deviceProjectMemories,
+        routes.sidebar,
       );
     }
     if (req.url === "/status") return readStatus(bearer, reply, routes);

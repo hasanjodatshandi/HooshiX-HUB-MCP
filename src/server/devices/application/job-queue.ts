@@ -308,6 +308,35 @@ export function createDeviceJobs(
           status: entry.state.status,
         }));
     },
+    listBackground(account: string, before?: string) {
+      return exclusive(async () => {
+        if (store) return store.listBackground(account, before);
+        await prune();
+        return [...background.entries()]
+          .filter(
+            ([id, entry]) =>
+              entry.account === account && (!before || id > before),
+          )
+          .sort(([a], [b]) => a.localeCompare(b))
+          .slice(0, 26)
+          .map(([jobId, entry]) => ({
+            jobId,
+            operation: entry.operation,
+            status: entry.state.status,
+          }));
+      });
+    },
+    removeFinished(account: string, id: string) {
+      return exclusive(async () => {
+        if (store) return store.removeFinished(account, id);
+        const entry = background.get(id);
+        return (
+          entry?.account === account &&
+          "result" in entry.state &&
+          background.delete(id)
+        );
+      });
+    },
     /**
      * Delivers the next unsent job for this device without waiting for earlier jobs to finish.
      * If none is available, waits up to 12 seconds for a new job, or until the request is aborted.

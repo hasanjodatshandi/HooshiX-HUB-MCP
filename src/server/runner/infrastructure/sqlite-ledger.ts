@@ -230,6 +230,21 @@ function repository(em: EntityManager): RunnerRepository {
         input: { projectId: project, folderGrantId: grant_id },
       }));
     },
+    async removeFinished(account, id) {
+      const em = manager();
+      if (
+        (await em.nativeDelete(RunnerJobEntity, {
+          account,
+          id,
+          status: { $in: ["complete", "failed", "interrupted", "cancelled"] },
+        })) !== 1
+      )
+        return false;
+      await em.nativeDelete(RunnerReportEntity, { id });
+      await em.nativeDelete(RunnerProjectEntity, { id });
+      await em.nativeDelete(RunnerCancellationEntity, { id });
+      return true;
+    },
     async cancelQueued(account, id) {
       await manager().nativeUpdate(
         RunnerJobEntity,

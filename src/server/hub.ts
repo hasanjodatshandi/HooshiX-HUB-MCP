@@ -1,3 +1,5 @@
+import { createDeviceSidebarActions } from "./device-sidebar-actions.js";
+import type { ProjectServices } from "./projects/application/services.js";
 import { openRunnerLedger } from "./background-runner-ledger.js";
 import { createRunnerHttp } from "./background-runner-http.js";
 import { LARGE_FILE_IO_TIMEOUT_MS } from "../shared/write-file-rules.cjs";
@@ -36,6 +38,7 @@ type HubOptions = {
   bindProjectFolder?: import("./project-device-binding.js").BindDeviceProject;
   confirmProjectFolder?: import("./project-device-binding.js").BindDeviceProject;
   listDeviceProjects?: import("./project-device-binding.js").ListDeviceProjects;
+  sidebarProjects?: ProjectServices;
   deviceProjectMemories?: import("./project-device-binding.js").DeviceProjectMemories;
   heartbeatTtl?: number;
   freshStatusMs?: number;
@@ -79,6 +82,7 @@ export function createHub(
     confirmProjectFolder,
     listDeviceProjects,
     deviceProjectMemories,
+    sidebarProjects,
     projectExecution,
     skipProjectFileConfirmation = false,
     heartbeatTtl = 18000,
@@ -149,6 +153,28 @@ export function createHub(
             : undefined;
         })(req, res)
     : undefined;
+  const sidebar =
+    sidebarProjects &&
+    createDeviceSidebarActions(sidebarProjects, {
+      async list(owner, source, cursor) {
+        if (source === "runner")
+          return openRunner
+            ? (await getRunnerLedger()).list(owner, 25, cursor)
+            : { jobs: [], nextBeforeJobId: null };
+        const rows = (await jobs?.listBackground(owner, cursor)) ?? [];
+        return {
+          jobs: rows.slice(0, 25),
+          nextBeforeJobId: rows.length > 25 ? (rows[24]?.jobId ?? null) : null,
+        };
+      },
+      async delete(owner, source, id) {
+        if (source === "runner")
+          return (
+            !!openRunner && (await getRunnerLedger()).removeFinished(owner, id)
+          );
+        return (await jobs?.removeFinished(owner, id)) ?? false;
+      },
+    });
   const server = createServer(
     createDeviceRequestHandler({
       ...(runnerRoute
@@ -159,6 +185,7 @@ export function createHub(
           }
         : {}),
       jobs,
+      ...(sidebar ? { sidebar } : {}),
       verifyPairToken,
       ...(bindProjectFolder ? { bindProjectFolder } : {}),
       ...(confirmProjectFolder ? { confirmProjectFolder } : {}),

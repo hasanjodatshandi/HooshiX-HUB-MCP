@@ -55,6 +55,7 @@ export type RunnerRepository = {
     identity: RunnerIdentity,
     withProfile: boolean,
   ): Promise<PendingRunnerJob[]>;
+  removeFinished(account: string, id: string): Promise<boolean>;
   cancelQueued(account: string, id: string): Promise<void>;
   requestCancellation(id: string): Promise<void>;
   isCancellationRequested(id: string): Promise<boolean>;
@@ -190,6 +191,8 @@ export function createRunnerLedger(
         moreRetainedReports: entries.length > limit,
       };
     },
+    removeFinished: (account: string, id: string) =>
+      store.write((tx) => tx.removeFinished(account, id)),
     async cancel(account: string, id: string) {
       return store.write(async (transaction) => {
         const job = await transaction.getJob(account, id);
