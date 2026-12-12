@@ -15,6 +15,12 @@ import { randomUUID } from "node:crypto";
 import { basename, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
+import {
+  installRunnerDependencies,
+  prepareRunnerModuleDirectory,
+  runnerDependenciesChanged,
+  runnerWorkerFiles,
+} from "./runner/worker-files.cjs";
 
 const systemctl = promisify(execFile);
 const safePath = /^\/[a-zA-Z0-9._/-]+$/;
@@ -72,19 +78,10 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
     : "# Owned by HooshiX local runner preview\n";
   const worker = join(options.storage, "background-runner-agent.cjs");
   const heartbeat = join(options.storage, "heartbeat.json");
-  const bundledStore = join(
+  const workerFiles = runnerWorkerFiles(
     options.bundledWorker,
-    "..",
-    "background-runner-preview-store.cjs",
-  );
-  const hubModules = [
-    "background-runner-credential.cjs","background-runner-sync.cjs",
-    "background-runner-project-grant.cjs","background-runner-project-profile.cjs",
-    "device-work-folder.cjs","original-project-view.cjs",
-  ];
-  const installedStore = join(
-    options.storage,
-    "background-runner-preview-store.cjs",
+    worker,
+    options.withHubSync ? "linux" : "preview",
   );
   const run = async (...args: string[]) =>
     systemctl("/usr/bin/systemctl", ["--user", ...args], {
@@ -180,59 +177,61 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
     )
       throw new Error("unsafe_storage");
     await mkdir(options.unitDir, { recursive: true, mode: 0o700 });
+    if (previous === undefined || options.withHubSync)
+      await prepareRunnerModuleDirectory(options.storage);
     if (previous === undefined) {
-      await copyFile(options.bundledWorker, worker, fsConstants.COPYFILE_EXCL);
-      let copiedStore = false;
+      await installRunnerDependencies(options.bundledWorker, options.storage);
       const copiedModules: string[] = [];
       try {
-        await copyFile(bundledStore, installedStore, fsConstants.COPYFILE_EXCL);
-        copiedStore = true;
-        if (options.withHubSync)
-          for (const name of hubModules) {
-            const destination = join(options.storage, name);
-            await copyFile(
-              join(options.bundledWorker, "..", name),
-              destination,
-              fsConstants.COPYFILE_EXCL,
-            );
-            copiedModules.push(destination);
-          }
+        for (const [source, destination] of workerFiles) {
+          await copyFile(source, destination, fsConstants.COPYFILE_EXCL);
+          copiedModules.push(destination);
+        }
         await writeFile(unit, unitText, { flag: "wx", mode: 0o600 });
       } catch (error) {
-        await rm(worker, { force: true });
-        if (copiedStore) await rm(installedStore, { force: true });
         for (const file of copiedModules) await rm(file, { force: true });
         throw error;
       }
     }
     if (previous !== undefined && options.withHubSync) {
       // Only replace an older packaged worker while disabled and fully stopped.
-      const updates = [[options.bundledWorker,worker],[bundledStore,installedStore],
-        ...hubModules.map(name => [join(options.bundledWorker,"..",name),join(options.storage,name)])] as [string,string][];
-      const changed: [string,string][]=[];
-      for (const [source,dest] of updates) {
-        const expected=await readFile(source);
-        const installed=await readFile(dest).catch((e:NodeJS.ErrnoException)=>{
-          if(e.code==="ENOENT") return undefined;
-          throw e;
-        });
-        if(!installed?.equals(expected)) changed.push([source,dest]);
+      const changed: [string, string][] = [];
+      for (const [source, dest] of workerFiles) {
+        const expected = await readFile(source);
+        const installed = await readFile(dest).catch(
+          (e: NodeJS.ErrnoException) => {
+            if (e.code === "ENOENT") return undefined;
+            throw e;
+          },
+        );
+        if (!installed?.equals(expected)) changed.push([source, dest]);
       }
-      if(changed.length) {
-        const state=await status();
-        if(state!=="stopped") throw new Error("disable_runner_and_wait_before_upgrade");
-        const staged: [string,string][]=[];
+      if (
+        changed.length ||
+        (await runnerDependenciesChanged(
+          options.bundledWorker,
+          options.storage,
+        ))
+      ) {
+        const state = await status();
+        if (state !== "stopped")
+          throw new Error("disable_runner_and_wait_before_upgrade");
+        await installRunnerDependencies(options.bundledWorker, options.storage);
+        const staged: [string, string][] = [];
         try {
-          for(const [source,dest] of changed) {
-            const temporary=join(options.storage,"runner-upgrade-"+randomUUID());
-            await copyFile(source,temporary,fsConstants.COPYFILE_EXCL);
-            staged.push([temporary,dest]);
+          for (const [source, dest] of changed) {
+            const temporary = join(
+              options.storage,
+              "runner-upgrade-" + randomUUID(),
+            );
+            await copyFile(source, temporary, fsConstants.COPYFILE_EXCL);
+            staged.push([temporary, dest]);
           }
-          // Install dependencies before the entry point; no job can run while stopped.
-          staged.sort((a,b)=>Number(a[1]===worker)-Number(b[1]===worker));
-          for(const [temporary,dest] of staged) await rename(temporary,dest);
+          // workerFiles orders dependencies before the entry point.
+          for (const [temporary, dest] of staged) await rename(temporary, dest);
         } finally {
-          for(const [temporary] of staged) await rm(temporary,{force:true});
+          for (const [temporary] of staged)
+            await rm(temporary, { force: true });
         }
       }
     }

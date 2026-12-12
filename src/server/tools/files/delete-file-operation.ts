@@ -1,7 +1,7 @@
 import {
   deleteFileErrors,
   type DeleteFileResult,
-} from "../../../extension/delete-file-rules.cjs";
+} from "../../../shared/delete-file-rules.cjs";
 import type { DeviceOperation } from "../../device-jobs.js";
 
 const errors: ReadonlySet<string> = new Set(deleteFileErrors);

@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
-import { parseEditFileInput } from "../../../extension/edit-file-rules.cjs";
-import { MAX_WRITE_BYTES } from "../../../extension/write-file-rules.cjs";
+import { parseEditFileInput } from "../../../shared/edit-file-rules.cjs";
+import { MAX_WRITE_BYTES } from "../../../shared/write-file-rules.cjs";
 import { MCP_FILES_EDIT_SCOPE } from "../../../mcp-access.js";
 import type { McpTool } from "../register-tools.js";
 

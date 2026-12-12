@@ -22,7 +22,11 @@ export async function approveProjectWrite(
   const { projectId, path, text } = request;
   const position = request.position;
   const patch = request.patch;
-  const action = patch ? "Apply This Patch" : position ? "Insert This Text" : "Create This File";
+  const action = patch
+    ? "Apply This Patch"
+    : position
+      ? "Insert This Text"
+      : "Create This File";
   const location = position || patch ? "Existing file: " : "New file: ";
   const where =
     position?.at === "position"
@@ -49,10 +53,15 @@ export async function approveProjectWrite(
               "\n" +
               location +
               path +
-              (patch?.type === "replace" ? "\n\nReplace exact text:\n" + patch.find
-                : patch?.type === "append" ? "\nAppend at: " + patch.at
-                : where ? "\nInsert at: " + where : "") +
-              (patch?.type === "replace" && !text ? "\n\nWith: empty text (remove exact match)."
+              (patch?.type === "replace"
+                ? "\n\nReplace exact text:\n" + patch.find
+                : patch?.type === "append"
+                  ? "\nAppend at: " + patch.at
+                  : where
+                    ? "\nInsert at: " + where
+                    : "") +
+              (patch?.type === "replace" && !text
+                ? "\n\nWith: empty text (remove exact match)."
                 : "\n\nProposed UTF-8 content:\n" + text),
           },
           action,
@@ -100,20 +109,45 @@ export async function approveProjectDelete(
 export function approveProjectPath(
   folders: ReturnType<typeof createLocalProjectFolders>,
   namespace: string,
-  request: import("./project-path-rules.cjs").ProjectPathRequest,
+  request: import("../shared/project-path-rules.cjs").ProjectPathRequest,
   current: () => boolean,
 ) {
   const { projectId, folderGrantId, expiresAt, kind, path, to } = request;
-  const action = kind === "rmdir_tree" ? "Permanently Delete Folder and Contents" : "Allow This Operation";
-  return resolveProjectMutation(folders, namespace, { projectId, folderGrantId, expiresAt }, current,
-    confirmWhenRequired(async (root) =>
-      await vscode.window.showWarningMessage(kind === "rmdir_tree"
-        ? "Permanently delete this folder and every file and subfolder inside it?"
-        : "Allow this HooshiX project path operation?", {
-        modal: true,
-        detail: "Operation: " + kind + "\nProject: " + projectId + "\nFolder: " + root +
-          "\nPath: " + path + (to ? "\nDestination: " + to : "") +
-          (kind === "rmdir_tree" ? "\n\nAll contents will be removed. This bypasses Trash and cannot be undone."
-            : kind === "rmdir" ? "\n\nPermanently remove this empty folder." : ""),
-      }, action) === action));
+  const action =
+    kind === "rmdir_tree"
+      ? "Permanently Delete Folder and Contents"
+      : "Allow This Operation";
+  return resolveProjectMutation(
+    folders,
+    namespace,
+    { projectId, folderGrantId, expiresAt },
+    current,
+    confirmWhenRequired(
+      async (root) =>
+        (await vscode.window.showWarningMessage(
+          kind === "rmdir_tree"
+            ? "Permanently delete this folder and every file and subfolder inside it?"
+            : "Allow this HooshiX project path operation?",
+          {
+            modal: true,
+            detail:
+              "Operation: " +
+              kind +
+              "\nProject: " +
+              projectId +
+              "\nFolder: " +
+              root +
+              "\nPath: " +
+              path +
+              (to ? "\nDestination: " + to : "") +
+              (kind === "rmdir_tree"
+                ? "\n\nAll contents will be removed. This bypasses Trash and cannot be undone."
+                : kind === "rmdir"
+                  ? "\n\nPermanently remove this empty folder."
+                  : ""),
+          },
+          action,
+        )) === action,
+    ),
+  );
 }

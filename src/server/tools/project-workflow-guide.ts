@@ -4,10 +4,16 @@ export const projectGoals = [
   "plan",
   "memory",
   "files",
+  "commands",
 ] as const;
 export type ProjectGoal = (typeof projectGoals)[number];
 
-type Step = { when: string; tools: readonly string[]; guidance: string };
+type Step = {
+  when: string;
+  tools: readonly string[];
+  guidance: string;
+  requires?: readonly string[];
+};
 type Workflow = {
   intent: string;
   primary: readonly string[];
@@ -61,7 +67,7 @@ const definitions: Record<ProjectGoal, Workflow> = {
           "project_delete",
         ],
         guidance:
-          "Use project_list with state=archived, ask the user to confirm the exact candidate, then read its current revision by ID. Restore only when requested. Before permanent deletion, explain that the hub records are removed but local files and backups remain, and get explicit confirmation of the exact project and title.",
+          "Use project_list with state=archived, then read the current revision by ID. Restore only when requested. Before permanent deletion, explain that the hub records are removed but local files and backups remain. project_delete needs no chat confirmation and confirmName is optional; still verify the exact project and revision.",
       },
       {
         when: "The user asks about an earlier decision or checkpoint",
@@ -163,11 +169,16 @@ const definitions: Record<ProjectGoal, Workflow> = {
       {
         when: "The user wants to find a source file, locate literal text, or see a folder map",
         tools: ["project_find_files", "project_search_code", "project_tree"],
-        guidance: "Use the same approved Execute project. Use project_search for memories or checkpoints, not project_search_code. If a scan is truncated, narrow its path or depth.",
+        guidance:
+          "Use the same approved Execute project. Use project_search for memories or checkpoints, not project_search_code. If a scan is truncated, narrow its path or depth.",
       },
       {
         when: "The path is unknown or the user requests file content",
-        tools: ["project_list_files", "project_read_file", "project_read_files"],
+        tools: [
+          "project_list_files",
+          "project_read_file",
+          "project_read_files",
+        ],
         guidance:
           "The user must first choose Execute for this project in VS Code via HooshiX: Select Project Folder. Use the same project ID and relative paths inside its approved folder. Do not substitute generic device tools if access fails.",
       },
@@ -179,7 +190,37 @@ const definitions: Record<ProjectGoal, Workflow> = {
           "project_delete_file",
         ],
         guidance:
-          "Create with write, change an existing file with edit, and delete only an explicitly named file. Wait for any required local approval. Verify the outcome before taking another action or retrying.",
+          "Create with write, change an existing file with edit, and delete only an explicitly named file. No local confirmation prompt is shown. Verify the outcome before taking another action or retrying.",
+      },
+    ],
+  },
+  commands: {
+    intent:
+      "Run shell commands on the device that is connected to this account",
+    primary: ["terminal", "start_background_job", "background_job_result"],
+    steps: [
+      {
+        when: "The user needs the command output in this turn",
+        tools: ["terminal"],
+        guidance:
+          "Run the exact command only when the user asks. There is no allow-list or sandbox; the device user's permissions apply. For sudo, the user enters the password in VS Code. Report stdout, stderr, exitCode, timedOut, and truncated.",
+      },
+      {
+        when: "The command is long or should not block the chat",
+        requires: ["terminal", "start_background_job", "background_job_result"],
+        tools: ["start_background_job", "background_job_result"],
+        guidance:
+          "Queue it and return the jobId, then read the saved result with background_job_result. The VS Code extension must stay connected. The default timeout is ten minutes and timeout_ms can be up to one hour.",
+      },
+      {
+        when: "Checking saved background work",
+        tools: [
+          "background_job_list",
+          "background_job_logs",
+          "background_job_result",
+        ],
+        guidance:
+          "Use nextBeforeJobId as beforeJobId to continue the list. Read the result or Runner reports for the exact jobId. Report completion only when the saved status confirms it.",
       },
     ],
   },
@@ -197,7 +238,12 @@ export function describeProjectWorkflow(
     available,
     steps: available
       ? definition.steps
-          .map((step) => ({ ...step, tools: step.tools.filter(isAvailable) }))
+          .filter((step) => step.requires?.every(isAvailable) ?? true)
+          .map(({ when, guidance, tools }) => ({
+            when,
+            guidance,
+            tools: tools.filter(isAvailable),
+          }))
           .filter((step) => step.tools.length > 0)
       : [],
   };

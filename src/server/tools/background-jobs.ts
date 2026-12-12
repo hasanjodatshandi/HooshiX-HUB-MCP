@@ -4,7 +4,8 @@
  * operation. The hub queue handles delivery and execution happens on the device.
  */
 import { z } from "zod/v4";
-import { MCP_RUNNER_RUN } from "../../mcp-access.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { MCP_RUNNER_RUN, MCP_TERMINAL_SCOPE } from "../../mcp-access.js";
 import { backgroundOperations } from "../job-operations.js";
 import { registerRunnerHistoryTools } from "./runner-job-history.js";
 import type { McpTool } from "./register-tools.js";
@@ -20,36 +21,59 @@ export const backgroundJobsToolset: McpTool = {
     if (hub?.runnerJobs) {
       if (!scopes?.includes(MCP_RUNNER_RUN)) return;
       const runner = hub.runnerJobs;
-      registerRunnerHistoryTools(server, subject, runner, {
-        ready: () => hub.readyBackgroundJobs?.(subject) ?? [],
-        result: (jobId) => hub.backgroundJobResult?.(subject, jobId),
+      const submitCommand = scopes.includes(MCP_TERMINAL_SCOPE)
+        ? hub.submitBackgroundCommand
+        : undefined;
+      registerRunnerHistoryTools(
+        server,
+        subject,
+        runner,
+        submitCommand
+          ? {
+              ready: () => hub.readyBackgroundJobs?.(subject) ?? [],
+              result: (jobId) => hub.backgroundJobResult?.(subject, jobId),
+            }
+          : undefined,
+      );
+      const sampleInput = z.strictObject({
+        operation: z.literal("validate_sample_data"),
+        input: z.strictObject({
+          requestId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),
+        }),
       });
+      const commandInput = sampleInput
+        .partial()
+        .extend({
+          command: z.string().min(1).max(16_000).optional(),
+          cwd: z.string().min(1).max(1024).optional(),
+          timeout_ms: z.number().int().min(1_000).max(3_600_000).optional(),
+        })
+        .refine(
+          ({ command, cwd, timeout_ms, operation, input }) =>
+            command !== undefined
+              ? operation === undefined && input === undefined
+              : operation !== undefined &&
+                input !== undefined &&
+                cwd === undefined &&
+                timeout_ms === undefined,
+          "Provide either a command with optional cwd and timeout_ms, or a sample operation with input.requestId.",
+        );
       server.registerTool(
         "start_background_job",
         {
-          description:
-            "Queue any shell command on the connected device and return a jobId immediately. The command runs asynchronously through the same terminal handler as the terminal tool (including the VS Code sudo password prompt). Use background_job_result with the jobId to read the output. The legacy validate_sample_data operation is still accepted.",
-          inputSchema: z.strictObject({
-            command: z.string().min(1).max(16_000).optional(),
-            cwd: z.string().min(1).max(1024).optional(),
-            timeout_ms: z.number().int().min(1_000).max(3_600_000).optional(),
-            operation: z.literal("validate_sample_data").optional(),
-            input: z.strictObject({
-              requestId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),
-            }).optional(),
-          }).refine(
-            (value) => Boolean(value.command) !== Boolean(value.operation),
-            "Provide either command or the legacy sample operation.",
-          ),
+          description: submitCommand
+            ? "Queue a shell command on the connected device or start the bundled validate_sample_data operation. Commands use the same terminal handler as the terminal tool. Check the returned jobId with background_job_result."
+            : "Start the bundled validate_sample_data operation. Check the returned jobId with background_job_result.",
+          inputSchema: submitCommand ? commandInput : sampleInput,
           annotations: {
             readOnlyHint: false,
             idempotentHint: false,
             destructiveHint: true,
           },
         },
-        async (raw) => {
-          if (raw.command) {
-            const job = hub.submitBackgroundCommand?.(subject, {
+        async (raw: z.infer<typeof commandInput>): Promise<CallToolResult> => {
+          if ("command" in raw && raw.command && submitCommand) {
+            const job = await submitCommand(subject, {
               command: raw.command,
               ...(raw.cwd ? { cwd: raw.cwd } : {}),
               ...(raw.timeout_ms ? { timeout_ms: raw.timeout_ms } : {}),
@@ -71,14 +95,12 @@ export const backgroundJobsToolset: McpTool = {
               structuredContent: job,
             };
           }
-          const legacy = raw as {
-            operation: "validate_sample_data";
-            input: { requestId: string };
-          };
-          const job = runner.submit(
+          if (!raw.input || !raw.operation)
+            return reportError("invalid_job_input");
+          const job = await runner.submit(
             subject,
-            legacy.input.requestId,
-            legacy.operation,
+            raw.input.requestId,
+            raw.operation,
           );
           if (!job)
             return reportError("runner_unavailable_or_request_conflict");
@@ -94,7 +116,7 @@ export const backgroundJobsToolset: McpTool = {
             ],
             structuredContent: {
               jobId: job.id,
-              operation: legacy.operation,
+              operation: raw.operation,
               status: "accepted",
             },
           };
@@ -113,7 +135,7 @@ export const backgroundJobsToolset: McpTool = {
           },
         },
         async ({ jobId }) => {
-          const job = runner.cancel(subject, jobId);
+          const job = await runner.cancel(subject, jobId);
           if (!job) return reportError("job_not_found");
           return {
             content: [
@@ -132,7 +154,7 @@ export const backgroundJobsToolset: McpTool = {
           annotations: { readOnlyHint: true, destructiveHint: false },
         },
         async ({ jobId }) => {
-          const job = runner.result(subject, jobId);
+          const job = await runner.result(subject, jobId);
           if (job) {
             const value = {
               jobId,
@@ -145,7 +167,9 @@ export const backgroundJobsToolset: McpTool = {
               structuredContent: value,
             };
           }
-          const device = hub.backgroundJobResult?.(subject, jobId);
+          const device = submitCommand
+            ? await hub.backgroundJobResult?.(subject, jobId)
+            : undefined;
           if (!device) return reportError("job_not_found");
           const value = {
             jobId,
@@ -186,7 +210,7 @@ export const backgroundJobsToolset: McpTool = {
           return reportError("operation_not_available");
         const work = definition.parse(input);
         if (!work) return reportError("invalid_job_input");
-        const job = hub.submitBackgroundJob?.(subject, work);
+        const job = await hub.submitBackgroundJob?.(subject, work);
         if (!job) return reportError("device_unavailable_or_queue_full");
         return {
           content: [
@@ -217,7 +241,7 @@ export const backgroundJobsToolset: McpTool = {
           },
         },
         async ({ jobId }) => {
-          const job = hub.backgroundJobResult?.(subject, jobId);
+          const job = await hub.backgroundJobResult?.(subject, jobId);
           const definition = job && backgroundOperations.get(job.operation);
           if (!definition || !scopes?.includes(definition.scope))
             return reportError("job_not_found");
@@ -246,18 +270,18 @@ export const backgroundJobsToolset: McpTool = {
       },
       async ({ jobId }) => {
         if (!jobId) {
-          const jobs = (hub.readyBackgroundJobs?.(subject) ?? []).filter(
-            ({ operation }) => {
-              const definition = backgroundOperations.get(operation);
-              return definition && scopes?.includes(definition.scope);
-            },
-          );
+          const jobs = (
+            (await hub.readyBackgroundJobs?.(subject)) ?? []
+          ).filter(({ operation }) => {
+            const definition = backgroundOperations.get(operation);
+            return definition && scopes?.includes(definition.scope);
+          });
           return {
             content: [{ type: "text", text: JSON.stringify(jobs) }],
             structuredContent: { jobs },
           };
         }
-        const job = hub.backgroundJobResult?.(subject, jobId);
+        const job = await hub.backgroundJobResult?.(subject, jobId);
         const definition = job && backgroundOperations.get(job.operation);
         if (!job || !definition || !scopes?.includes(definition.scope))
           return reportError("job_not_found");

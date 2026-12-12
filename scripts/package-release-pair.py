@@ -87,11 +87,14 @@ def build(root, output, target, version, commit, seeds, native, vsce):
         manifest.update(version=version, description="Connect VS Code to HooshiX Hub and work with files in an approved folder.")
         (stage / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
         (stage / "release-source.json").write_text(json.dumps({"commit": commit, "version": version, "target": target}) + "\n")
-        compiled = stage / "out/extension"
-        compiled.mkdir(parents=True)
-        for module in (root / "src/extension").glob("*.cts"):
-            name = module.with_suffix(".cjs").name
-            shutil.copyfile(root / "out/extension" / name, compiled / name)
+        for directory in ("extension", "shared"):
+            for module in (root / "src" / directory).rglob("*.cts"):
+                name = module.relative_to(root / "src").with_suffix(".cjs")
+                destination = stage / "out" / name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(root / "out" / name, destination)
+        orm_dependencies = "out/extension/runner/node_modules"
+        shutil.copytree(root / orm_dependencies, stage / orm_dependencies)
         shutil.copyfile(root / "out/extension.cjs", stage / "out/extension.cjs")
         install_assets(stage, target, seeds, native)
         staged = stage / filename
@@ -107,6 +110,10 @@ def build(root, output, target, version, commit, seeds, native, vsce):
                 raise ValueError("Wrong artifact metadata")
             if any("windows-sandbox-session" in item or "hooshix-node-build.exe" in item for item in archive.namelist()):
                 raise ValueError("Retired experiment was packaged")
+            for package in ("@mikro-orm/core", "@mikro-orm/sql", "kysely"):
+                manifest_path = f"{orm_dependencies}/{package}/package.json"
+                if archive.read("extension/" + manifest_path) != (stage / manifest_path).read_bytes():
+                    raise ValueError(f"Mismatch in packaged Runner dependency: {package}")
             for cjs in (stage / "out").rglob("*.cjs"):
                 if archive.read("extension/" + cjs.relative_to(stage).as_posix()) != cjs.read_bytes():
                     raise ValueError("Mismatch in packaged source output")

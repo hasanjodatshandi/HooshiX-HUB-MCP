@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { parseDeleteFileInput } from "../../../extension/delete-file-rules.cjs";
+import { parseDeleteFileInput } from "../../../shared/delete-file-rules.cjs";
 import { MCP_FILES_DELETE_SCOPE } from "../../../mcp-access.js";
 import type { McpTool } from "../register-tools.js";
 

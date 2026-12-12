@@ -38,16 +38,41 @@ export const projectReadFileTool: McpTool = {
           ],
         },
       },
-      async ({ projectId, path, offset, startLine, endLine, chunkBytes, followImports }) => {
+      async ({
+        projectId,
+        path,
+        offset,
+        startLine,
+        endLine,
+        chunkBytes,
+        followImports,
+      }) => {
         const lines = startLine !== undefined || endLine !== undefined;
-        if (lines && (offset !== undefined || startLine === undefined ||
-          endLine === undefined || startLine > endLine)) {
+        if (
+          lines &&
+          (offset !== undefined ||
+            startLine === undefined ||
+            endLine === undefined ||
+            startLine > endLine)
+        ) {
           const error = "invalid_read_range";
-          return { isError: true, content: [{ type: "text", text: error }], structuredContent: { error } };
+          return {
+            isError: true,
+            content: [{ type: "text", text: error }],
+            structuredContent: { error },
+          };
         }
-        const result = await read(subject, projectId, path, offset ?? 0, chunkBytes,
-          startLine !== undefined && endLine !== undefined ? { startLine, endLine } : undefined,
-          followImports === true);
+        const result = await read(
+          subject,
+          projectId,
+          path,
+          offset ?? 0,
+          chunkBytes,
+          startLine !== undefined && endLine !== undefined
+            ? { startLine, endLine }
+            : undefined,
+          followImports === true,
+        );
         if ("error" in result)
           return {
             isError: true,

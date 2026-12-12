@@ -30,7 +30,7 @@ export const projectListTool: McpTool = {
       },
       async ({ query, cursor, state }) => {
         try {
-          const result = store.list(subject, query, cursor, state);
+          const result = await store.list(subject, query, cursor, state);
           if (result.kind === "ok") {
             const match =
               query && !cursor

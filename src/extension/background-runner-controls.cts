@@ -201,21 +201,59 @@ export function createBackgroundRunnerControls(
     }, 6000);
   void refresh();
   return {
-    acceptsProjectBuild: Boolean(manager && source && (process.platform === "linux" ||
-      (process.platform === "win32" && existsSync(join(__dirname, "windows-build-v1", "hooshix-host-node-build.exe"))))),
-    async approveProjectBuild(projectId:string,folderGrantId:string,root:string,current:()=>boolean) {
-      if(!manager || !source || !current() || !vscode.workspace.isTrusted) return false;
+    acceptsProjectBuild: Boolean(
+      manager &&
+        source &&
+        (process.platform === "linux" ||
+          (process.platform === "win32" &&
+            existsSync(
+              join(
+                __dirname,
+                "windows-build-v1",
+                "hooshix-host-node-build.exe",
+              ),
+            ))),
+    ),
+    async approveProjectBuild(
+      projectId: string,
+      folderGrantId: string,
+      root: string,
+      current: () => boolean,
+    ) {
+      if (!manager || !source || !current() || !vscode.workspace.isTrusted)
+        return false;
       try {
         if (process.platform === "win32") {
-          if (!existsSync(join(storage, "windows-build-v1", "hooshix-host-node-build.exe"))) return false;
-          const { saveWindowsBuildApproval } = await import("./background-runner-windows-node-profile.cjs");
-          return await saveWindowsBuildApproval(storage, { projectId, folderGrantId }, root, source.origin,
-            () => current() && vscode.workspace.isTrusted);
+          if (
+            !existsSync(
+              join(storage, "windows-build-v1", "hooshix-host-node-build.exe"),
+            )
+          )
+            return false;
+          const { saveWindowsBuildApproval } = await import(
+            "./background-runner-windows-node-profile.cjs"
+          );
+          return await saveWindowsBuildApproval(
+            storage,
+            { projectId, folderGrantId },
+            root,
+            source.origin,
+            () => current() && vscode.workspace.isTrusted,
+          );
         }
         if (process.platform !== "linux") return false;
-        return await saveNodeProjectApproval(storage,{projectId,folderGrantId},root,
-          join(context.extensionUri.fsPath,"dev-tools"),source.origin,()=>current() && vscode.workspace.isTrusted,"direct-linux-v1");
-      } catch { return false; }
+        return await saveNodeProjectApproval(
+          storage,
+          { projectId, folderGrantId },
+          root,
+          join(context.extensionUri.fsPath, "dev-tools"),
+          source.origin,
+          () => current() && vscode.workspace.isTrusted,
+          "direct-linux-v1",
+        );
+      } catch {
+        return false;
+      }
     },
     visible: Boolean(manager),
     getState: () => snapshot,

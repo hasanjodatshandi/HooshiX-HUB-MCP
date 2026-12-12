@@ -4,7 +4,7 @@ import {
   MAX_TRANSFER_BYTES,
   MAX_WRITE_BYTES,
   parseWriteFileInput,
-} from "../../../extension/write-file-rules.cjs";
+} from "../../../shared/write-file-rules.cjs";
 import {
   attachmentDownloadRoot,
   defaultUploadDownloadHosts,

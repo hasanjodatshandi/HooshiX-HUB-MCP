@@ -7,29 +7,55 @@ test("the internal background queue preserves owner, status, result, and expiry"
   const queue = createDeviceJobs(() => now);
   try {
     // A fake operation proves that the queue has no dependency on file reading.
-    const job = queue.submit("alice", "fixture-device", {
-      name: "fixture_count", input: { value: 3 },
+    const job = await queue.submit("alice", "fixture-device", {
+      name: "fixture_count",
+      input: { value: 3 },
       parseResult(input) {
-        return input && typeof input === "object" && "count" in input &&
-          typeof input.count === "number" ? { count: input.count } : undefined;
+        return input &&
+          typeof input === "object" &&
+          "count" in input &&
+          typeof input.count === "number"
+          ? { count: input.count }
+          : undefined;
       },
     });
     assert.ok(job);
-    assert.equal(queue.result("alice", job.jobId)?.status, "queued");
+    assert.equal((await queue.result("alice", job.jobId))?.status, "queued");
     now += 23 * 60 * 60 * 1_000;
-    assert.equal(queue.result("alice", job.jobId)?.status, "queued");
-    const sent = await queue.next("fixture-device", new AbortController().signal);
-    assert.deepEqual(sent, { id: job.jobId, operation: { name: "fixture_count", input: { value: 3 } } });
-    assert.equal(queue.result("alice", job.jobId)?.status, "running");
-    assert.equal(queue.result("bob", job.jobId), undefined);
+    assert.equal((await queue.result("alice", job.jobId))?.status, "queued");
+    const sent = await queue.next(
+      "fixture-device",
+      new AbortController().signal,
+    );
+    assert.deepEqual(sent, {
+      id: job.jobId,
+      operation: { name: "fixture_count", input: { value: 3 } },
+    });
+    assert.equal((await queue.result("alice", job.jobId))?.status, "running");
+    assert.equal(await queue.result("bob", job.jobId), undefined);
     const result = { count: 3 };
-    assert.equal(queue.complete("fixture-device", job.jobId, { count: "wrong" }), false);
-    assert.equal(queue.complete("other-device", job.jobId, result), false);
-    assert.equal(queue.complete("fixture-device", job.jobId, result), true);
-    assert.deepEqual(queue.result("alice", job.jobId), { operation: "fixture_count", status: "complete", result });
+    assert.equal(
+      await queue.complete("fixture-device", job.jobId, { count: "wrong" }),
+      false,
+    );
+    assert.equal(
+      await queue.complete("other-device", job.jobId, result),
+      false,
+    );
+    assert.equal(
+      await queue.complete("fixture-device", job.jobId, result),
+      true,
+    );
+    assert.deepEqual(await queue.result("alice", job.jobId), {
+      operation: "fixture_count",
+      status: "complete",
+      result,
+    });
     now += 60 * 60 * 1_000;
-    assert.equal(queue.result("alice", job.jobId), undefined);
-  } finally { queue.close(); }
+    assert.equal(await queue.result("alice", job.jobId), undefined);
+  } finally {
+    await queue.close();
+  }
 });
 
 test("one device can receive 100 jobs before any completion and return results out of order", async () => {
@@ -38,13 +64,21 @@ test("one device can receive 100 jobs before any completion and return results o
     name: "fixture_count",
     input: { index },
     parseResult(value: unknown) {
-      return value && typeof value === "object" && "count" in value && value.count === index
-        ? { count: index } : undefined;
+      return value &&
+        typeof value === "object" &&
+        "count" in value &&
+        value.count === index
+        ? { count: index }
+        : undefined;
     },
   });
   try {
-    const pending = Array.from({ length: 100 }, (_, index) => queue.run("one-device", operation(index)));
-    assert.deepEqual(await queue.run("one-device", operation(100)), { error: "device_unavailable" });
+    const pending = Array.from({ length: 100 }, (_, index) =>
+      queue.run("one-device", operation(index)),
+    );
+    assert.deepEqual(await queue.run("one-device", operation(100)), {
+      error: "device_unavailable",
+    });
     const signal = new AbortController().signal;
     const jobs: { id: string; index: number }[] = [];
     for (let index = 0; index < 100; index++) {
@@ -55,7 +89,15 @@ test("one device can receive 100 jobs before any completion and return results o
     }
     assert.equal(new Set(jobs.map(({ id }) => id)).size, 100);
     for (const { id, index } of jobs.reverse())
-      assert.equal(queue.complete("one-device", id, { count: index }), true);
-    assert.deepEqual(await Promise.all(pending), Array.from({ length: 100 }, (_, count) => ({ count })));
-  } finally { queue.close(); }
+      assert.equal(
+        await queue.complete("one-device", id, { count: index }),
+        true,
+      );
+    assert.deepEqual(
+      await Promise.all(pending),
+      Array.from({ length: 100 }, (_, count) => ({ count })),
+    );
+  } finally {
+    await queue.close();
+  }
 });

@@ -66,9 +66,10 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$stage/out" "$stage/device"
-cp -a -- out/server out/mcp-server.js out/mcp-access.js out/device-job-config.json "$stage/out/"
-ln -s -- "$live/node_modules" "$stage/node_modules"
-cp -- "$live/package.json" "$stage/package.json"
+cp -a -- out/server out/shared out/mcp-server.js out/mcp-access.js out/device-job-config.json "$stage/out/"
+cp -- package.json package-lock.json "$stage/"
+npm ci --prefix "$stage" --omit=dev --ignore-scripts --no-audit --no-fund
+mv -- "$stage/node_modules" "$stage/out/node_modules"
 printf '%s\n' '{"version":1,"devices":[],"claims":[]}' >"$stage/device/state.json"
 : >"$stage/device/revoked-accounts"
 python3 - ops/hub-runtime.json "$stage/runtime.json" <<'PY'

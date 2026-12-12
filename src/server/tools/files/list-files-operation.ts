@@ -6,7 +6,7 @@ import {
   type ListedEntry,
   type ListFilesInput,
   type ListFilesResult,
-} from "../../../extension/list-files-rules.cjs";
+} from "../../../shared/list-files-rules.cjs";
 import type { DeviceOperation } from "../../device-jobs.js";
 
 const errors: ReadonlySet<string> = new Set(listFilesErrors);

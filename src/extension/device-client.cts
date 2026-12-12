@@ -1,4 +1,4 @@
-import { LARGE_FILE_IO_TIMEOUT_MS } from "./write-file-rules.cjs";
+import { LARGE_FILE_IO_TIMEOUT_MS } from "../shared/write-file-rules.cjs";
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -49,7 +49,7 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
     let timer = setTimeout(
       () =>
         timeout.abort(new DOMException("Request timed out", "TimeoutError")),
-      (path === "/jobs/next" || path === "/jobs/patch-next")
+      path === "/jobs/next" || path === "/jobs/patch-next"
         ? 17_000
         : path === "/pair/oauth"
           ? 12_000
@@ -62,8 +62,11 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
         method: "POST",
         headers: {
           authorization: "Bearer " + token,
-          ...(lane === true ? { "x-hooshix-job-lane": "terminal-v2" }
-            : lane === "path" ? { "x-hooshix-job-lane": "path-v1" } : {}),
+          ...(lane === true
+            ? { "x-hooshix-job-lane": "terminal-v2" }
+            : lane === "path"
+              ? { "x-hooshix-job-lane": "path-v1" }
+              : {}),
           ...(body ? { "content-type": "application/json" } : {}),
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
@@ -297,8 +300,18 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
     async poll(token: string) {
       await send("/poll", token);
     },
-    async nextDeviceJob(token: string, signal: AbortSignal, lane: boolean | "patch" | "path" = false) {
-      const { job } = await send(typeof lane === "string" ? "/jobs/patch-next" : "/jobs/next", token, undefined, signal, lane);
+    async nextDeviceJob(
+      token: string,
+      signal: AbortSignal,
+      lane: boolean | "patch" | "path" = false,
+    ) {
+      const { job } = await send(
+        typeof lane === "string" ? "/jobs/patch-next" : "/jobs/next",
+        token,
+        undefined,
+        signal,
+        lane,
+      );
       if (
         !job ||
         typeof job !== "object" ||

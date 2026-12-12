@@ -22,6 +22,13 @@ import {
   windowsRunnerTask,
 } from "./background-runner-windows-task.cjs";
 
+import {
+  installRunnerDependencies,
+  prepareRunnerModuleDirectory,
+  runnerDependenciesChanged,
+  runnerWorkerFiles,
+} from "./runner/worker-files.cjs";
+
 const exec = promisify(execFile);
 type Options = { storage: string; bundledWorker: string; windowsDir: string };
 type Task = ReturnType<typeof windowsRunnerTask>;
@@ -264,44 +271,31 @@ export function createWindowsBackgroundRunner(options: Options) {
       return undefined;
     }
   }
-  // Upgrade only a stopped owned worker; never replace the scheduled task or its Node.
-  async function prepareDirectBuild() {
+  // Upgrade only a stopped owned worker. The scheduled task and its Node stay in place.
+  async function prepareWorker() {
     const source = dirname(bundledWorker);
     const bundle = join(source, "windows-build-v1");
-    try { await access(join(bundle, "hooshix-host-node-build.exe")); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw error;
-    }
-    const installed = await inspect();
-    if (installed.enabled || installed.state !== "stopped" || await heartbeatState(Date.now() - 3_000))
-      throw new Error("windows_runner_still_draining");
-    const runtime = join(storage, "windows-build-v1");
-    const scratch = join(storage, ".windows-build-" + randomUUID());
-    try {
-      let present = false;
-      try {
-        const stat = await lstat(runtime);
-        if (!stat.isDirectory() || stat.isSymbolicLink() ||
-            (await realpath(runtime)).toLowerCase() !== runtime.toLowerCase())
-          throw new Error("unsafe_windows_build_runtime");
-        present = true;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
-      if (!present) {
-        await cp(bundle, scratch, { recursive: true, errorOnExist: true, force: false });
-        await access(join(scratch, "npm", "bin", "npm-cli.js"));
-        await rename(scratch, runtime);
-      }
-    } finally { await rm(scratch, { recursive: true, force: true }); }
-
-    for (const [from, to] of [
-      [join(source, "device-work-folder.cjs"), join(storage, "device-work-folder.cjs")],
-      [join(source, "background-runner-windows-node-profile.cjs"), join(storage, "background-runner-windows-node-profile.cjs")],
-      [join(source, "background-runner-sync.cjs"), join(storage, "background-runner-sync.cjs")],
-      [bundledWorker, worker],
-    ] as const) {
+    const directBuild = await access(
+      join(bundle, "hooshix-host-node-build.exe"),
+    ).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      },
+    );
+    const files = runnerWorkerFiles(
+      bundledWorker,
+      worker,
+      directBuild ? "win32" : "sync",
+    );
+    await prepareRunnerModuleDirectory(storage);
+    const changed: {
+      from: string;
+      to: string;
+      previous: Buffer | undefined;
+    }[] = [];
+    for (const [from, to] of files) {
       let previous: Buffer | undefined;
       try {
         const stat = await lstat(to);
@@ -311,16 +305,69 @@ export function createWindowsBackgroundRunner(options: Options) {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
-      if (previous?.equals(await readFile(from))) continue;
+      if (!previous?.equals(await readFile(from)))
+        changed.push({ from, to, previous });
+    }
+    if (
+      !directBuild &&
+      !changed.length &&
+      !(await runnerDependenciesChanged(bundledWorker, storage))
+    )
+      return;
+    const installed = await inspect();
+    if (
+      installed.enabled ||
+      installed.state !== "stopped" ||
+      (await heartbeatState(Date.now() - 3_000))
+    )
+      throw new Error("windows_runner_still_draining");
+    await installRunnerDependencies(bundledWorker, storage);
+    if (directBuild) {
+      const runtime = join(storage, "windows-build-v1");
+      const scratch = join(storage, ".windows-build-" + randomUUID());
+      try {
+        let present = false;
+        try {
+          const stat = await lstat(runtime);
+          if (
+            !stat.isDirectory() ||
+            stat.isSymbolicLink() ||
+            (await realpath(runtime)).toLowerCase() !== runtime.toLowerCase()
+          )
+            throw new Error("unsafe_windows_build_runtime");
+          present = true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+        if (!present) {
+          await cp(bundle, scratch, {
+            recursive: true,
+            errorOnExist: true,
+            force: false,
+          });
+          await access(join(scratch, "npm", "bin", "npm-cli.js"));
+          await rename(scratch, runtime);
+        }
+      } finally {
+        await rm(scratch, { recursive: true, force: true });
+      }
+    }
+
+    for (const { from, to, previous } of changed) {
       if (previous) {
-        try { await copyFile(to, to + ".before-direct-build-v1", fs.COPYFILE_EXCL); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+        try {
+          await copyFile(to, to + ".before-direct-build-v1", fs.COPYFILE_EXCL);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
       }
       const temporary = to + "." + randomUUID();
       try {
         await copyFile(from, temporary, fs.COPYFILE_EXCL);
         await rename(temporary, to);
-      } finally { await rm(temporary, { force: true }); }
+      } finally {
+        await rm(temporary, { force: true });
+      }
     }
   }
 
@@ -358,13 +405,13 @@ export function createWindowsBackgroundRunner(options: Options) {
         )
           throw new Error("windows_runner_still_draining");
         const upgrade = join(storage, "task-upgrade.xml");
-        const disabled = task.definition.replace(
-          "<Settings>",
-          "<Settings><Enabled>false</Enabled>",
+        await writeFile(
+          upgrade,
+          Buffer.from("﻿" + task.definition, "utf16le"),
+          {
+            flag: "wx",
+          },
         );
-        await writeFile(upgrade, Buffer.from("﻿" + disabled, "utf16le"), {
-          flag: "wx",
-        });
         try {
           await tool("/Create", "/TN", task.name, "/XML", upgrade, "/F");
           if ((await ownTask(sid, realNode)).isLegacy)
@@ -379,21 +426,13 @@ export function createWindowsBackgroundRunner(options: Options) {
       const config = join(storage, "task-definition.xml");
       try {
         await prepareLauncher();
-        for (const [source, destination] of [
-          [bundledWorker, worker],
-          [
-            join(bundledWorker, "..", "background-runner-preview-store.cjs"),
-            join(storage, "background-runner-preview-store.cjs"),
-          ],
-          [
-            join(bundledWorker, "..", "background-runner-credential.cjs"),
-            join(storage, "background-runner-credential.cjs"),
-          ],
-          [
-            join(bundledWorker, "..", "background-runner-sync.cjs"),
-            join(storage, "background-runner-sync.cjs"),
-          ],
-        ] as const) {
+        await prepareRunnerModuleDirectory(storage);
+        await installRunnerDependencies(bundledWorker, storage);
+        for (const [source, destination] of runnerWorkerFiles(
+          bundledWorker,
+          worker,
+          "sync",
+        )) {
           await copyFile(source, destination, fs.COPYFILE_EXCL);
           created.push(destination);
         }
@@ -421,7 +460,7 @@ export function createWindowsBackgroundRunner(options: Options) {
         throw e;
       }
     }
-    await prepareDirectBuild();
+    await prepareWorker();
     await control(realNode, "enable");
     try {
       await tool("/Change", "/TN", task.name, "/Enable");

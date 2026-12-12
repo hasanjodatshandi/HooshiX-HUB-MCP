@@ -20,7 +20,7 @@ export const checkpointListTool: McpTool = {
         annotations: { readOnlyHint: true },
       },
       async (input) => {
-        const result = store.listCheckpoints(
+        const result = await store.listCheckpoints(
           subject,
           input.projectId,
           input.cursor,

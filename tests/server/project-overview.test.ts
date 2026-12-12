@@ -1,10 +1,21 @@
+import { MikroORM, SqliteDriver } from "@mikro-orm/sql";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { projectOverview } from "../../out/server/project-overview.js";
 
-test("project overview matches the latest owned checkpoint and pages only active projects", () => {
+import { NodeSqliteDialect } from "../../out/server/persistence/sqlite-dialect.js";
+import { projectEntities } from "../../out/server/projects/infrastructure/orm/entities.js";
+
+test("project overview matches the latest owned checkpoint and pages only active projects", async () => {
   const db = new DatabaseSync(":memory:");
+  const orm = new MikroORM<SqliteDriver>({
+    driver: SqliteDriver,
+    dbName: ":memory:",
+    driverOptions: new NodeSqliteDialect(() => db),
+    entities: [...projectEntities],
+    ensureDatabase: false,
+  });
   try {
     db.exec(`
       CREATE TABLE projects (owner TEXT, id TEXT, name TEXT, updated_at INTEGER, PRIMARY KEY (owner, id));
@@ -15,7 +26,8 @@ test("project overview matches the latest owned checkpoint and pages only active
       );
     `);
     const put = db.prepare("INSERT INTO projects VALUES (?, ?, ?, ?)");
-    for (let i = 1; i < 13; i++) put.run("alice", String(i).padStart(2, "0"), "project " + i, 99 - i);
+    for (let i = 1; i < 13; i++)
+      put.run("alice", String(i).padStart(2, "0"), "project " + i, 99 - i);
     put.run("alice", "13", "archived project", 100);
     put.run("bob", "01", "same ID other account", 500);
     put.run("bob", "14", "other account", 500);
@@ -28,25 +40,40 @@ test("project overview matches the latest owned checkpoint and pages only active
     `);
     // Make accidental mutation fail as well as checking the expected results.
     db.exec("PRAGMA query_only = ON");
-    const overview = projectOverview(db);
-    const first = overview("alice");
+    const overview = projectOverview(orm.em.fork());
+    const first = await overview("alice");
     assert.equal(first.kind, "ok");
     if (first.kind !== "ok") return;
     assert.equal(first.projects.length, 10);
     assert.deepEqual(first.projects[0], {
-      id: "01", name: "project 1", updatedAt: 98,
-      checkpoint: { id: "new", summary: "latest", nextStep: "next action", blockers: ["waiting"], savedAt: 47 },
+      id: "01",
+      name: "project 1",
+      updatedAt: 98,
+      checkpoint: {
+        id: "new",
+        summary: "latest",
+        nextStep: "next action",
+        blockers: ["waiting"],
+        savedAt: 47,
+      },
     });
     assert.equal(first.projects[1]?.checkpoint, null);
     assert.equal(first.nextCursor, "10");
-    const second = overview("alice", first.nextCursor ?? undefined);
+    const second = await overview("alice", first.nextCursor ?? undefined);
     assert.equal(second.kind, "ok");
     if (second.kind !== "ok") return;
-    assert.deepEqual(second.projects.map(({ id }) => id), ["11", "12"]);
+    assert.deepEqual(
+      second.projects.map(({ id }) => id),
+      ["11", "12"],
+    );
     assert.equal(second.nextCursor, null);
-    assert.deepEqual(overview("alice", "14"), { kind: "invalid_input" });
-    assert.deepEqual(overview("nobody"), { kind: "ok", projects: [], nextCursor: null });
+    assert.deepEqual(await overview("alice", "14"), { kind: "invalid_input" });
+    assert.deepEqual(await overview("nobody"), {
+      kind: "ok",
+      projects: [],
+      nextCursor: null,
+    });
   } finally {
-    db.close();
+    await orm.close();
   }
 });

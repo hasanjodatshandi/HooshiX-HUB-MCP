@@ -1,14 +1,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "types": [
-      "vscode",
-      "node"
-    ],
-    "skipLibCheck": false
+    "types": ["vscode", "node"]
   },
-  "include": [
-    "src/extension.cts",
-    "src/extension/**/*.cts"
-  ]
+  "include": ["src/extension.cts", "src/extension/**/*.cts"]
 }

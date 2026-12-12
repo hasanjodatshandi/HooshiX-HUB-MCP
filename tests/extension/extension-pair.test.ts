@@ -6,6 +6,7 @@ import test from "node:test";
 import { createHub } from "../../out/server/hub.js";
 
 test("فرمان‌های افزونهٔ کامپایل‌شده با ورود مرورگری وصل و جدا می‌شوند", async () => {
+  const { origin, issuer } = requireConfig();
   const credential = randomBytes(32).toString("base64url");
   const loginToken = randomBytes(32).toString("base64url");
   let verifiedLogins = 0;
@@ -20,7 +21,6 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
     },
   );
   const url = await hub.listen();
-  const { origin, issuer } = requireConfig();
   const nativeFetch = globalThis.fetch;
   const commands = new Map<string, () => Promise<void>>();
   const saved = new Map<string, string>();
@@ -183,7 +183,7 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
               return setTimeout(callback, 80);
             },
           };
-        if (id === "./extension/device-login.cjs")
+        if (id === "../device-login.cjs")
           return {
             createDeviceLogin: (config: { issuer: string }) => {
               assert.equal(config.issuer, issuer);

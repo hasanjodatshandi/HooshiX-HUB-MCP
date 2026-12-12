@@ -1,6 +1,6 @@
 import type { DeviceJobHandler } from "./device-job-handlers.cjs";
 import { deleteApprovedFileOnDevice } from "./file-deleter.cjs";
-import { parseDeleteFileInput } from "./delete-file-rules.cjs";
+import { parseDeleteFileInput } from "../shared/delete-file-rules.cjs";
 
 export type ProjectDeleteRequest = {
   projectId: string;

@@ -14,7 +14,8 @@ import { dirname, join } from "node:path";
 import { createRemoteJWKSet, customFetch } from "jose";
 import { createHub } from "./hub.js";
 import { isProjectPlanningMode } from "./tool-policy.js";
-import { openDeviceStore } from "./device-store.js";
+import { openDeviceStore } from "./devices/infrastructure/file-device-store.js";
+import { openRunnerLedger } from "./background-runner-ledger.js";
 import { openProjectStore } from "./project-store.js";
 import { createPairTokenVerifier } from "./pair-token.js";
 import { createMcpServer } from "../mcp-server.js";
@@ -52,7 +53,7 @@ const deviceStore = openDeviceStore(deviceStatePath, subjects, {
   isAccountActive,
 });
 // Keep project memory on private durable storage, separate from the job queue.
-const projectStore = openProjectStore(
+const projectStore = await openProjectStore(
   join(dirname(deviceStatePath), "projects.sqlite"),
 );
 // Only deployment configuration may choose a planning mode.
@@ -76,7 +77,7 @@ const enableFileDeletes =
   !planning && process.env.HOOSHIX_ENABLE_FILE_DELETES === "1";
 const enableFileListings = process.env.HOOSHIX_ENABLE_FILE_LISTINGS === "1";
 // DO NOT CHANGE THIS CODE AT ALL WITHOUT MY PERMISSION
-const enableTerminal = true;//!planning && process.env.HOOSHIX_ENABLE_TERMINAL === "1";
+const enableTerminal = true; //!planning && process.env.HOOSHIX_ENABLE_TERMINAL === "1";
 // DO NOT CHANGE THIS CODE AT ALL WITHOUT MY PERMISSION
 const jobStore =
   enableFileReads ||
@@ -85,7 +86,9 @@ const jobStore =
   enableFileDeletes ||
   enableFileListings ||
   enableTerminal
-    ? (await import("./device-job-store.js")).openDeviceJobStore(
+    ? await (
+        await import("./devices/infrastructure/sqlite-job-store.js")
+      ).openDeviceJobStore(
         process.env.HOOSHIX_DEVICE_JOB_DB ||
           join(dirname(deviceStatePath), "jobs.sqlite"),
       )
@@ -117,7 +120,13 @@ const hub = createHub(
     enableTerminal,
     ...(jobStore ? { jobStore } : {}),
     ...(process.env.HOOSHIX_ENABLE_BACKGROUND_RUNNER === "1"
-      ? { backgroundRunnerDb: join(dirname(deviceStatePath), "runner.sqlite") }
+      ? {
+          createBackgroundRunner: (activeDevice) =>
+            openRunnerLedger(
+              join(dirname(deviceStatePath), "runner.sqlite"),
+              activeDevice,
+            ),
+        }
       : {}),
     // Normal extension heartbeats are 27–33 seconds apart.
     heartbeatTtl: 100_000,
@@ -171,7 +180,7 @@ const server = mcp.listen(config.mcpPort, "127.0.0.1", () =>
 server.headersTimeout = 10_000;
 server.requestTimeout = 15_000;
 server.once("error", () => {
-  projectStore.close();
+  void projectStore.close();
   void hub.close();
   process.exitCode = 1;
 });

@@ -3,7 +3,8 @@ import type {
   RequestListener,
   ServerResponse,
 } from "node:http";
-import { digest } from "./device-store.js";
+import { digest, type Device } from "./devices/domain.js";
+import type { DeviceRegistry } from "./devices/application/registry.js";
 import {
   bindDeviceProjectFolder,
   type BindDeviceProject,
@@ -16,22 +17,12 @@ import {
   createRateLimiter,
   replyRateLimited,
 } from "./rate-limit.js";
-import type { Device, HubCounters } from "./hub.js";
 
 type Reply = (code: number, body: object) => void;
 
 type DeviceRoutes = {
   verifyPairToken: ((token: string) => Promise<string | null>) | undefined;
-  canAccess: (account: string) => boolean;
-  enroll: (account: string, key?: string) => { deviceToken: string };
-  disconnect: (device: Device) => void;
-  members: ReadonlyMap<string, string>;
-  devices: ReadonlyMap<string, Device>;
-  byToken: ReadonlyMap<string, Device>;
-  counts: HubCounters;
-  now: () => number;
-  heartbeatTtl: number;
-  freshStatusMs: number;
+  registry: DeviceRegistry;
   jobs: DeviceJobs | undefined;
   runnerRoute?: (req: IncomingMessage, res: ServerResponse) => Promise<boolean>;
   bindProjectFolder?: BindDeviceProject;
@@ -43,7 +34,7 @@ type DeviceRoutes = {
 // If the enrollment response is lost, the device can check with the key it already has.
 async function requestedDeviceKey(
   req: IncomingMessage,
-  byToken: ReadonlyMap<string, Device>,
+  getByKeyHash: DeviceRegistry["getByKeyHash"],
 ) {
   if (!req.headers["content-type"]?.startsWith("application/json"))
     return undefined;
@@ -58,7 +49,7 @@ async function requestedDeviceKey(
   if (
     typeof value !== "string" ||
     !/^[A-Za-z0-9_-]{43}$/.test(value) ||
-    byToken.has(digest(value))
+    getByKeyHash(digest(value))
   ) {
     throw new Error("Invalid enrollment key");
   }
@@ -75,7 +66,7 @@ async function pairDevice(
   reply: Reply,
   routes: DeviceRoutes,
 ) {
-  const { verifyPairToken, canAccess, enroll, byToken } = routes;
+  const { verifyPairToken, registry } = routes;
   const header = req.headers.authorization ?? "";
   const jwt =
     header.length <= 8200
@@ -84,18 +75,19 @@ async function pairDevice(
   let account, key;
   try {
     account = jwt && verifyPairToken ? await verifyPairToken(jwt) : null;
-    if (!account || !canAccess(account))
+    if (!account || !registry.canAccess(account))
       return reply(401, { error: "unauthorized" });
-    key = await requestedDeviceKey(req, byToken);
+    key = await requestedDeviceKey(req, registry.getByKeyHash);
   } catch {
     return reply(400, { error: "invalid_enrollment" });
   }
-  if (!canAccess(account)) return reply(401, { error: "unauthorized" });
+  if (!registry.canAccess(account))
+    return reply(401, { error: "unauthorized" });
   // Check again after reading the body: another request may have registered the same key in the meantime.
-  if (key && byToken.has(digest(key)))
+  if (key && registry.getByKeyHash(digest(key)))
     return reply(400, { error: "invalid_enrollment" });
   try {
-    return reply(200, enroll(account, key));
+    return reply(200, registry.enroll(account, key));
   } catch {
     return reply(503, { error: "device_store_unavailable" });
   }
@@ -106,49 +98,14 @@ async function pairDevice(
  * Reports the account's device status from its last poll without contacting the device.
  */
 function readStatus(bearer: string, reply: Reply, routes: DeviceRoutes) {
-  const {
-    members,
-    devices,
-    canAccess,
-    counts,
-    now,
-    heartbeatTtl,
-    freshStatusMs,
-  } = routes;
-  // Use the last poll to report this account's device status, not server health.
-  // Resolve the account from verified credentials, never from chat input or an arbitrary ID.
-  const owner = members.get(bearer);
-  if (!owner || !canAccess(owner)) return reply(401, { error: "unauthorized" });
-  counts.statusCalls++;
-  const device = devices.get(owner);
-  if (
-    !device ||
-    device.lastSeen === undefined ||
-    device.lastSeen + heartbeatTtl <= now()
-  ) {
-    counts.offlineReplies++;
-    return reply(200, { state: "offline" });
-  }
-  // A recent authenticated heartbeat is enough to report the device as ready.
-  if (now() - device.lastSeen <= freshStatusMs) {
-    counts.heartbeatReady++;
-    return reply(200, { state: "ready" });
-  }
-  counts.staleHeartbeats++;
-  return reply(200, { state: "unreachable" });
-}
-
-// Update the device's last-seen timestamp after an authenticated poll.
-function pollDevice(device: Device, reply: Reply, routes: DeviceRoutes) {
-  routes.counts.polls++;
-  device.lastSeen = routes.now();
-  return reply(200, { ok: true });
+  const state = routes.registry.status(bearer);
+  return state ? reply(200, { state }) : reply(401, { error: "unauthorized" });
 }
 
 // Remove the device registration and invalidate its key without deleting the user account.
 function disconnectDevice(device: Device, reply: Reply, routes: DeviceRoutes) {
   try {
-    routes.disconnect(device);
+    routes.registry.disconnect(device);
   } catch {
     return reply(503, { error: "device_store_unavailable" });
   }
@@ -162,12 +119,15 @@ function handleDeviceAction(
   reply: Reply,
   routes: DeviceRoutes,
 ) {
-  const device = routes.byToken.get(digest(bearer));
-  if (!device || !routes.canAccess(device.account)) {
-    if (path === "/poll") routes.counts.unauthorizedPolls++;
+  const device = routes.registry.getByKeyHash(digest(bearer));
+  if (!device || !routes.registry.canAccess(device.account)) {
+    if (path === "/poll") routes.registry.rejectHeartbeat();
     return reply(401, { error: "unauthorized" });
   }
-  if (path === "/poll") return pollDevice(device, reply, routes);
+  if (path === "/poll") {
+    routes.registry.heartbeat(device);
+    return reply(200, { ok: true });
+  }
   if (path === "/disconnect") return disconnectDevice(device, reply, routes);
   return reply(404, { error: "not_found" });
 }
@@ -183,20 +143,20 @@ async function handleJob(
   const jobs = routes.jobs;
   if (!jobs) return reply(404, { error: "not_found" });
   const key = digest(bearer);
-  const device = routes.byToken.get(key);
-  const allowed = () =>
-    device &&
-    routes.byToken.get(key) === device &&
-    routes.canAccess(device.account);
+  const device = routes.registry.getByKeyHash(key);
+  const allowed = () => device && routes.registry.isCurrent(device);
   if (!allowed()) return reply(401, { error: "unauthorized" });
   if (req.url === "/jobs/next" || req.url === "/jobs/patch-next") {
     const controller = new AbortController();
     const close = () => controller.abort();
     res.once("close", close);
     try {
-      const lane = req.url === "/jobs/patch-next"
-        ? req.headers["x-hooshix-job-lane"] === "path-v1" ? "path" : "patch"
-        : false;
+      const lane =
+        req.url === "/jobs/patch-next"
+          ? req.headers["x-hooshix-job-lane"] === "path-v1"
+            ? "path"
+            : "patch"
+          : false;
       const job = await jobs.next(key, controller.signal, lane);
       if (res.destroyed) return;
       if (!allowed()) return reply(401, { error: "unauthorized" });
@@ -231,7 +191,7 @@ async function handleJob(
   )
     return reply(400, { error: "invalid_result" });
   const { id, ...result } = data;
-  return jobs.complete(key, id, result)
+  return (await jobs.complete(key, id, result))
     ? reply(200, { ok: true })
     : reply(404, { error: "job_not_found" });
 }
@@ -284,11 +244,8 @@ export function createDeviceRequestHandler(
     if (!bearer) return reply(401, { error: "unauthorized" });
     if (req.url === "/project-folders/bind") {
       const key = digest(bearer);
-      const device = routes.byToken.get(key);
-      const current = () =>
-        !!device &&
-        routes.byToken.get(key) === device &&
-        routes.canAccess(device.account);
+      const device = routes.registry.getByKeyHash(key);
+      const current = () => !!device && routes.registry.isCurrent(device);
       return bindDeviceProjectFolder(
         req,
         reply,
@@ -301,7 +258,11 @@ export function createDeviceRequestHandler(
       );
     }
     if (req.url === "/status") return readStatus(bearer, reply, routes);
-    if (req.url === "/jobs/next" || req.url === "/jobs/patch-next" || req.url === "/jobs/result")
+    if (
+      req.url === "/jobs/next" ||
+      req.url === "/jobs/patch-next" ||
+      req.url === "/jobs/result"
+    )
       return handleJob(req, res, bearer, reply, routes);
     return handleDeviceAction(req.url, bearer, reply, routes);
   };

@@ -1,5 +1,5 @@
 import { z } from "zod/v4";
-import { projectSearchQueryMax } from "../../project-search.js";
+import { projectSearchQueryMax } from "../../projects/application/search.js";
 import type { McpTool } from "../register-tools.js";
 import { PROJECTS_READ_SCOPE } from "./project-context.js";
 
@@ -46,7 +46,7 @@ export const projectSearchTool: McpTool = {
         annotations: { readOnlyHint: true },
       },
       async (input) => {
-        const result = store.search(subject, input);
+        const result = await store.search(subject, input);
         if (result.kind !== "ok") {
           const message = {
             not_found: "Project not found.",

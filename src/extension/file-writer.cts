@@ -18,7 +18,7 @@ import {
   MAX_TRANSFER_BYTES,
   MAX_WRITE_BYTES,
   parseWriteFileInput,
-} from "./write-file-rules.cjs";
+} from "../shared/write-file-rules.cjs";
 
 type WriteResult =
   | { created: true; bytesWritten: number }

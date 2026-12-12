@@ -61,21 +61,12 @@ export const projectDeleteTool: McpTool = {
           idempotentHint: true,
         },
       },
-      async (input) => {
-        const confirmName =
-          input.confirmName ?? store.get(subject, input.projectId)?.name;
-        if (!confirmName)
-          return {
-            isError: true,
-            content: [{ type: "text" as const, text: "Project not found." }],
-            structuredContent: { error: "not_found" },
-          };
-        return writeProjectOutcome(
-          () => store.deleteProject(subject, { ...input, confirmName }),
+      async (input) =>
+        writeProjectOutcome(
+          () => store.deleteProject(subject, input),
           "Project deletion",
           "Project deleted from HooshiX Hub; local files were not deleted.",
-        );
-      },
+        ),
     );
   },
 };

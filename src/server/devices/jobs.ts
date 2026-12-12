@@ -1,0 +1,41 @@
+// The queue transports only a name and input. Validation stays in the operation definition.
+export type DeviceJobResult = Record<string, unknown>;
+export type DeviceOperation<Result extends DeviceJobResult = DeviceJobResult> =
+  {
+    name: string;
+    input: Record<string, unknown>;
+    journalInput?: Record<string, unknown>; // Safe substitute for sensitive request data on disk.
+    parseResult(payload: unknown): Result | undefined;
+  };
+export type DeviceJobStatus = "queued" | "running" | "complete" | "failed";
+
+export type DeviceJobStore = {
+  add(
+    id: string,
+    account: string,
+    operation: DeviceOperation,
+    background: boolean,
+    timeoutMs: number,
+  ): Promise<boolean>;
+  dispatch(id: string): Promise<boolean>;
+  finish(
+    id: string,
+    result: DeviceJobResult,
+    background: boolean,
+  ): Promise<boolean>;
+  result(
+    account: string,
+    id: string,
+  ): Promise<
+    | ({ operation: string } & (
+        | { status: "queued" | "running" }
+        | { status: "complete" | "failed"; result: DeviceJobResult }
+      ))
+    | undefined
+  >;
+  ready(
+    account: string,
+  ): Promise<{ jobId: string; operation: string; status: DeviceJobStatus }[]>;
+  prune(): Promise<void>;
+  close(): Promise<void>;
+};

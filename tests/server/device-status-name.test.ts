@@ -9,7 +9,10 @@ function registeredName() {
       name = value;
     },
   };
-  deviceStatusTool.register(server as never, { subject: "fixture", services: {} });
+  deviceStatusTool.register(server as never, {
+    subject: "fixture",
+    services: {},
+  });
   return name;
 }
 

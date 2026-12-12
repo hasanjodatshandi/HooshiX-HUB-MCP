@@ -1,90 +1,46 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { DeviceJobHandler } from "./device-job-handlers.cjs";
 
-export const terminalJobName = "terminal_run";
-const MAX_COMMAND = 16_000;
-const MAX_CWD = 1024;
-const DEFAULT_TIMEOUT_MS = 600_000;
-const MAX_TIMEOUT_MS = 3_600_000;
-const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
+import {
+  MAX_OUTPUT_BYTES,
+  parseTerminalRequest,
+  terminalJobName,
+  type TerminalRequest,
+  type TerminalResult,
+} from "../shared/terminal.cjs";
+
+export {
+  parseTerminalRequest,
+  parseTerminalResult,
+  terminalJobName,
+} from "../shared/terminal.cjs";
+export type {
+  TerminalRequest,
+  TerminalResult,
+  TerminalOutput,
+} from "../shared/terminal.cjs";
+
 const OUTPUT_LIMIT = MAX_OUTPUT_BYTES - 64;
+// Reserve room in the 32 MB HTTP body for the result fields and job ID.
+const SERIALIZED_OUTPUT_LIMIT = 32_000_000 - 1024;
 
-export type TerminalRequest = {
-  command: string;
-  cwd?: string;
-  timeoutMs: number;
-};
-export type TerminalOutput = {
-  stdout: string;
-  stderr: string;
-  exitCode: number | null;
-  timedOut: boolean;
-  truncated: boolean;
-};
-export type TerminalResult =
-  | TerminalOutput
-  | { error: "invalid_input" | "sudo_cancelled" | "spawn_failed" };
-
-export function parseTerminalRequest(raw: unknown): TerminalRequest | undefined {
-  if (!raw || typeof raw !== "object") return;
-  const record = raw as Record<string, unknown>;
-  const keys = Object.keys(record);
-  if (keys.some((key) => !["command", "cwd", "timeout_ms"].includes(key)))
-    return;
-  const { command, cwd, timeout_ms } = record;
-  if (
-    typeof command !== "string" ||
-    !command.trim() ||
-    command.length > MAX_COMMAND ||
-    (cwd !== undefined &&
-      (typeof cwd !== "string" || !cwd.trim() || cwd.length > MAX_CWD)) ||
-    (timeout_ms !== undefined &&
-      (typeof timeout_ms !== "number" ||
-        !Number.isSafeInteger(timeout_ms) ||
-        timeout_ms < 1000 ||
-        timeout_ms > MAX_TIMEOUT_MS))
-  )
-    return;
-  return {
-    command,
-    ...(typeof cwd === "string" ? { cwd } : {}),
-    timeoutMs:
-      typeof timeout_ms === "number" ? timeout_ms : DEFAULT_TIMEOUT_MS,
-  };
+function escapedByteLength(text: string) {
+  return Buffer.byteLength(JSON.stringify(text)) - 2;
 }
 
-export function parseTerminalResult(raw: unknown): TerminalResult | undefined {
-  if (!raw || typeof raw !== "object") return;
-  const record = raw as Record<string, unknown>;
-  if ("error" in record) {
-    return record.error === "invalid_input" ||
-      record.error === "sudo_cancelled" ||
-      record.error === "spawn_failed"
-      ? { error: record.error }
-      : undefined;
+function outputPrefix(text: string, bytes: number, escapedBytes: number) {
+  let length = 0;
+  for (const character of text) {
+    bytes -= Buffer.byteLength(character);
+    escapedBytes -= escapedByteLength(character);
+    if (bytes < 0 || escapedBytes < 0) break;
+    length += character.length;
   }
-  if (
-    typeof record.stdout !== "string" ||
-    typeof record.stderr !== "string" ||
-    Buffer.byteLength(record.stdout) > MAX_OUTPUT_BYTES ||
-    Buffer.byteLength(record.stderr) > MAX_OUTPUT_BYTES ||
-    Buffer.byteLength(record.stdout) + Buffer.byteLength(record.stderr) > MAX_OUTPUT_BYTES ||
-    (record.exitCode !== null && typeof record.exitCode !== "number") ||
-    typeof record.timedOut !== "boolean" ||
-    typeof record.truncated !== "boolean"
-  )
-    return undefined;
-  return {
-    stdout: record.stdout,
-    stderr: record.stderr,
-    exitCode: record.exitCode,
-    timedOut: record.timedOut,
-    truncated: record.truncated,
-  };
+  return text.slice(0, length);
 }
 
 function shellCommand(command: string) {
@@ -104,6 +60,41 @@ function shellCommand(command: string) {
 
 function quote(value: string) {
   return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+function stopTerminalProcess(child: ChildProcess) {
+  const kill = () => {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // The process may already have exited.
+    }
+  };
+  if (child.pid === undefined) return;
+  if (process.platform === "win32") {
+    const taskkill = join(
+      process.env.SystemRoot ?? "C:\\Windows",
+      "System32",
+      "taskkill.exe",
+    );
+    execFile(
+      taskkill,
+      ["/PID", String(child.pid), "/T", "/F"],
+      {
+        windowsHide: true,
+        timeout: 5000,
+      },
+      (error) => {
+        if (error) kill();
+      },
+    );
+    return;
+  }
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    kill();
+  }
 }
 
 /**
@@ -142,15 +133,15 @@ export async function runTerminalCommand(
       const passwordFile = join(directory, "password");
       askpass = join(directory, "askpass.sh");
       await writeFile(passwordFile, password + "\n", { mode: 0o600 });
-      await writeFile(
-        askpass,
-        "#!/bin/sh\ncat " + quote(passwordFile) + "\n",
-        { mode: 0o700 },
-      );
+      await writeFile(askpass, "#!/bin/sh\ncat " + quote(passwordFile) + "\n", {
+        mode: 0o700,
+      });
       env.SUDO_ASKPASS = askpass;
       env.SUDO_ASKPASS_REQUIRE = "force";
     } catch {
-      await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+      await rm(directory, { recursive: true, force: true }).catch(
+        () => undefined,
+      );
       return { error: "spawn_failed" };
     }
   }
@@ -160,6 +151,7 @@ export async function runTerminalCommand(
     let stdout = "";
     let stderr = "";
     let outputBytes = 0;
+    let escapedBytes = 0;
     let truncated = false;
     let timedOut = false;
     let settled = false;
@@ -171,7 +163,9 @@ export async function runTerminalCommand(
       if (timer) clearTimeout(timer);
       if (askpass) {
         const directory = join(askpass, "..");
-        void rm(directory, { recursive: true, force: true }).catch(() => undefined);
+        void rm(directory, { recursive: true, force: true }).catch(
+          () => undefined,
+        );
       }
       resolvePromise(result);
     };
@@ -180,6 +174,7 @@ export async function runTerminalCommand(
         cwd,
         env,
         stdio: ["ignore", "pipe", "pipe"],
+        detached: process.platform !== "win32",
         windowsHide: true,
       });
     } catch {
@@ -187,30 +182,33 @@ export async function runTerminalCommand(
     }
     child.once("error", () => finish({ error: "spawn_failed" }));
     // One shared budget keeps stdout and stderr within the 10 MiB response.
-    const append = (current: string, chunk: Buffer) => {
+    const append = (current: string, chunk: string) => {
+      if (!chunk || truncated) return current;
       const room = OUTPUT_LIMIT - outputBytes;
-      if (room <= 0) {
-        truncated = true;
-        return current;
+      const escapedRoom = SERIALIZED_OUTPUT_LIMIT - escapedBytes;
+      const bytes = Buffer.byteLength(chunk);
+      const encoded = escapedByteLength(chunk);
+      if (bytes <= room && encoded <= escapedRoom) {
+        outputBytes += bytes;
+        escapedBytes += encoded;
+        return current + chunk;
       }
-      const part = chunk.length <= room ? chunk : chunk.subarray(0, room);
-      if (part.length < chunk.length) truncated = true;
-      outputBytes += part.length;
-      return current + part.toString("utf8");
+      truncated = true;
+      return current + outputPrefix(chunk, room, escapedRoom);
     };
-    child.stdout?.on("data", (chunk: Buffer) => {
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
       stdout = append(stdout, chunk);
     });
-    child.stderr?.on("data", (chunk: Buffer) => {
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
       stderr = append(stderr, chunk);
     });
     timer = setTimeout(() => {
       timedOut = true;
-      try {
-        child?.kill("SIGKILL");
-      } catch {
-        /* Already stopped. */
-      }
+      if (!child) return;
+      stopTerminalProcess(child);
+      // Descendants may still hold a pipe open after the shell exits.
+      child.stdout?.destroy();
+      child.stderr?.destroy();
     }, request.timeoutMs);
     const marker = "\n...[truncated]";
     child.once("close", (code) =>

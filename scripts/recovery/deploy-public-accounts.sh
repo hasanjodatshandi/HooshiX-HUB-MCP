@@ -66,15 +66,17 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$stage/out" "$stage/device"
 cp -a -- "$live/out/." "$stage/out/"
-cp -a -- out/server "$stage/out/"
+cp -a -- out/server out/shared "$stage/out/"
 # The experimental approval form and tools are no longer part of this source tree.
 rm -rf -- "$stage/out/web"
 for old_module in account-approval approval-tools browser-approval-routes directory-tools issuer-token-relay; do
     rm -f -- "$stage/out/server/$old_module.js" "$stage/out/server/$old_module.js.map"
 done
 cp -a -- out/protected-preview.js out/preview-access.js "$stage/out/"
-ln -s -- "$live/node_modules" "$stage/node_modules"
-cp -- "$live/package.json" "$stage/package.json"
+cp -- package.json package-lock.json "$stage/"
+npm ci --prefix "$stage" --omit=dev --ignore-scripts --no-audit --no-fund
+rm -rf -- "$stage/out/node_modules"
+mv -- "$stage/node_modules" "$stage/out/node_modules"
 printf '%s\n' '{"version":1,"devices":[],"claims":[]}' >"$stage/device/state.json"
 python3 - ops/hub-runtime.json "$stage/runtime.json" <<'PY'
 import json,sys

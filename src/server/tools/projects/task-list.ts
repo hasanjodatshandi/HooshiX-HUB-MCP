@@ -22,7 +22,7 @@ export const taskListTool: McpTool = {
         annotations: { readOnlyHint: true },
       },
       async (input) => {
-        const result = store.listTasks(subject, input.projectId, input);
+        const result = await store.listTasks(subject, input.projectId, input);
         if (result.kind !== "ok")
           return {
             isError: true,

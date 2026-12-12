@@ -128,12 +128,20 @@ export async function readApprovedFile(
     const bytes = Buffer.alloc(chunkBytes + 1);
     let filled = 0;
     while (filled < bytes.length) {
-      const { bytesRead } = await handle.read(bytes, filled, bytes.length - filled, offset + filled);
+      const { bytesRead } = await handle.read(
+        bytes,
+        filled,
+        bytes.length - filled,
+        offset + filled,
+      );
       if (!bytesRead) break;
       filled += bytesRead;
     }
     const more = filled > chunkBytes;
-    const text = decodeText(bytes.subarray(0, Math.min(filled, chunkBytes)), more);
+    const text = decodeText(
+      bytes.subarray(0, Math.min(filled, chunkBytes)),
+      more,
+    );
     return { text, nextOffset: more ? offset + Buffer.byteLength(text) : null };
   });
 }

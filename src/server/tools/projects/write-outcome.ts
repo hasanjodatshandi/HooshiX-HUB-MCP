@@ -34,13 +34,13 @@ type Outcome =
   | { kind: "ok"; value: { id: string; revision: number; savedAt: number } }
   | { kind: keyof typeof errors };
 
-export function writeProjectOutcome(
-  action: () => Outcome,
+export async function writeProjectOutcome(
+  action: () => Outcome | Promise<Outcome>,
   label: string,
   successMessage = label + " saved.",
 ) {
   try {
-    const result = action();
+    const result = await action();
     if (result.kind === "ok")
       return {
         content: [{ type: "text" as const, text: successMessage }],

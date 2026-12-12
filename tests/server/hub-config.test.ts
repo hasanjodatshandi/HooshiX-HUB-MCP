@@ -38,21 +38,42 @@ test("upload host settings accept exact names or the explicit OpenAI root", () =
     parseHubConfig(defaultHubConfig).uploadDownloadHosts,
     shippedUploadConfig.uploadDownloadHosts,
   );
-  assert.deepEqual(parseHubConfig({
-    ...defaultHubConfig, uploadDownloadHosts: ["oaiusercontent.com"],
-  }).uploadDownloadHosts, ["oaiusercontent.com"]);
-  assert.deepEqual(parseHubConfig({
-    ...defaultHubConfig, uploadDownloadHosts: ["cdn-test.oaiusercontent.com"],
-  }).uploadDownloadHosts, ["cdn-test.oaiusercontent.com"]);
-  assert.deepEqual(parseHubConfig({
-    ...defaultHubConfig, uploadDownloadHosts: [],
-  }).uploadDownloadHosts, []);
+  assert.deepEqual(
+    parseHubConfig({
+      ...defaultHubConfig,
+      uploadDownloadHosts: ["oaiusercontent.com"],
+    }).uploadDownloadHosts,
+    ["oaiusercontent.com"],
+  );
+  assert.deepEqual(
+    parseHubConfig({
+      ...defaultHubConfig,
+      uploadDownloadHosts: ["cdn-test.oaiusercontent.com"],
+    }).uploadDownloadHosts,
+    ["cdn-test.oaiusercontent.com"],
+  );
+  assert.deepEqual(
+    parseHubConfig({
+      ...defaultHubConfig,
+      uploadDownloadHosts: [],
+    }).uploadDownloadHosts,
+    [],
+  );
   for (const host of [
-    "*.oaiusercontent.com", "https://files.oaiusercontent.com",
-    "files.oaiusercontent.com:443", "127.0.0.1",
-    "files.oaiusercontent.com.example.test", "files.oaiusercontent.com/path",
-    "files.oaiusercontent.com\n", "files.oaiusercontent.com.", "-files.oaiusercontent.com",
-  ]) assert.throws(() => parseHubConfig({
-    ...defaultHubConfig, uploadDownloadHosts: [host],
-  }));
+    "*.oaiusercontent.com",
+    "https://files.oaiusercontent.com",
+    "files.oaiusercontent.com:443",
+    "127.0.0.1",
+    "files.oaiusercontent.com.example.test",
+    "files.oaiusercontent.com/path",
+    "files.oaiusercontent.com\n",
+    "files.oaiusercontent.com.",
+    "-files.oaiusercontent.com",
+  ])
+    assert.throws(() =>
+      parseHubConfig({
+        ...defaultHubConfig,
+        uploadDownloadHosts: [host],
+      }),
+    );
 });

@@ -28,7 +28,7 @@ test(
         enableFileDeletes: true,
         enableFileListings: true,
         enableTerminal: true,
-        jobStore: openDeviceJobStore(dbPath),
+        jobStore: await openDeviceJobStore(dbPath),
         verifyPairToken: async (name) =>
           name === "fixture-a" ? "alice" : name === "fixture-b" ? "bob" : null,
       },
@@ -101,8 +101,17 @@ test(
           (t: { name: string }) => t.name,
         );
       assert.deepEqual(await names(read), ["device_status", "help"]);
-      assert.deepEqual(await names(write), ["device_status", "write_file", "write_file_transfer", "write_uploaded_file", "help"]);
-      assert.deepEqual(await names(write, disabledAddress.port), ["device_status", "help"]);
+      assert.deepEqual(await names(write), [
+        "device_status",
+        "write_file",
+        "write_file_transfer",
+        "write_uploaded_file",
+        "help",
+      ]);
+      assert.deepEqual(await names(write, disabledAddress.port), [
+        "device_status",
+        "help",
+      ]);
       const post = (path: string, key: string, body?: object) =>
         fetch(origin + path, {
           method: "POST",
@@ -169,8 +178,15 @@ test(
       });
       assert.equal(await readFile(join(root, input.path), "utf8"), input.text);
       const edit = basic + " mcp:files:edit";
-      assert.deepEqual(await names(edit), ["device_status", "edit_file", "help"]);
-      assert.deepEqual(await names(edit, disabledAddress.port), ["device_status", "help"]);
+      assert.deepEqual(await names(edit), [
+        "device_status",
+        "edit_file",
+        "help",
+      ]);
+      assert.deepEqual(await names(edit, disabledAddress.port), [
+        "device_status",
+        "help",
+      ]);
       const insertion = {
         path: input.path,
         text: "!",
@@ -295,8 +311,15 @@ test(
       );
 
       const del = basic + " mcp:files:delete";
-      assert.deepEqual(await names(del), ["device_status", "delete_file", "help"]);
-      assert.deepEqual(await names(del, disabledAddress.port), ["device_status", "help"]);
+      assert.deepEqual(await names(del), [
+        "device_status",
+        "delete_file",
+        "help",
+      ]);
+      assert.deepEqual(await names(del, disabledAddress.port), [
+        "device_status",
+        "help",
+      ]);
       const fixture = "delete-fixture.txt";
       await writeFile(join(root, fixture), "temporary fixture");
       const pendingDelete = rpc(del, "tools/call", {
@@ -333,8 +356,15 @@ test(
       });
       await assert.rejects(readFile(join(root, fixture)), { code: "ENOENT" });
       const list = basic + " mcp:files:list";
-      assert.deepEqual(await names(list), ["device_status", "list_files", "help"]);
-      assert.deepEqual(await names(list, disabledAddress.port), ["device_status", "help"]);
+      assert.deepEqual(await names(list), [
+        "device_status",
+        "list_files",
+        "help",
+      ]);
+      assert.deepEqual(await names(list, disabledAddress.port), [
+        "device_status",
+        "help",
+      ]);
       await mkdir(join(root, "docs/sub/child"), { recursive: true });
       await writeFile(
         join(root, "docs/sub/example.txt"),
@@ -382,25 +412,58 @@ test(
         expectedList,
       );
       const terminal = basic + " mcp:terminal:shell";
-      assert.deepEqual(await names(terminal), ["device_status", "terminal", "help"]);
-      assert.deepEqual(await names(terminal, disabledAddress.port), ["device_status", "help"]);
-      const listed = (await rpc(terminal, "tools/list")).result.tools.find((t: {name: string}) => t.name === "terminal");
-      assert.deepEqual(Object.keys(listed.inputSchema.properties).sort(), ["command", "cwd", "timeout_ms"]);
+      assert.deepEqual(await names(terminal), [
+        "device_status",
+        "terminal",
+        "help",
+      ]);
+      assert.deepEqual(await names(terminal, disabledAddress.port), [
+        "device_status",
+        "help",
+      ]);
+      const listed = (await rpc(terminal, "tools/list")).result.tools.find(
+        (t: { name: string }) => t.name === "terminal",
+      );
+      assert.deepEqual(Object.keys(listed.inputSchema.properties).sort(), [
+        "command",
+        "cwd",
+        "timeout_ms",
+      ]);
       assert.deepEqual(listed.inputSchema.required, ["command"]);
       const pendingTerminal = rpc(terminal, "tools/call", {
-        name: "terminal", arguments: { command: "printf fixture", cwd: root },
+        name: "terminal",
+        arguments: { command: "printf fixture", cwd: root },
       });
-      const { job: terminalJob } = await (await post("/jobs/next", alice)).json();
+      const { job: terminalJob } = await (
+        await post("/jobs/next", alice)
+      ).json();
       assert.equal(terminalJob.operation.name, "terminal_run");
-      assert.deepEqual(terminalJob.operation.input, { command: "printf fixture", cwd: root, timeout_ms: 600_000 });
+      assert.deepEqual(terminalJob.operation.input, {
+        command: "printf fixture",
+        cwd: root,
+        timeout_ms: 600_000,
+      });
       const terminalRun = await handlers.executeDeviceJob(terminalJob, {
-        workFolder: root, canWrite: () => true, log() {},
+        workFolder: root,
+        canWrite: () => true,
+        log() {},
       });
       assert.ok(terminalRun && "stdout" in terminalRun.result);
       assert.equal(terminalRun.result.stdout, "fixture");
       assert.equal(terminalRun.result.exitCode, 0);
-      assert.equal((await post("/jobs/result", alice, { id: terminalJob.id, ...terminalRun.result })).status, 200);
-      assert.equal((await pendingTerminal).result.structuredContent.stdout, "fixture");
+      assert.equal(
+        (
+          await post("/jobs/result", alice, {
+            id: terminalJob.id,
+            ...terminalRun.result,
+          })
+        ).status,
+        200,
+      );
+      assert.equal(
+        (await pendingTerminal).result.structuredContent.stdout,
+        "fixture",
+      );
       const transfer = (args: object) =>
         rpc(write, "tools/call", {
           name: "write_file_transfer",

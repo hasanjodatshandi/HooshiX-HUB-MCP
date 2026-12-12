@@ -23,7 +23,7 @@ export const projectOverviewTool: McpTool = {
       },
       async ({ cursor }) => {
         try {
-          const result = store.listOverview(subject, cursor);
+          const result = await store.listOverview(subject, cursor);
           if (result.kind === "ok") {
             return {
               content: [{ type: "text", text: "Project overview retrieved." }],

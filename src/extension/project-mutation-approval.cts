@@ -16,7 +16,8 @@ export async function resolveProjectMutation(
   confirm: (root: string) => Promise<boolean>,
 ) {
   const { projectId, folderGrantId, expiresAt } = request;
-  const canContinue = () => current() && folders.canExecute(namespace, projectId, folderGrantId);
+  const canContinue = () =>
+    current() && folders.canExecute(namespace, projectId, folderGrantId);
   const canWrite = () => Date.now() < expiresAt && canContinue();
   if (!canWrite()) return undefined;
   const root = await folders.resolve(namespace, projectId, folderGrantId);
