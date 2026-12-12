@@ -8,7 +8,8 @@ import loginModule from "../../out/extension/device-login.cjs";
 
 const issuer = "https://login.invalid/realms/test";
 const clientId = "test-extension";
-const response = (data: unknown, status = 200) => Response.json(data, { status });
+const response = (data: unknown, status = 200) =>
+  Response.json(data, { status });
 const deviceResponse = {
   device_code: "test-device-code",
   user_code: "ABCD-EFGH",
@@ -164,17 +165,12 @@ test("ثبت با کلید دستگاه بدون نیاز به بازپخش تو
       });
     }
     const code = makeKey();
-    const enrolled = await use(
-      "/pair/oauth",
-      code,
-      { deviceKey: key },
-    );
+    const enrolled = await use("/pair/oauth", code, { deviceKey: key });
     assert.equal(enrolled.status, 200); // Intentionally leave the enrollment response body unread.
     assert.equal((await use("/poll", key)).status, 200);
     assert.equal((await use("/poll", makeKey())).status, 401);
     assert.equal(
-      (await use("/pair/oauth", code, { deviceKey: key }))
-        .status,
+      (await use("/pair/oauth", code, { deviceKey: key })).status,
       401,
     );
   } finally {
@@ -183,8 +179,9 @@ test("ثبت با کلید دستگاه بدون نیاز به بازپخش تو
 });
 
 test("افزونه پس از گم شدن پاسخ، ثبت را بدون ارسال دوبارهٔ توکن تأیید می‌کند", async () => {
-  const { default: clientModule } =
-    await import("../../out/extension/device-client.cjs");
+  const { default: clientModule } = await import(
+    "../../out/extension/device-client.cjs"
+  );
   const makeKey = () => randomBytes(32).toString("base64url");
   let calls = 0;
   const hub = createHub(
@@ -234,7 +231,9 @@ test("افزونه پس از گم شدن پاسخ، ثبت را بدون ارس�
 });
 
 test("folder binding verifies an ambiguous response without replaying the write", async (t) => {
-  const { createDeviceClient } = await import("../../out/extension/device-client.cjs");
+  const { createDeviceClient } = await import(
+    "../../out/extension/device-client.cjs"
+  );
   const origin = "https://hub.example.test";
   const request = {
     projectId: "9142ea2d-c748-4187-84f1-92cc0befbc11",
@@ -243,18 +242,36 @@ test("folder binding verifies an ambiguous response without replaying the write"
   };
   const bodies: unknown[] = [];
   let deny = false;
-  t.mock.method(globalThis, "fetch", async (_input: unknown, init?: RequestInit) => {
-    const body = JSON.parse(String(init?.body));
-    bodies.push(body);
-    if (deny) return Response.json({ error: "unauthorized" }, { status: 401 });
-    if (body.action !== "verify") throw new DOMException("fixture response lost", "TimeoutError");
-    return Response.json({ ok: true });
-  });
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_input: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      if (deny)
+        return Response.json({ error: "unauthorized" }, { status: 401 });
+      if (body.action !== "verify")
+        throw new DOMException("fixture response lost", "TimeoutError");
+      return Response.json({ ok: true });
+    },
+  );
   const client = createDeviceClient(origin, origin + "/realm");
-  await client.bindProjectFolder("fixture", request.projectId, request.folderGrantId, request.mode);
+  await client.bindProjectFolder(
+    "fixture",
+    request.projectId,
+    request.folderGrantId,
+    request.mode,
+  );
   assert.deepEqual(bodies, [request, { ...request, action: "verify" }]);
   bodies.length = 0;
   deny = true;
-  await assert.rejects(client.bindProjectFolder("fixture", request.projectId, request.folderGrantId, request.mode));
+  await assert.rejects(
+    client.bindProjectFolder(
+      "fixture",
+      request.projectId,
+      request.folderGrantId,
+      request.mode,
+    ),
+  );
   assert.deepEqual(bodies, [request]);
 });

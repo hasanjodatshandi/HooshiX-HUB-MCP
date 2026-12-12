@@ -18,7 +18,7 @@ test("هاب فقط به دستگاه حساب مجاز درخواست وضعی�
     { now: () => time, verifyPairToken: auth.verifyPairToken },
   );
   const origin = await hub.listen();
-  t.after(() => hub.close());
+  t.after(async () => await hub.close());
   const client = createLocalDeviceFixture(origin);
   async function post(path: string, token: string) {
     const r = await fetch(origin + path, {

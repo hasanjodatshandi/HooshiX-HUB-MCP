@@ -20,14 +20,17 @@ import {
 import { isAbsolute, join } from "node:path";
 import { isProtectedDevicePath } from "./device-work-folder.cjs";
 import type { DeviceJobHandler } from "./device-job-handlers.cjs";
-import { insertAtPosition } from "./edit-file-position.cjs";
+import { insertAtPosition } from "../shared/edit-file-position.cjs";
 import {
   MAX_EDIT_FILE_BYTES,
   parseEditFileInput,
   type EditFileResult,
-} from "./edit-file-rules.cjs";
-import { parseWriteFileInput } from "./write-file-rules.cjs";
-import { planProjectPatch, type ProjectPatch } from "./project-patch-rules.cjs";
+} from "../shared/edit-file-rules.cjs";
+import { parseWriteFileInput } from "../shared/write-file-rules.cjs";
+import {
+  planProjectPatch,
+  type ProjectPatch,
+} from "../shared/project-patch-rules.cjs";
 
 type LockedPatch = { patch: ProjectPatch; expected: string };
 
@@ -39,7 +42,11 @@ function updatedText(
   if (locked) return planProjectPatch(current, locked.patch, locked.expected);
   // A UTF-8 BOM is a file marker, not a document column.
   const bom = current.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const result = insertAtPosition(current.slice(bom.length), input.text, input.position);
+  const result = insertAtPosition(
+    current.slice(bom.length),
+    input.text,
+    input.position,
+  );
   return "error" in result ? result : { text: bom + result.text };
 }
 
@@ -276,12 +283,20 @@ export async function editApprovedFileOnDevice(
 
 // Only a previously previewed patch takes this path. Ordinary insert jobs cannot set a digest.
 export function applyApprovedPatchOnDevice(
-  root: string, patch: ProjectPatch, expected: string,
-  canWrite: () => boolean, dirty?: (path: string) => boolean,
+  root: string,
+  patch: ProjectPatch,
+  expected: string,
+  canWrite: () => boolean,
+  dirty?: (path: string) => boolean,
 ) {
   const text = patch.text || (patch.type === "replace" ? patch.find : "");
-  return editApprovedFileOnDevice(root,
-    { path: patch.path, text, position: { at: "end" } }, canWrite, dirty, { patch, expected });
+  return editApprovedFileOnDevice(
+    root,
+    { path: patch.path, text, position: { at: "end" } },
+    canWrite,
+    dirty,
+    { patch, expected },
+  );
 }
 
 export const editFileDeviceJob: DeviceJobHandler = {

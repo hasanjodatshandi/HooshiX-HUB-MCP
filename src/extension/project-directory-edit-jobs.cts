@@ -1,7 +1,7 @@
 import type { DeviceJobHandler } from "./device-job-handlers.cjs";
 import { listApprovedDirectory } from "./directory-lister.cjs";
 import { editApprovedFileOnDevice } from "./file-editor.cjs";
-import { parseEditFileInput } from "./edit-file-rules.cjs";
+import { parseEditFileInput } from "../shared/edit-file-rules.cjs";
 
 const id = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 function grant(input: unknown) {

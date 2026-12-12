@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { heartbeatFailure, healthyHeartbeatDelay } from "../../out/extension/heartbeat-policy.cjs";
+import {
+  heartbeatFailure,
+  healthyHeartbeatDelay,
+} from "../../out/extension/heartbeat-policy.cjs";
 
 test("one delayed heartbeat keeps the recent connection and tries again within three seconds", () => {
   const retry = heartbeatFailure(0, 1000, 39_000, 0, 0.9);

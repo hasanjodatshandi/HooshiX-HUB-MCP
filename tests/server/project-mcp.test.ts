@@ -25,7 +25,7 @@ async function token(subject: string, ...scopes: string[]) {
 }
 
 async function start(path: string) {
-  const store = openProjectStore(path);
+  const store = await openProjectStore(path);
   const app = createMcpServer({
     issuer,
     resource,
@@ -63,7 +63,7 @@ async function start(path: string) {
       try {
         await new Promise<void>((resolve) => server.close(() => resolve()));
       } finally {
-        store.close();
+        await store.close();
       }
     },
   };
@@ -724,7 +724,7 @@ test("help matches the MCP tool list and explains only the allowed inputs", asyn
     );
     assert.deepEqual(
       options.map((x: { goal: string }) => x.goal),
-      ["create", "resume", "plan", "memory", "files"],
+      ["create", "resume", "plan", "memory", "files", "commands"],
     );
     const memoryGuide = (await call(readonly, { goal: "memory" })).result
       .structuredContent;
@@ -803,81 +803,263 @@ test("project lifecycle hides archived records, revokes grants, and deletes only
     hub.request(bearer, "tools/call", { name, arguments: args });
   const result = async (name: string, args: object, bearer = owner) =>
     (await request(name, args, bearer)).result?.structuredContent;
-  let deletedArgs!: { projectId: string; expectedRevision: number; requestId: string; confirmName: string };
+  let deletedArgs!: {
+    projectId: string;
+    expectedRevision: number;
+    requestId: string;
+    confirmName?: string;
+  };
   let deleteReceipt: unknown;
-  const create = { name: "Original fixture", goal: "Retained on archive", requestId: "lifecycle-create" };
+  const create = {
+    name: "Original fixture",
+    goal: "Retained on archive",
+    requestId: "lifecycle-create",
+  };
   try {
-    const { project: { id: projectId } } = await result("project_create", create);
-    const { project: { id: siblingId } } = await result("project_create",
-      { ...create, name: "Other owner", requestId: "same-request-different-owner" }, other);
-    const names = (await hub.request(reader, "tools/list")).result.tools.map((tool: {name: string}) => tool.name);
-    assert.ok(!names.includes("project_archive") && !names.includes("project_delete"));
+    const {
+      project: { id: projectId },
+    } = await result("project_create", create);
+    const {
+      project: { id: siblingId },
+    } = await result(
+      "project_create",
+      {
+        ...create,
+        name: "Other owner",
+        requestId: "same-request-different-owner",
+      },
+      other,
+    );
+    const names = (await hub.request(reader, "tools/list")).result.tools.map(
+      (tool: { name: string }) => tool.name,
+    );
+    assert.ok(
+      !names.includes("project_archive") && !names.includes("project_delete"),
+    );
     const ownerTools = (await hub.request(owner, "tools/list")).result.tools;
-    assert.equal(ownerTools.find((tool: {name: string}) => tool.name === "project_delete").annotations.destructiveHint, true);
-    assert.equal((await result("help", { tool: "project_archive" })).tool.name, "project_archive");
+    assert.equal(
+      ownerTools.find(
+        (tool: { name: string }) => tool.name === "project_delete",
+      ).annotations.destructiveHint,
+      true,
+    );
+    assert.equal(
+      (await result("help", { tool: "project_archive" })).tool.name,
+      "project_archive",
+    );
 
-    const params = (expectedRevision: number, requestId: string) => ({ projectId, expectedRevision, requestId });
-    const archive = (expectedRevision: number, requestId: string, archived: boolean) =>
-      ({ ...params(expectedRevision, requestId), archived });
-    const del = (expectedRevision: number, name: string) =>
-      ({ ...params(expectedRevision, "lifecycle-delete"), confirmName: name });
-    const workspaceStore = openProjectStore(path);
-    t.after(() => workspaceStore.close());
+    const params = (expectedRevision: number, requestId: string) => ({
+      projectId,
+      expectedRevision,
+      requestId,
+    });
+    const archive = (
+      expectedRevision: number,
+      requestId: string,
+      archived: boolean,
+    ) => ({ ...params(expectedRevision, requestId), archived });
+    const del = (expectedRevision: number, name: string) => ({
+      ...params(expectedRevision, "lifecycle-delete"),
+      confirmName: name,
+    });
+    const workspaceStore = await openProjectStore(path);
+    t.after(async () => await workspaceStore.close());
     const workspace = {
       projectId,
       deviceBindingId: "00000000-0000-4000-8000-000000000001",
       folderGrantId: "00000000-0000-4000-8000-000000000002",
     };
-    assert.equal(workspaceStore.workspaces.bind("a", workspace, "execute"), true);
-    assert.equal(workspaceStore.workspaces.canExecute("a", workspace), true);
-    assert.deepEqual(await result("project_delete", del(1, create.name)), { error: "archive_required" });
-    assert.deepEqual(await result("project_archive", archive(1, "archive", true), other), { error: "not_found" });
+    assert.equal(
+      await workspaceStore.workspaces.bind("a", workspace, "execute"),
+      true,
+    );
+    assert.equal(
+      await workspaceStore.workspaces.canExecute("a", workspace),
+      true,
+    );
+    assert.deepEqual(await result("project_delete", del(1, create.name)), {
+      error: "archive_required",
+    });
+    assert.deepEqual(
+      await result("project_archive", archive(1, "archive", true), other),
+      { error: "not_found" },
+    );
 
-    assert.equal((await result("project_rename", { ...params(1, "rename-private"), name: "Archive fixture" })).revision, 2);
-    assert.equal((await result("task_upsert", { ...params(2, "task-private"), title: "Private task", status: "done" })).revision, 3);
-    assert.equal((await result("checkpoint_save", { ...params(3, "checkpoint-private"), summary: "Private checkpoint", nextStep: "Review" })).revision, 4);
-    assert.equal((await result("project_memory_create", { ...params(4, "memory-private"), title: "Private note", content: "Body" })).revision, 5);
+    assert.equal(
+      (
+        await result("project_rename", {
+          ...params(1, "rename-private"),
+          name: "Archive fixture",
+        })
+      ).revision,
+      2,
+    );
+    assert.equal(
+      (
+        await result("task_upsert", {
+          ...params(2, "task-private"),
+          title: "Private task",
+          status: "done",
+        })
+      ).revision,
+      3,
+    );
+    assert.equal(
+      (
+        await result("checkpoint_save", {
+          ...params(3, "checkpoint-private"),
+          summary: "Private checkpoint",
+          nextStep: "Review",
+        })
+      ).revision,
+      4,
+    );
+    assert.equal(
+      (
+        await result("project_memory_create", {
+          ...params(4, "memory-private"),
+          title: "Private note",
+          content: "Body",
+        })
+      ).revision,
+      5,
+    );
     const first = await result("project_archive", archive(5, "archive", true));
     assert.equal(first.revision, 6);
-    assert.deepEqual(await result("project_archive", archive(5, "archive", true)), first);
-    assert.equal(workspaceStore.workspaces.canExecute("a", workspace), false);
-    assert.equal(workspaceStore.workspaces.bind("a", workspace, "execute"), false);
+    assert.deepEqual(
+      await result("project_archive", archive(5, "archive", true)),
+      first,
+    );
+    assert.equal(
+      await workspaceStore.workspaces.canExecute("a", workspace),
+      false,
+    );
+    assert.equal(
+      await workspaceStore.workspaces.bind("a", workspace, "execute"),
+      false,
+    );
     assert.deepEqual((await result("project_list", {}, reader)).projects, []);
-    assert.deepEqual((await result("project_list", { state: "archived" }, reader)).projects.map((p: { id: string }) => p.id), [projectId]);
-    assert.deepEqual(await result("project_context", { projectName: "Archive fixture" }, reader), { error: "not_found" });
-    assert.equal(typeof (await result("project_context", { projectId }, reader)).project.archivedAt, "number");
-    assert.deepEqual(await result("project_rename", { ...params(6, "blocked-rename"), name: "Blocked" }), { error: "project_archived" });
-    assert.deepEqual(await result("project_delete", del(6, "archive fixture")), { error: "name_mismatch" });
-    assert.deepEqual(await result("project_delete", del(5, "Archive fixture")), { error: "conflict" });
+    assert.deepEqual(
+      (
+        await result("project_list", { state: "archived" }, reader)
+      ).projects.map((p: { id: string }) => p.id),
+      [projectId],
+    );
+    assert.deepEqual(
+      await result(
+        "project_context",
+        { projectName: "Archive fixture" },
+        reader,
+      ),
+      { error: "not_found" },
+    );
+    assert.equal(
+      typeof (await result("project_context", { projectId }, reader)).project
+        .archivedAt,
+      "number",
+    );
+    assert.deepEqual(
+      await result("project_rename", {
+        ...params(6, "blocked-rename"),
+        name: "Blocked",
+      }),
+      { error: "project_archived" },
+    );
+    assert.deepEqual(
+      await result("project_delete", del(6, "archive fixture")),
+      { error: "name_mismatch" },
+    );
+    assert.deepEqual(
+      await result("project_delete", del(5, "Archive fixture")),
+      { error: "conflict" },
+    );
 
-    assert.equal((await result("project_archive", archive(6, "restore", false))).revision, 7);
-    assert.equal((await result("project_context", { projectId }, reader)).project.archivedAt, undefined);
-    assert.equal(workspaceStore.workspaces.canExecute("a", workspace), false);
-    assert.equal((await result("project_memory_list", { projectId }, reader)).memories.length, 1);
-    assert.equal((await result("project_archive", archive(7, "archive-again", true))).revision, 8);
-    deletedArgs = del(8, "Archive fixture");
-    assert.deepEqual(await result("project_delete", deletedArgs, other), { error: "not_found" });
+    assert.equal(
+      (await result("project_archive", archive(6, "restore", false))).revision,
+      7,
+    );
+    assert.equal(
+      (await result("project_context", { projectId }, reader)).project
+        .archivedAt,
+      undefined,
+    );
+    assert.equal(
+      await workspaceStore.workspaces.canExecute("a", workspace),
+      false,
+    );
+    assert.equal(
+      (await result("project_memory_list", { projectId }, reader)).memories
+        .length,
+      1,
+    );
+    assert.equal(
+      (await result("project_archive", archive(7, "archive-again", true)))
+        .revision,
+      8,
+    );
+    deletedArgs = params(8, "lifecycle-delete");
+    assert.deepEqual(await result("project_delete", deletedArgs, other), {
+      error: "not_found",
+    });
     deleteReceipt = await result("project_delete", deletedArgs);
     assert.equal((deleteReceipt as { revision: number }).revision, 9);
-    assert.deepEqual(await result("project_context", { projectId }, reader), { error: "not_found" });
-    assert.deepEqual(await result("project_create", create), { error: "conflict" });
-    assert.equal((await result("project_context", { projectId: siblingId }, other)).project.id, siblingId);
-    assert.deepEqual((await result("project_list", { state: "all" }, reader)).projects, []);
-
-  } finally { await hub.close(); }
-  const db = new (await import("node:sqlite")).DatabaseSync(path, { readOnly: true });
+    assert.deepEqual(await result("project_context", { projectId }, reader), {
+      error: "not_found",
+    });
+    assert.deepEqual(await result("project_create", create), {
+      error: "conflict",
+    });
+    assert.equal(
+      (await result("project_context", { projectId: siblingId }, other)).project
+        .id,
+      siblingId,
+    );
+    assert.deepEqual(
+      (await result("project_list", { state: "all" }, reader)).projects,
+      [],
+    );
+  } finally {
+    await hub.close();
+  }
+  const db = new (await import("node:sqlite")).DatabaseSync(path, {
+    readOnly: true,
+  });
   try {
-    assert.equal(db.prepare("SELECT count(*) n FROM project_mutations WHERE owner='a'").get()?.n, 0);
-    for (const table of ["project_tasks", "project_checkpoints", "project_memories", "project_archive"])
-      assert.equal(db.prepare("SELECT count(*) n FROM " + table + " WHERE owner='a'").get()?.n, 0);
-  } finally { db.close(); }
+    assert.equal(
+      db
+        .prepare("SELECT count(*) n FROM project_mutations WHERE owner='a'")
+        .get()?.n,
+      0,
+    );
+    for (const table of [
+      "project_tasks",
+      "project_checkpoints",
+      "project_memories",
+      "project_archive",
+    ])
+      assert.equal(
+        db.prepare("SELECT count(*) n FROM " + table + " WHERE owner='a'").get()
+          ?.n,
+        0,
+      );
+  } finally {
+    db.close();
+  }
   const restarted = await start(path);
   try {
-    const replay = await restarted.request(owner, "tools/call", { name: "project_delete", arguments: deletedArgs });
+    const replay = await restarted.request(owner, "tools/call", {
+      name: "project_delete",
+      arguments: deletedArgs,
+    });
     assert.deepEqual(replay.result.structuredContent, deleteReceipt);
-    const modified = await restarted.request(owner, "tools/call", { name: "project_delete", arguments: { ...deletedArgs, confirmName: "Changed" } });
+    const modified = await restarted.request(owner, "tools/call", {
+      name: "project_delete",
+      arguments: { ...deletedArgs, confirmName: "Changed" },
+    });
     assert.deepEqual(modified.result.structuredContent, { error: "conflict" });
-  } finally { await restarted.close(); }
+  } finally {
+    await restarted.close();
+  }
 });
 
 test("project overview and search work through read-scoped MCP without a device", async (t) => {
@@ -889,43 +1071,83 @@ test("project overview and search work through read-scoped MCP without a device"
   const other = await token("b", read);
   const unscoped = await token("a");
   const result = async (name: string, args: object, bearer = owner) =>
-    (await hub.request(bearer, "tools/call", { name, arguments: args })).result?.structuredContent;
+    (await hub.request(bearer, "tools/call", { name, arguments: args })).result
+      ?.structuredContent;
   try {
-    const { project: { id: projectId } } = await result("project_create",
-      { name: "Desktop-free project", goal: "Track release decisions", requestId: "insights-create" });
+    const {
+      project: { id: projectId },
+    } = await result("project_create", {
+      name: "Desktop-free project",
+      goal: "Track release decisions",
+      requestId: "insights-create",
+    });
     await result("checkpoint_save", {
-      projectId, expectedRevision: 1, requestId: "insights-checkpoint",
-      summary: "Deployment stays unchanged", blockers: ["Review is pending"], nextStep: "Review rollout",
+      projectId,
+      expectedRevision: 1,
+      requestId: "insights-checkpoint",
+      summary: "Deployment stays unchanged",
+      blockers: ["Review is pending"],
+      nextStep: "Review rollout",
     });
     await result("project_memory_create", {
-      projectId, expectedRevision: 2, requestId: "insights-memory",
-      title: "Deployment note", content: "Use the staging hostname.",
+      projectId,
+      expectedRevision: 2,
+      requestId: "insights-memory",
+      title: "Deployment note",
+      content: "Use the staging hostname.",
     });
 
     const toolNames = ["project_overview", "project_search"];
     const listNames = async (bearer: string): Promise<string[]> =>
-      (await hub.request(bearer, "tools/list")).result.tools.map((tool: {name: string}) => tool.name);
+      (await hub.request(bearer, "tools/list")).result.tools.map(
+        (tool: { name: string }) => tool.name,
+      );
     const visible = await listNames(reader);
     const hidden = await listNames(unscoped);
     for (const name of toolNames) {
       assert.ok(visible.includes(name));
       assert.ok(!hidden.includes(name));
-      assert.equal((await result("help", { tool: name }, reader)).tool.name, name);
+      assert.equal(
+        (await result("help", { tool: name }, reader)).tool.name,
+        name,
+      );
     }
     const resumeGuide = await result("help", { goal: "resume" }, reader);
-    assert.ok(resumeGuide.tools.some((tool: {name: string}) => tool.name === "project_overview"));
-    assert.ok(resumeGuide.tools.some((tool: {name: string}) => tool.name === "project_search"));
+    assert.ok(
+      resumeGuide.tools.some(
+        (tool: { name: string }) => tool.name === "project_overview",
+      ),
+    );
+    assert.ok(
+      resumeGuide.tools.some(
+        (tool: { name: string }) => tool.name === "project_search",
+      ),
+    );
     const overview = await result("project_overview", {}, reader);
-    assert.deepEqual(overview.projects.map((p: { id: string }) => p.id), [projectId]);
+    assert.deepEqual(
+      overview.projects.map((p: { id: string }) => p.id),
+      [projectId],
+    );
     assert.equal(overview.projects[0].checkpoint.nextStep, "Review rollout");
-    assert.deepEqual(overview.projects[0].checkpoint.blockers, ["Review is pending"]);
-    assert.deepEqual((await result("project_overview", {}, other)).projects, []);
+    assert.deepEqual(overview.projects[0].checkpoint.blockers, [
+      "Review is pending",
+    ]);
+    assert.deepEqual(
+      (await result("project_overview", {}, other)).projects,
+      [],
+    );
 
     const query = { projectId, query: "deployment" };
     const matches = await result("project_search", query, reader);
     assert.equal(matches.hits.length, 2);
-    assert.equal((await result("project_search", { ...query, source: "memory" }, reader)).hits.length, 1);
-    assert.deepEqual(await result("project_search", query, other), { error: "not_found" });
+    assert.equal(
+      (await result("project_search", { ...query, source: "memory" }, reader))
+        .hits.length,
+      1,
+    );
+    assert.deepEqual(await result("project_search", query, other), {
+      error: "not_found",
+    });
   } finally {
     await hub.close();
   }

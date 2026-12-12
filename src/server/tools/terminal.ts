@@ -12,7 +12,7 @@ export const terminalTool: McpTool = {
       "terminal",
       {
         description:
-          "Run any shell command on the connected device (Linux, macOS, or Windows) and return stdout, stderr, the exit code, and whether it timed out. There is no command restriction or sandbox. When the command uses sudo, VS Code asks the user for the password before it runs; cancelling the prompt cancels the command.",
+          "Run any shell command on the connected device (Linux, macOS, or Windows) and return stdout, stderr, the exit code, and whether it timed out. There is no command restriction or sandbox. When the command uses sudo, VS Code asks the user for the password before it runs; cancelling the prompt cancels the command. Default timeout is 10 minutes (max 1 hour), and stdout plus stderr share a 10 MiB cap marked as truncated.",
         inputSchema: z.strictObject({
           command: z
             .string()
@@ -33,7 +33,9 @@ export const terminalTool: McpTool = {
             .min(1_000)
             .max(3_600_000)
             .optional()
-            .describe("Maximum runtime in milliseconds. Defaults to 600000 (10 minutes)."),
+            .describe(
+              "Maximum runtime in milliseconds. Defaults to 600000 (10 minutes).",
+            ),
         }),
         annotations: {
           readOnlyHint: false,

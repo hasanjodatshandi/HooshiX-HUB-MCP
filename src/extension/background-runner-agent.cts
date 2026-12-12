@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openBackgroundRunnerPreview } from "./background-runner-preview-store.cjs";
@@ -12,44 +13,42 @@ if (
 ) {
   throw new Error("invalid_preview_arguments");
 }
-const store = openBackgroundRunnerPreview(
-  join(dirname(destination), "preview-jobs.sqlite"),
-);
-if (args[0] !== undefined) {
+async function main() {
+  const store = await openBackgroundRunnerPreview(
+    join(dirname(destination), "preview-jobs.sqlite"),
+  );
   try {
-    if (args[0] !== "state") store.setEnabled(args[0] === "enable");
-    console.log(store.enabled() ? "enabled" : "disabled");
+    if (args[0] !== undefined) {
+      if (args[0] !== "state") await store.setEnabled(args[0] === "enable");
+      console.log((await store.enabled()) ? "enabled" : "disabled");
+      return;
+    }
+    await store.recover();
+    while (true) {
+      const { accepting, active } = await store.tick();
+      const temporary = destination + "." + process.pid + ".tmp";
+      writeFileSync(
+        temporary,
+        JSON.stringify({
+          pid: process.pid,
+          observedAt: Date.now(),
+          accepting,
+          active,
+        }),
+        { mode: 0o600 },
+      );
+      renameSync(temporary, destination);
+      if (!accepting && active === 0) break;
+      await sleep(500);
+    }
   } finally {
-    store.close();
-  }
-} else {
-  store.recover();
-
-  function publishHeartbeat() {
-    const { accepting, active } = store.tick();
-    const temporary = destination + "." + process.pid + ".tmp";
-    writeFileSync(
-      temporary,
-      JSON.stringify({
-        pid: process.pid,
-        observedAt: Date.now(),
-        accepting,
-        active,
-      }),
-      { mode: 0o600 },
-    );
-    renameSync(temporary, destination);
-    return accepting || active > 0;
-  }
-  const keepAlive = publishHeartbeat();
-  if (keepAlive) {
-    const timer = setInterval(() => {
-      if (!publishHeartbeat()) {
-        clearInterval(timer);
-        store.close();
-      }
-    }, 500);
-  } else {
-    store.close();
+    await store.close();
   }
 }
+
+main().catch(() => {
+  console.error(
+    "HooshiX Runner preview could not start or its storage is unavailable.",
+  );
+  process.exitCode = 1;
+});

@@ -14,7 +14,7 @@ import { isProtectedDevicePath } from "./device-work-folder.cjs";
 import {
   LARGE_FILE_IO_TIMEOUT_MS,
   parseWriteFileInput,
-} from "./write-file-rules.cjs";
+} from "../shared/write-file-rules.cjs";
 
 type Input = NonNullable<ReturnType<typeof parseWriteFileInput>>;
 type Outcome = "CREATED" | "EXISTS" | "INVALID" | "UNAVAILABLE";

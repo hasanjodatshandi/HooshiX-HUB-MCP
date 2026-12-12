@@ -1,3 +1,4 @@
+import type { ConnectionState } from "./application/connection-session.cjs";
 import vscode = require("vscode");
 import type { createDeviceClient } from "./device-client.cjs";
 import { createProjectMemoryEditors } from "./project-memory-editor.cjs";
@@ -13,7 +14,7 @@ const labels = {
   connected: ["Connected", "pass"],
   retrying: ["Connection interrupted. Retrying…", "warning"],
 } as const;
-export type ConnectionState = keyof typeof labels;
+export type { ConnectionState } from "./application/connection-session.cjs";
 type Project = { id: string; name: string };
 type Client = Pick<
   ReturnType<typeof createDeviceClient>,

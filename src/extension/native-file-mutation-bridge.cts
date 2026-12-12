@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { MAX_EDIT_FILE_BYTES } from "./edit-file-rules.cjs";
+import { MAX_EDIT_FILE_BYTES } from "../shared/edit-file-rules.cjs";
 import { isProtectedDevicePath } from "./device-work-folder.cjs";
 
 type Status = "EDITED" | "DELETED" | "INVALID" | "CHANGED" | "UNAVAILABLE";

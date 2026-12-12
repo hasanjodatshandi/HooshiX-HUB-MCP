@@ -12,15 +12,19 @@
   "main": "./out/extension.cjs",
   "scripts": {
     "build": "tsc",
-    "build:extension": "tsc -p tsconfig.extension.json && node -e \"for (const f of ['connection-config.json']) require('node:fs').copyFileSync(f, 'out/'+f)\"",
+    "build:extension": "tsc -p tsconfig.extension.json && node -e \"for (const f of ['connection-config.json']) require('node:fs').copyFileSync(f, 'out/'+f)\" && node scripts/stage-runner-orm.ts",
     "typecheck:tests": "npm run build && tsc -p tests/tsconfig.json --pretty false",
     "test:hub": "node --test tests/server/*.test.ts tests/extension/*.test.ts",
-    "build:native-writer": "node scripts/build-native-file-writer.ts"
+    "build:native-writer": "node scripts/build-native-file-writer.ts",
+    "pretty": "prettier --write \"**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,json,jsonc}\""
   },
   "dependencies": {
+    "@mikro-orm/core": "7.2.13",
+    "@mikro-orm/sql": "7.2.13",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "express": "^5.3.0",
     "jose": "6.2.19",
+    "kysely": "0.29.9",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -29,6 +33,7 @@
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.4",
     "@types/vscode": "1.96.0",
+    "prettier": "3.6.2",
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "typescript": "5.9.3"

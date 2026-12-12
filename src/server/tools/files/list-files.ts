@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 import {
   listCursorPattern,
   parseListFilesInput,
-} from "../../../extension/list-files-rules.cjs";
+} from "../../../shared/list-files-rules.cjs";
 import { MCP_FILES_LIST_SCOPE } from "../../../mcp-access.js";
 import type { McpTool } from "../register-tools.js";
 

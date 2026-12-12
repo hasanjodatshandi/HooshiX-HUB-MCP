@@ -52,7 +52,7 @@ export const projectContextTool: McpTool = {
           );
         try {
           if (projectName !== undefined) {
-            const result = store.list(subject, projectName);
+            const result = await store.list(subject, projectName);
             if (result.kind !== "ok")
               return problem("invalid_input", "Invalid project name.");
             const match = matchProject(
@@ -72,7 +72,7 @@ export const projectContextTool: McpTool = {
             projectId = match.kind === "matched" ? match.project.id : undefined;
           }
           const context = projectId
-            ? store.getContext(subject, projectId)
+            ? await store.getContext(subject, projectId)
             : undefined;
           return context
             ? {

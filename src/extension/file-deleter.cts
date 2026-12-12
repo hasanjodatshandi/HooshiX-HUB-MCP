@@ -13,7 +13,7 @@ import { isAbsolute, join } from "node:path";
 import {
   parseDeleteFileInput,
   type DeleteFileResult,
-} from "./delete-file-rules.cjs";
+} from "../shared/delete-file-rules.cjs";
 import { isProtectedDevicePath } from "./device-work-folder.cjs";
 import type { DeviceJobHandler } from "./device-job-handlers.cjs";
 import { formatJobLog } from "./job-log.cjs";

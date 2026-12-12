@@ -1,5 +1,5 @@
 {
-  "origin": "https://hub.hooshix-agent.ir",
-  "issuer": "https://hub.hooshix-agent.ir/realms/hooshix-hub",
+  "origin": "https://hub.hooshix.com",
+  "issuer": "https://hub.hooshix.com/realms/hooshix-hub",
   "clientId": "hooshix-device"
 }

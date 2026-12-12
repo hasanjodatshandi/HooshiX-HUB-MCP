@@ -29,19 +29,19 @@ test("two project bindings isolate folders on one device and survive hub reopen"
     writeFile(join(firstPath, "note.txt"), "A"),
     writeFile(join(secondPath, "note.txt"), "B"),
   ]);
-  const store = openProjectStore(dbPath);
-  const a = store.create(account, {
+  const store = await openProjectStore(dbPath);
+  const a = await store.create(account, {
     name: "First",
     goal: "Fixture",
     requestId: "a",
   });
-  const b = store.create(account, {
+  const b = await store.create(account, {
     name: "Second",
     goal: "Fixture",
     requestId: "b",
   });
   if (a.kind !== "ok" || b.kind !== "ok") {
-    store.close();
+    await store.close();
     assert.fail("Could not create fixture projects");
   }
   const [first, second] = [a.project.id, b.project.id];
@@ -50,7 +50,7 @@ test("two project bindings isolate folders on one device and survive hub reopen"
     picker.select(account, second, secondPath),
   ]);
   if (!grantA || !grantB) {
-    store.close();
+    await store.close();
     assert.fail("Could not grant fixture folders");
   }
   const bindingA = { projectId: first, deviceBindingId, folderGrantId: grantA };
@@ -60,26 +60,26 @@ test("two project bindings isolate folders on one device and survive hub reopen"
     folderGrantId: grantB,
   };
   try {
-    assert.equal(store.workspaces.bind(account, bindingA), true);
-    assert.equal(store.workspaces.bind(account, bindingB), true);
-    assert.equal(store.workspaces.bind("account-b", bindingA), false);
+    assert.equal(await store.workspaces.bind(account, bindingA), true);
+    assert.equal(await store.workspaces.bind(account, bindingB), true);
+    assert.equal(await store.workspaces.bind("account-b", bindingA), false);
   } finally {
-    store.close();
+    await store.close();
   }
-  const reopened = openProjectStore(dbPath);
+  const reopened = await openProjectStore(dbPath);
   try {
-    assert.deepEqual(reopened.workspaces.get(account, first), bindingA);
-    assert.deepEqual(reopened.workspaces.get(account, second), bindingB);
-    assert.equal(reopened.workspaces.get("account-b", first), undefined);
+    assert.deepEqual(await reopened.workspaces.get(account, first), bindingA);
+    assert.deepEqual(await reopened.workspaces.get(account, second), bindingB);
+    assert.equal(await reopened.workspaces.get("account-b", first), undefined);
     assert.equal(
-      reopened.workspaces.matches(account, {
+      await reopened.workspaces.matches(account, {
         ...bindingA,
         deviceBindingId: randomUUID(),
       }),
       false,
     );
     assert.equal(
-      reopened.workspaces.matches(account, {
+      await reopened.workspaces.matches(account, {
         ...bindingA,
         folderGrantId: grantB,
       }),
@@ -102,13 +102,13 @@ test("two project bindings isolate folders on one device and survive hub reopen"
     const rotated = await picker.select(account, first, firstPath);
     assert.ok(rotated && rotated !== grantA);
     assert.equal(
-      reopened.workspaces.bind(account, {
+      await reopened.workspaces.bind(account, {
         ...bindingA,
         folderGrantId: rotated,
       }),
       true,
     );
-    assert.equal(reopened.workspaces.unbind(account, bindingA), false);
+    assert.equal(await reopened.workspaces.unbind(account, bindingA), false);
     assert.equal(await picker.resolve(account, first, grantA), undefined);
     await rename(firstPath, join(root, "old-first"));
     await mkdir(firstPath);
@@ -120,7 +120,7 @@ test("two project bindings isolate folders on one device and survive hub reopen"
     picker.clearAll();
     assert.equal(await picker.resolve(account, second, grantB), undefined);
   } finally {
-    reopened.close();
+    await reopened.close();
   }
 });
 

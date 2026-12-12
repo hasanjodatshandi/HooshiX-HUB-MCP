@@ -7,7 +7,11 @@ import {
   type ProjectWorkflowMode,
   type ToolAudience,
 } from "../tool-policy.js";
-import { projectFindFilesTool, projectSearchCodeTool, projectTreeTool } from "./files/project-discovery.js";
+import {
+  projectFindFilesTool,
+  projectSearchCodeTool,
+  projectTreeTool,
+} from "./files/project-discovery.js";
 import { deviceStatusTool } from "./device-status.js";
 import { readFileTool } from "./files/read-file.js";
 import {
@@ -31,7 +35,7 @@ import { projectPathTools } from "./files/project-path-tools.js";
 import { projectPatchTools } from "./files/project-patch-tools.js";
 import { projectWriteFileTool } from "./files/project-write-file.js";
 import { backgroundJobsToolset } from "./background-jobs.js";
-import type { openProjectStore } from "../project-store.js";
+import type { ProjectServices } from "../projects/application/services.js";
 import { projectCreateTool } from "./projects/project-create.js";
 import { projectContextTool } from "./projects/project-context.js";
 import {
@@ -57,7 +61,7 @@ import { checkpointSaveTool } from "./projects/checkpoint-save.js";
 
 export type ToolServices = {
   fileTransfers?: FileTransfers;
-  projects?: ReturnType<typeof openProjectStore>;
+  projects?: ProjectServices;
   hub?: Pick<
     ReturnType<typeof createHub>,
     | "localOrigin"

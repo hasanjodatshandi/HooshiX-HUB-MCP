@@ -33,7 +33,11 @@ export const projectMemoryGetTool: McpTool = {
         annotations: { readOnlyHint: true },
       },
       async (input) => {
-        const memory = store.get(subject, input.projectId, input.memoryId);
+        const memory = await store.get(
+          subject,
+          input.projectId,
+          input.memoryId,
+        );
         return memory
           ? found("Project memory retrieved.", { memory })
           : notFound();
@@ -57,7 +61,7 @@ export const projectMemoryListTool: McpTool = {
         annotations: { readOnlyHint: true },
       },
       async (input) => {
-        const result = store.list(subject, input.projectId, input.cursor);
+        const result = await store.list(subject, input.projectId, input.cursor);
         return result.kind === "ok"
           ? found("Project memories retrieved.", {
               memories: result.memories,
@@ -151,7 +155,7 @@ export const projectMemoryDeleteTool: McpTool = {
         },
       },
       async (input) => {
-        const result = writeProjectOutcome(
+        const result = await writeProjectOutcome(
           () => store.delete(subject, input),
           "Project memory",
         );

@@ -37,7 +37,7 @@ export const projectCreateTool: McpTool = {
       },
       async (input) => {
         try {
-          const result = store.create(subject, input);
+          const result = await store.create(subject, input);
           if (result.kind === "ok") {
             return {
               content: [{ type: "text", text: "Project saved." }],

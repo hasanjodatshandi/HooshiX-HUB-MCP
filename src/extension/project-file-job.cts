@@ -1,6 +1,6 @@
 import type { DeviceJobHandler } from "./device-job-handlers.cjs";
 import { writeApprovedFile } from "./file-writer.cjs";
-import { parseWriteFileInput } from "./write-file-rules.cjs";
+import { parseWriteFileInput } from "../shared/write-file-rules.cjs";
 
 export type ProjectWriteRequest = {
   projectId: string;
@@ -9,8 +9,8 @@ export type ProjectWriteRequest = {
   skipLocalConfirmation?: boolean;
   path: string;
   text: string;
-  position?: import("./edit-file-position.cjs").InsertionPosition;
-  patch?: import("./project-patch-rules.cjs").ProjectPatch;
+  position?: import("../shared/edit-file-position.cjs").InsertionPosition;
+  patch?: import("../shared/project-patch-rules.cjs").ProjectPatch;
 };
 export type ProjectWritePermission = { root: string; canWrite(): boolean };
 const id = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;

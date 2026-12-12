@@ -14,71 +14,98 @@ function fixture(t: { after: (fn: () => void) => void }) {
 }
 const input = { name: "نمونه", goal: "حافظهٔ ماندگار", requestId: "request-1" };
 
-test("a project survives a database close and reopen", (t) => {
+test("a project survives a database close and reopen", async (t) => {
   const path = fixture(t);
-  const store = openProjectStore(path, () => 123);
-  const created = store.create("account-a", input);
-  store.close();
+  const store = await openProjectStore(path, () => 123);
+  const created = await store.create("account-a", input);
+  await store.close();
   assert.equal(created.kind, "ok");
   if (created.kind !== "ok") return;
-  const reopened = openProjectStore(path);
+  const reopened = await openProjectStore(path);
   try {
-    assert.deepEqual(reopened.get("account-a", created.project.id), created.project);
-    assert.deepEqual(reopened.create("account-a", input), created);
+    assert.deepEqual(
+      await reopened.get("account-a", created.project.id),
+      created.project,
+    );
+    assert.deepEqual(await reopened.create("account-a", input), created);
     assert.equal(statSync(path).mode & 0o777, 0o600);
-  } finally { reopened.close(); }
+  } finally {
+    await reopened.close();
+  }
 });
 
-test("lookups and request IDs are account-scoped", (t) => {
+test("lookups and request IDs are account-scoped", async (t) => {
   const path = fixture(t);
-  const a = openProjectStore(path);
-  const b = openProjectStore(path);
+  const a = await openProjectStore(path);
+  const b = await openProjectStore(path);
   try {
-    const first = a.create("account-a", input);
+    const first = await a.create("account-a", input);
     assert.equal(first.kind, "ok");
     if (first.kind !== "ok") return;
-    assert.equal(b.get("account-b", first.project.id), undefined);
-    assert.deepEqual(b.create("account-a", input), first);
-    assert.deepEqual(b.create("account-a", { ...input, goal: "different" }), { kind: "conflict" });
-    const second = b.create("account-b", input);
+    assert.equal(await b.get("account-b", first.project.id), undefined);
+    assert.deepEqual(await b.create("account-a", input), first);
+    assert.deepEqual(
+      await b.create("account-a", { ...input, goal: "different" }),
+      { kind: "conflict" },
+    );
+    const second = await b.create("account-b", input);
     assert.equal(second.kind, "ok");
-    if (second.kind === "ok") assert.notEqual(second.project.id, first.project.id);
-    assert.deepEqual(a.create("account-a", { ...input, name: " " }), { kind: "invalid_input" });
-  } finally { b.close(); a.close(); }
+    if (second.kind === "ok")
+      assert.notEqual(second.project.id, first.project.id);
+    assert.deepEqual(await a.create("account-a", { ...input, name: " " }), {
+      kind: "invalid_input",
+    });
+  } finally {
+    await b.close();
+    await a.close();
+  }
 });
 
-test("rejects foreign databases and nonprivate files", (t) => {
+test("rejects foreign databases and nonprivate files", async (t) => {
   const path = fixture(t);
   const db = new DatabaseSync(path);
   db.exec("CREATE TABLE unrelated (id INTEGER)");
   db.close();
   chmodSync(path, 0o600);
-  assert.throws(() => openProjectStore(path), /Unrecognized/);
+  await assert.rejects(() => openProjectStore(path), /Unrecognized/);
   const check = new DatabaseSync(path);
-  try { assert.equal(check.prepare("PRAGMA user_version").get()?.user_version, 0); }
-  finally { check.close(); }
+  try {
+    assert.equal(check.prepare("PRAGMA user_version").get()?.user_version, 0);
+  } finally {
+    check.close();
+  }
   chmodSync(path, 0o644);
-  assert.throws(() => openProjectStore(path), /private/);
+  await assert.rejects(() => openProjectStore(path), /private/);
 });
 
 test("a separately started Node process reads a saved project", (t) => {
   const path = fixture(t);
-  const moduleUrl = new URL("../../out/server/project-store.js", import.meta.url).href;
+  const moduleUrl = new URL(
+    "../../out/server/project-store.js",
+    import.meta.url,
+  ).href;
   const run = (action: string, arg: string) => {
     const script = `
       import { openProjectStore } from ${JSON.stringify(moduleUrl)};
       const [path, action, arg] = process.argv.slice(1);
-      const store = openProjectStore(path);
+      const store = await openProjectStore(path);
       try {
         const result = action === "create"
-          ? store.create("account-a", JSON.parse(arg))
-          : store.get("account-a", arg);
+          ? await store.create("account-a", JSON.parse(arg))
+          : await store.get("account-a", arg);
         console.log(JSON.stringify(result));
-      } finally { store.close(); }
+      } finally { await store.close(); }
     `;
-    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, path, action, arg],
-      { encoding: "utf8", timeout: 5000 });
-    assert.equal(result.status, 0, result.stderr || String(result.error ?? result.signal));
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", script, path, action, arg],
+      { encoding: "utf8", timeout: 5000 },
+    );
+    assert.equal(
+      result.status,
+      0,
+      result.stderr || String(result.error ?? result.signal),
+    );
     return JSON.parse(result.stdout);
   };
   const created = run("create", JSON.stringify(input));
@@ -86,27 +113,91 @@ test("a separately started Node process reads a saved project", (t) => {
   assert.deepEqual(run("read", created.project.id), created.project);
 });
 
-test("project memory pagination returns every note without other projects", () => {
+test("project memory pagination returns every note without other projects", async () => {
   const dir = mkdtempSync(join(tmpdir(), "hooshix-memory-pagination-"));
-  const store = openProjectStore(join(dir, "projects.sqlite"));
+  const store = await openProjectStore(join(dir, "projects.sqlite"));
   try {
-    const a = store.create("owner", { name: "First", goal: "Fixture", requestId: "first" });
-    const b = store.create("owner", { name: "Second", goal: "Fixture", requestId: "second" });
-    if (a.kind !== "ok" || b.kind !== "ok") assert.fail("Could not create fixture");
+    const a = await store.create("owner", {
+      name: "First",
+      goal: "Fixture",
+      requestId: "first",
+    });
+    const b = await store.create("owner", {
+      name: "Second",
+      goal: "Fixture",
+      requestId: "second",
+    });
+    if (a.kind !== "ok" || b.kind !== "ok")
+      assert.fail("Could not create fixture");
     for (let i = 0; i < 26; i++) {
-      const note = store.memories.create("owner", { projectId: a.project.id, title: "Note " + i,
-        content: "Fixture", requestId: "note-" + i, expectedRevision: i + 1 });
+      const note = await store.memories.create("owner", {
+        projectId: a.project.id,
+        title: "Note " + i,
+        content: "Fixture",
+        requestId: "note-" + i,
+        expectedRevision: i + 1,
+      });
       assert.equal(note.kind, "ok");
     }
-    const first = store.memories.list("owner", a.project.id);
-    if (first.kind !== "ok" || !first.nextCursor) assert.fail("First page missing");
+    const first = await store.memories.list("owner", a.project.id);
+    if (first.kind !== "ok" || !first.nextCursor)
+      assert.fail("First page missing");
     assert.equal(first.memories.length, 25);
-    const next = store.memories.list("owner", a.project.id, first.nextCursor);
+    const next = await store.memories.list(
+      "owner",
+      a.project.id,
+      first.nextCursor,
+    );
     if (next.kind !== "ok") assert.fail("Second page missing");
     assert.equal(next.memories.length, 1);
     assert.equal(next.nextCursor, null);
-    assert.equal(new Set([...first.memories, ...next.memories].map((n) => n.id)).size, 26);
-    assert.deepEqual(store.memories.list("owner", b.project.id), { kind: "ok", memories: [], nextCursor: null });
-    assert.deepEqual(store.memories.list("other", a.project.id), { kind: "not_found" });
-  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+    assert.equal(
+      new Set([...first.memories, ...next.memories].map((n) => n.id)).size,
+      26,
+    );
+    assert.deepEqual(await store.memories.list("owner", b.project.id), {
+      kind: "ok",
+      memories: [],
+      nextCursor: null,
+    });
+    assert.deepEqual(await store.memories.list("other", a.project.id), {
+      kind: "not_found",
+    });
+  } finally {
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("concurrent ORM note writes replay the same receipt and reject a stale revision", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hooshix-memory-race-"));
+  const store = await openProjectStore(join(dir, "projects.sqlite"));
+  try {
+    const project = await store.create("owner", {
+      name: "Fixture",
+      goal: "Fixture",
+      requestId: "create",
+    });
+    assert.ok(project.kind === "ok");
+    const projectId = project.project.id;
+    const note = {
+      projectId,
+      expectedRevision: 1,
+      title: "یادداشت",
+      content: "متن",
+      requestId: "retry",
+    };
+    const [saved, replayed, stale] = await Promise.all([
+      await store.memories.create("owner", note),
+      await store.memories.create("owner", note),
+      await store.memories.create("owner", { ...note, requestId: "elsewhere" }),
+    ]);
+    assert.equal(saved.kind, "ok");
+    assert.deepEqual(replayed, saved);
+    assert.deepEqual(stale, { kind: "conflict" });
+    assert.equal((await store.get("owner", projectId))?.revision, 2);
+  } finally {
+    await store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

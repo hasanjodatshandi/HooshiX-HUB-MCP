@@ -1,8 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { openRunnerLedger } from "./background-runner-ledger.js";
+import type { RunnerLedger } from "./runner/application/ledger.js";
 import { z } from "zod/v4";
 
-type Ledger = ReturnType<typeof openRunnerLedger>;
 type DeviceIdentity = { account: string; device: string };
 const routes = new Set(["/runner/enroll", "/runner/poll", "/runner/report"]);
 const report = z.strictObject({
@@ -38,7 +37,10 @@ async function boundedReport(req: IncomingMessage) {
 }
 
 export function createRunnerHttp(
-  ledger: Ledger,
+  ledger: Pick<
+    RunnerLedger,
+    "issue" | "poll" | "report" | "cancelledBeforeStart"
+  >,
   verifyDeviceForEnrollment: (key: string) => DeviceIdentity | undefined,
 ) {
   return async function runnerRoute(req: IncomingMessage, res: ServerResponse) {
@@ -61,19 +63,23 @@ export function createRunnerHttp(
         // Device credentials provision the runner, but cannot fetch its queue.
         const device = verifyDeviceForEnrollment(bearer);
         if (!device) return reply(401, { error: "unauthorized" });
-        const token = ledger.issue(device.account, device.device);
+        const token = await ledger.issue(device.account, device.device);
         return token
           ? reply(200, { token })
           : reply(403, { error: "runner_unavailable" });
       }
-      const jobs = ledger.poll(bearer, req.headers["x-hooshix-runner-profile"] === "node-build-test-v1");
+      const jobs = await ledger.poll(
+        bearer,
+        req.headers["x-hooshix-runner-profile"] === "node-build-test-v1",
+      );
       if (!jobs) return reply(401, { error: "unauthorized" });
       if (req.url === "/runner/poll") return reply(200, { jobs });
       const parsed = await boundedReport(req);
       if (!parsed) return reply(400, { error: "invalid_report" });
       const { id, ...progress } = parsed;
-      if (ledger.report(bearer, id, progress)) return reply(200, { ok: true });
-      if (ledger.cancelledBeforeStart(bearer, id))
+      if (await ledger.report(bearer, id, progress))
+        return reply(200, { ok: true });
+      if (await ledger.cancelledBeforeStart(bearer, id))
         return reply(409, { cancelledBeforeStart: true });
       return reply(404, { error: "report_not_accepted" });
     } catch {

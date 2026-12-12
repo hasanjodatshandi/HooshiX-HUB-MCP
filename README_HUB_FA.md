@@ -14,6 +14,8 @@
 
 ساخت و تست: `npm run build`، `npm run build:extension` و `npm run test:hub`.
 
+ذخیره‌سازی پروژه‌ها، صف دستگاه و Runner با Entityهای MikroORM انجام می‌شود. مخزن‌های داده در پوشه‌های `infrastructure` هاب و `src/extension/runner/` هستند. برای خواندن‌های ترکیبی از Query Builder تایپ‌شدهٔ Kysely که از MikroORM گرفته می‌شود استفاده می‌کنیم. تنظیمات SQLite و مهاجرت نسخه‌های قدیمی داخل آداپتورهای ذخیره‌سازی‌اند.
+
 به‌روزرسانی هاب: `bash scripts/recovery/deploy-hub-latest.sh --check` نسخهٔ جدید را جدا می‌سازد و روی پورت‌های موقت آزمایش می‌کند؛ `--apply` همان را جایگزین نسخهٔ زنده می‌کند، health را می‌سنجد و در صورت خطا خودکار عقب می‌کشد. پوشهٔ نسخهٔ قبلی با نام `out/host-migration/parallel/.previous-out-*` برای rollback دستی می‌ماند.
 
 برای افزودن ابزار، تعریف و ثبتش را در یک فایل زیر `src/server/tools/` بنویس و آن را به فهرست `register-tools.ts` اضافه کن. راه‌انداز هاب و لایهٔ MCP برای هر ابزار تغییر نمی‌کنند.
@@ -54,7 +56,10 @@ unzip -tq hooshix-0.5.1-linux-x64.vsix
   mkdir -p "$stage/out/extension/native"
   cp package.json "$stage/"
   cp out/connection-config.json out/device-job-config.json out/extension.cjs "$stage/out/"
-  cp out/extension/*.cjs "$stage/out/extension/"
+  find out/extension out/shared -type f -name '*.cjs' \
+    -not -path '*/runtime/*' -not -path '*/windows-build-v1/*' -not -path '*/node_modules/*' \
+    -exec cp --parents -t "$stage" -- {} +
+  cp -a --parents out/extension/runner/node_modules "$stage/"
   cp out/extension/native/hooshix-native-file-writer.exe \
      out/extension/native/hooshix-runner-launcher.exe "$stage/out/extension/native/"
 

@@ -2,7 +2,7 @@ import { z } from "zod/v4";
 import {
   MAX_TRANSFER_BYTES,
   MAX_WRITE_BYTES,
-} from "../../../extension/write-file-rules.cjs";
+} from "../../../shared/write-file-rules.cjs";
 import { MCP_FILES_WRITE_SCOPE } from "../../../mcp-access.js";
 import type { McpTool } from "../register-tools.js";
 

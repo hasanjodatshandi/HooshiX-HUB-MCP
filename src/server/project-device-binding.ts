@@ -1,53 +1,36 @@
-import { createHash } from "node:crypto";
+import type { ProjectMemories } from "./projects/application/memories.js";
 import type { IncomingMessage } from "node:http";
-import type { Device } from "./hub.js";
+import { projectDeviceId, type Device } from "./devices/domain.js";
 import type {
   ProjectWorkspaceBinding,
   ProjectWorkspaceMode,
-} from "./project-workspaces.js";
+} from "./projects/domain.js";
 
 type Reply = (code: number, body: object) => void;
 export type BindDeviceProject = (
   account: string,
   binding: ProjectWorkspaceBinding,
   mode: ProjectWorkspaceMode,
-) => boolean;
+) => boolean | Promise<boolean>;
 export type ListDeviceProjects = (
   account: string,
   cursor?: string,
-) =>
+) => Promise<
   | {
       kind: "ok";
       projects: { id: string; name: string }[];
       nextCursor: string | null;
     }
-  | { kind: "invalid_input" };
+  | { kind: "invalid_input" }
+>;
 
-export type DeviceProjectMemories = {
-  list: ReturnType<
-    typeof import("./project-memories.js").projectMemories
-  >["list"];
-  get: ReturnType<
-    typeof import("./project-memories.js").projectMemories
-  >["getVersioned"];
-  update: ReturnType<
-    typeof import("./project-memories.js").projectMemories
-  >["update"];
+export type DeviceProjectMemories = Pick<ProjectMemories, "list" | "update"> & {
+  get: ProjectMemories["getVersioned"];
 };
 
 const id = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const isId = (value: unknown): value is string =>
   typeof value === "string" && id.test(value);
-
-// Derive a noncredential identifier from the authenticated registration on the hub.
-export function projectDeviceId(keyHash: string): string {
-  const value = createHash("sha256")
-    .update("hooshix-project-device-v1\0")
-    .update(keyHash)
-    .digest("hex")
-    .slice(0, 32);
-  return value.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
-}
 
 export async function bindDeviceProjectFolder(
   request: IncomingMessage,
@@ -113,13 +96,18 @@ export async function bindDeviceProjectFolder(
     if (!current()) return reply(401, { error: "unauthorized" });
     if (!memories) return reply(404, { error: "not_found" });
     try {
-      const result = memories.update(device.account, {
-        projectId,
-        memoryId,
-        content,
-        expectedRevision,
-        requestId,
-      });
+      const result = await memories.update(
+        device.account,
+        {
+          projectId,
+          memoryId,
+          content,
+          expectedRevision,
+          requestId,
+        },
+        current,
+      );
+      if (!current()) return reply(401, { error: "unauthorized" });
       if (result.kind === "ok") return reply(200, result.value);
       return reply(
         result.kind === "conflict"
@@ -150,8 +138,9 @@ export async function bindDeviceProjectFolder(
     if (!list) return reply(404, { error: "not_found" });
     try {
       // The paired device key determines the owner; never accept an account in the request.
-      const page = list(device.account, cursor);
+      const page = await list(device.account, cursor);
       if (page.kind !== "ok") return reply(400, { error: "invalid_input" });
+      if (!current()) return reply(401, { error: "unauthorized" });
       return reply(200, {
         projects: page.projects.map(({ id, name }) => ({ id, name })),
         nextCursor: page.nextCursor,
@@ -186,11 +175,12 @@ export async function bindDeviceProjectFolder(
     try {
       // The paired device sets the owner for both reads; the body never supplies it.
       if (listing) {
-        const page = memories.list(
+        const page = await memories.list(
           device.account,
           projectId,
           typeof cursor === "string" ? cursor : undefined,
         );
+        if (!current()) return reply(401, { error: "unauthorized" });
         if (page.kind !== "ok") return reply(404, { error: "not_found" });
         return reply(200, {
           memories: page.memories,
@@ -198,7 +188,8 @@ export async function bindDeviceProjectFolder(
         });
       }
       if (!isId(memoryId)) return reply(400, { error: "invalid_input" });
-      const memory = memories.get(device.account, projectId, memoryId);
+      const memory = await memories.get(device.account, projectId, memoryId);
+      if (!current()) return reply(401, { error: "unauthorized" });
       return memory
         ? reply(200, { memory })
         : reply(404, { error: "not_found" });
@@ -235,7 +226,7 @@ export async function bindDeviceProjectFolder(
   const operation = action === "verify" ? confirm : bind;
   if (!operation) return reply(404, { error: "not_found" });
   try {
-    const saved = operation(
+    const saved = await operation(
       device.account,
       {
         projectId: input.projectId,

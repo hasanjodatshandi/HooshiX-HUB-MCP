@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
 
 const pageSize = 10;
 const maxExcerpt = 240;
 export const projectSearchQueryMax = 240;
-type Source = "all" | "memory" | "checkpoint";
+export type SearchSource = "all" | "memory" | "checkpoint";
 type Field =
   | "title"
   | "content"
@@ -15,12 +14,12 @@ type Field =
 export type ProjectSearchInput = {
   projectId: string;
   query: string;
-  source?: Source | undefined;
+  source?: SearchSource | undefined;
   cursor?: string | undefined;
 };
 
-type SearchRow = {
-  source: Exclude<Source, "all">;
+export type SearchDocument = {
+  source: Exclude<SearchSource, "all">;
   id: string;
   at: number;
   a: string;
@@ -44,8 +43,8 @@ function storedLines(value: string): string[] {
   return JSON.parse(value) as string[];
 }
 
-function findMatch(
-  row: Pick<SearchRow, "source" | "a" | "b" | "c" | "d">,
+export function findMatch(
+  row: Pick<SearchDocument, "source" | "a" | "b" | "c" | "d">,
   query: string,
 ) {
   const match = (field: Field, text: string) => {
@@ -86,7 +85,7 @@ function excerpt(text: string, index: number) {
   );
 }
 
-type Cursor = [string, number, Exclude<Source, "all">, string];
+type Cursor = [string, number, Exclude<SearchSource, "all">, string];
 
 function decodeCursor(cursor: string, fingerprint: string): Cursor | undefined {
   if (!/^[A-Za-z0-9_-]{1,256}$/.test(cursor)) return;
@@ -112,37 +111,25 @@ function decodeCursor(cursor: string, fingerprint: string): Cursor | undefined {
   }
 }
 
-export function projectSearch(db: DatabaseSync) {
-  db.function(
-    "hooshix_project_text_matches",
-    { deterministic: true },
-    (source, a, b, c, d, query) =>
-      (source === "memory" || source === "checkpoint") &&
-      typeof a === "string" &&
-      typeof b === "string" &&
-      typeof c === "string" &&
-      typeof d === "string" &&
-      typeof query === "string" &&
-      findMatch({ source, a, b, c, d }, query)
-        ? 1
-        : 0,
-  );
-  const owns = db.prepare("SELECT 1 FROM projects WHERE owner = ? AND id = ?");
-  const search = db.prepare(`
-    SELECT source, id, at, a, b, c, d, revision FROM (
-      SELECT 'memory' AS source, id, updated_at AS at, title AS a, content AS b, '' AS c, '' AS d, NULL AS revision
-      FROM project_memories WHERE owner = :owner AND project_id = :projectId AND :source <> 'checkpoint'
-      UNION ALL
-      SELECT 'checkpoint' AS source, id, saved_at AS at, summary AS a, next_step AS b, decisions AS c, blockers AS d, revision
-      FROM project_checkpoints WHERE owner = :owner AND project_id = :projectId AND :source <> 'memory'
-    )
-    WHERE (:at IS NULL OR (at, source, id) < (:at, :beforeSource, :beforeId))
-      AND hooshix_project_text_matches(source, a, b, c, d, :query)
-    ORDER BY at DESC, source DESC, id DESC
-    LIMIT 11
-  `);
-  return (owner: string, input: ProjectSearchInput) => {
-    if (!owns.get(owner, input.projectId))
+type SearchPage = {
+  owner: string;
+  projectId: string;
+  source: SearchSource;
+  query: string;
+  at: number | null;
+  beforeSource: SearchDocument["source"] | null;
+  beforeId: string | null;
+  limit: number;
+};
+
+export type SearchRepository = {
+  ownsProject(owner: string, projectId: string): Promise<boolean>;
+  find(page: SearchPage): Promise<SearchDocument[]>;
+};
+
+export function createProjectSearch(repository: SearchRepository) {
+  return async (owner: string, input: ProjectSearchInput) => {
+    if (!(await repository.ownsProject(owner, input.projectId)))
       return { kind: "not_found" } as const;
     const query = normalize(input.query).trim();
     if (
@@ -161,7 +148,7 @@ export function projectSearch(db: DatabaseSync) {
         : undefined;
     if (input.cursor !== undefined && !cursor)
       return { kind: "invalid_cursor" } as const;
-    const rows = search.all({
+    const rows = await repository.find({
       owner,
       projectId: input.projectId,
       source,
@@ -169,7 +156,8 @@ export function projectSearch(db: DatabaseSync) {
       at: cursor?.[1] ?? null,
       beforeSource: cursor?.[2] ?? null,
       beforeId: cursor?.[3] ?? null,
-    }) as SearchRow[];
+      limit: pageSize + 1,
+    });
     const page = rows.slice(0, pageSize);
     const hits = page.map((row) => {
       const match = findMatch(row, query)!;

@@ -105,8 +105,10 @@ config = json.loads(source.read_text())
 config.update(devicePort=45914, mcpPort=45915, relayPort=45917)
 destination.write_text(json.dumps(config))
 PY
-ln -s -- "$live/node_modules" "$stage/node_modules"
-cp -- "$live/package.json" "$stage/package.json"
+# Ship the locked runtime dependencies with this build so rollback swaps code and drivers together.
+cp -- package.json package-lock.json "$stage/"
+npm ci --prefix "$stage" --omit=dev --ignore-scripts --no-audit --no-fund
+mv -- "$stage/node_modules" "$stage/out/node_modules"
 
 staged_pid=''
 remove_stage() {

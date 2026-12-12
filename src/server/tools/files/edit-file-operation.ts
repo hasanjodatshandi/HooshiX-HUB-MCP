@@ -2,7 +2,7 @@ import {
   editFileErrors,
   type EditFileInput,
   type EditFileResult,
-} from "../../../extension/edit-file-rules.cjs";
+} from "../../../shared/edit-file-rules.cjs";
 import type { DeviceOperation } from "../../device-jobs.js";
 
 const errors: ReadonlySet<string> = new Set(editFileErrors);

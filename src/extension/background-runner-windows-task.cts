@@ -66,7 +66,8 @@ export function windowsRunnerTask(
       '<Principals><Principal id="HooshiXOwner"><UserId>' +
         sid +
         "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>",
-      "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
+      // Enable the task only after the worker and its dependencies are installed.
+      "<Settings><Enabled>false</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
       "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
       "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
       "<StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>",

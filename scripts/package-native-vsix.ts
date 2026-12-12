@@ -6,6 +6,7 @@
 import { spawnSync } from "node:child_process";
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -57,6 +58,24 @@ function resolveVsce() {
   return join(dirname(pkgPath), entry);
 }
 const vsce = explicitVsce ? resolve(explicitVsce) : resolveVsce();
+const assetDirectories = new Set([
+  "native",
+  "runtime",
+  "windows-build-v1",
+  "node_modules",
+]);
+function copyCompiledModules(source: string, destination: string) {
+  mkdirSync(destination, { recursive: true });
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    const from = join(source, entry.name);
+    const to = join(destination, entry.name);
+    if (entry.isDirectory() && !assetDirectories.has(entry.name)) {
+      copyCompiledModules(from, to);
+    } else if (entry.isFile() && entry.name.endsWith(".cjs")) {
+      copyFileSync(from, to);
+    }
+  }
+}
 const stage = mkdtempSync(join(tmpdir(), "hooshix-vsix-"));
 try {
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -81,21 +100,24 @@ try {
   ]) {
     copyFileSync(join(root, "out", name), join(stage, "out", name));
   }
-  for (const entry of readdirSync(join(root, "out", "extension"), {
-    withFileTypes: true,
-  })) {
-    if (entry.isFile() && entry.name.endsWith(".cjs"))
-      copyFileSync(
-        join(root, "out", "extension", entry.name),
-        join(stage, "out", "extension", entry.name),
-      );
-  }
+  for (const directory of ["extension", "shared"])
+    copyCompiledModules(
+      join(root, "out", directory),
+      join(stage, "out", directory),
+    );
+  const ormDependencies = join("out", "extension", "runner", "node_modules");
+  cpSync(join(root, ormDependencies), join(stage, ormDependencies), {
+    recursive: true,
+  });
   if (target === "linux-x64" || target === "win32-x64") {
     const runtimeInput = join(root, "out", "extension", "runtime");
     const runtimeOutput = join(stage, "out", "extension", "runtime");
     const runtimeBinary = platform === "win32" ? "node.exe" : "node";
     if (!existsSync(join(runtimeInput, runtimeBinary)))
-      throw new Error("Stage the bundled runtime first: python3 scripts/stage-runner-runtime.py " + target);
+      throw new Error(
+        "Stage the bundled runtime first: python3 scripts/stage-runner-runtime.py " +
+          target,
+      );
     mkdirSync(runtimeOutput, { recursive: true });
     for (const file of [runtimeBinary, "node.sha256", "NODE-LICENSE.txt"])
       copyFileSync(join(runtimeInput, file), join(runtimeOutput, file));

@@ -1,11 +1,11 @@
 import { z } from "zod/v4";
-import { parseEditFileInput } from "../../../extension/edit-file-rules.cjs";
+import { parseEditFileInput } from "../../../shared/edit-file-rules.cjs";
 import { MCP_FILES_READ_SCOPE } from "../../../mcp-access.js";
 import {
   listCursorPattern,
   parseListFilesInput,
-} from "../../../extension/list-files-rules.cjs";
-import { MAX_WRITE_BYTES } from "../../../extension/write-file-rules.cjs";
+} from "../../../shared/list-files-rules.cjs";
+import { MAX_WRITE_BYTES } from "../../../shared/write-file-rules.cjs";
 import {
   MCP_FILES_EDIT_SCOPE,
   MCP_FILES_LIST_SCOPE,
@@ -80,16 +80,23 @@ export const projectEditFileTool: McpTool = {
           projectId,
           path,
           text: z.string().min(1).max(MAX_WRITE_BYTES).optional(),
-          replace: z.strictObject({ find: z.string().min(1).max(MAX_WRITE_BYTES), text: z.string().max(MAX_WRITE_BYTES) }).optional(),
-          position: z.discriminatedUnion("at", [
-            z.strictObject({ at: z.literal("start") }),
-            z.strictObject({ at: z.literal("end") }),
-            z.strictObject({
-              at: z.literal("position"),
-              line: z.int().positive(),
-              column: z.int().positive(),
-            }),
-          ]).optional(),
+          replace: z
+            .strictObject({
+              find: z.string().min(1).max(MAX_WRITE_BYTES),
+              text: z.string().max(MAX_WRITE_BYTES),
+            })
+            .optional(),
+          position: z
+            .discriminatedUnion("at", [
+              z.strictObject({ at: z.literal("start") }),
+              z.strictObject({ at: z.literal("end") }),
+              z.strictObject({
+                at: z.literal("position"),
+                line: z.int().positive(),
+                column: z.int().positive(),
+              }),
+            ])
+            .optional(),
         }),
         annotations: {
           readOnlyHint: false,
@@ -99,15 +106,36 @@ export const projectEditFileTool: McpTool = {
         _meta: { securitySchemes: securitySchemes(MCP_FILES_EDIT_SCOPE) },
       },
       async (raw) => {
-        if (raw.replace && (raw.position !== undefined || raw.text !== undefined))
-          return { isError: true, content: [{ type: "text", text: "invalid_input" }], structuredContent: { error: "invalid_input" } };
+        if (
+          raw.replace &&
+          (raw.position !== undefined || raw.text !== undefined)
+        )
+          return {
+            isError: true,
+            content: [{ type: "text", text: "invalid_input" }],
+            structuredContent: { error: "invalid_input" },
+          };
         if (raw.replace) {
           const preview = services.hub?.previewProjectPatch;
-          const result = preview && scopes.includes(MCP_FILES_READ_SCOPE)
-            ? await preview(subject, raw.projectId, [{ type: "replace", path: raw.path, ...raw.replace }])
-            : { error: "project_patch_unavailable" };
-          return { ...("error" in result ? { isError: true } : {}),
-            content: [{ type: "text", text: "error" in result ? String(result.error) : JSON.stringify(result) }], structuredContent: result };
+          const result =
+            preview && scopes.includes(MCP_FILES_READ_SCOPE)
+              ? await preview(subject, raw.projectId, [
+                  { type: "replace", path: raw.path, ...raw.replace },
+                ])
+              : { error: "project_patch_unavailable" };
+          return {
+            ...("error" in result ? { isError: true } : {}),
+            content: [
+              {
+                type: "text",
+                text:
+                  "error" in result
+                    ? String(result.error)
+                    : JSON.stringify(result),
+              },
+            ],
+            structuredContent: result,
+          };
         }
         const input = parseEditFileInput(raw);
         const result = input

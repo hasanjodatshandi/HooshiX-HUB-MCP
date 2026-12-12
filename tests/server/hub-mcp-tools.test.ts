@@ -50,7 +50,7 @@ test("دو حساب جدا می‌مانند و اتصال پس از راه‌ا
     freshStatusMs: 6500,
     heartbeatTtl: 18000,
   });
-  t.after(() => second.close());
+  t.after(async () => await second.close());
   origin = await second.listen();
   assert.equal(
     (await (await post("/status", accounts.second)).json()).state,
