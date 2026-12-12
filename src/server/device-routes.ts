@@ -3,7 +3,7 @@ import type {
   RequestListener,
   ServerResponse,
 } from "node:http";
-import { digest, type Device } from "./devices/domain.js";
+import { digest, projectDeviceId, type Device } from "./devices/domain.js";
 import type { DeviceRegistry } from "./devices/application/registry.js";
 import {
   bindDeviceProjectFolder,
@@ -24,6 +24,9 @@ type DeviceRoutes = {
   verifyPairToken: ((token: string) => Promise<string | null>) | undefined;
   registry: DeviceRegistry;
   jobs: DeviceJobs | undefined;
+  identifyRunner?: (
+    token: string,
+  ) => Promise<{ account: string; device: string } | undefined>;
   runnerRoute?: (req: IncomingMessage, res: ServerResponse) => Promise<boolean>;
   bindProjectFolder?: BindDeviceProject;
   confirmProjectFolder?: BindDeviceProject;
@@ -142,10 +145,17 @@ async function handleJob(
 ) {
   const jobs = routes.jobs;
   if (!jobs) return reply(404, { error: "not_found" });
-  const key = digest(bearer);
+  const runner = req.headers["x-hooshix-executor"] === "runner-v1";
+  const credentialHash = digest(bearer);
+  const identity = runner ? await routes.identifyRunner?.(bearer) : undefined;
+  if (runner && !identity) return reply(401, { error: "unauthorized" });
+  const key = identity?.device ?? credentialHash;
   const device = routes.registry.getByKeyHash(key);
-  const allowed = () => device && routes.registry.isCurrent(device);
-  if (!allowed()) return reply(401, { error: "unauthorized" });
+  const allowed = () =>
+    device &&
+    routes.registry.isCurrent(device) &&
+    (!identity || identity.account === device.account);
+  if (!device || !allowed()) return reply(401, { error: "unauthorized" });
   if (req.url === "/jobs/next" || req.url === "/jobs/patch-next") {
     const controller = new AbortController();
     const close = () => controller.abort();
@@ -157,10 +167,35 @@ async function handleJob(
             ? "path"
             : "patch"
           : false;
-      const job = await jobs.next(key, controller.signal, lane);
+      if (runner) {
+        routes.registry.runnerHeartbeat(device);
+        if (req.headers["x-hooshix-runner-heartbeat"] === "1")
+          return reply(200, { job: null });
+      }
+      const job = await jobs.next(
+        key,
+        controller.signal,
+        lane,
+        runner
+          ? {
+              executor: credentialHash,
+              files: req.headers["x-hooshix-runner-files"] === "project-v1",
+              workFolder:
+                req.headers["x-hooshix-runner-work-folder"] ===
+                projectDeviceId(key),
+              canClaim: () =>
+                !!allowed() && !routes.registry.interactiveActive(device),
+            }
+          : undefined,
+      );
       if (res.destroyed) return;
       if (!allowed()) return reply(401, { error: "unauthorized" });
-      return reply(200, { job: job ?? null });
+      return reply(
+        200,
+        runner && job
+          ? { job, deviceBindingId: projectDeviceId(key) }
+          : { job: job ?? null },
+      );
     } finally {
       res.off("close", close);
     }
@@ -190,8 +225,15 @@ async function handleJob(
     typeof data.id !== "string"
   )
     return reply(400, { error: "invalid_result" });
+  if (runner && !(await routes.identifyRunner?.(bearer)))
+    return reply(401, { error: "unauthorized" });
   const { id, ...result } = data;
-  return (await jobs.complete(key, id, result))
+  return (await jobs.complete(
+    key,
+    id,
+    result,
+    runner ? credentialHash : undefined,
+  ))
     ? reply(200, { ok: true })
     : reply(404, { error: "job_not_found" });
 }
@@ -262,8 +304,15 @@ export function createDeviceRequestHandler(
       req.url === "/jobs/next" ||
       req.url === "/jobs/patch-next" ||
       req.url === "/jobs/result"
-    )
-      return handleJob(req, res, bearer, reply, routes);
+    ) {
+      try {
+        return await handleJob(req, res, bearer, reply, routes);
+      } catch {
+        if (!res.headersSent && !res.destroyed)
+          return reply(503, { error: "job_service_unavailable" });
+      }
+      return;
+    }
     return handleDeviceAction(req.url, bearer, reply, routes);
   };
 }

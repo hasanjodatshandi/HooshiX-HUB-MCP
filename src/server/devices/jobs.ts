@@ -1,3 +1,5 @@
+import { terminalJobName } from "../../shared/terminal.cjs";
+
 // The queue transports only a name and input. Validation stays in the operation definition.
 export type DeviceJobResult = Record<string, unknown>;
 export type DeviceOperation<Result extends DeviceJobResult = DeviceJobResult> =
@@ -8,6 +10,17 @@ export type DeviceOperation<Result extends DeviceJobResult = DeviceJobResult> =
     parseResult(payload: unknown): Result | undefined;
   };
 export type DeviceJobStatus = "queued" | "running" | "complete" | "failed";
+
+export function finishedJobStatus(
+  operation: string | undefined,
+  result: DeviceJobResult,
+) {
+  const failed =
+    "error" in result ||
+    (operation === terminalJobName &&
+      (result.timedOut === true || result.exitCode !== 0));
+  return failed ? "failed" : "complete";
+}
 
 export type DeviceJobStore = {
   add(
@@ -22,6 +35,7 @@ export type DeviceJobStore = {
     id: string,
     result: DeviceJobResult,
     background: boolean,
+    operation?: string,
   ): Promise<boolean>;
   result(
     account: string,

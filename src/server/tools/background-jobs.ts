@@ -35,49 +35,25 @@ export const backgroundJobsToolset: McpTool = {
             }
           : undefined,
       );
-      const sampleInput = z.strictObject({
-        operation: z.literal("validate_sample_data"),
-        input: z.strictObject({
-          requestId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),
-        }),
-      });
-      const commandInput = sampleInput
-        .partial()
-        .extend({
-          command: z.string().min(1).max(16_000).optional(),
-          cwd: z.string().min(1).max(1024).optional(),
-          timeout_ms: z.number().int().min(1_000).max(3_600_000).optional(),
-        })
-        .refine(
-          ({ command, cwd, timeout_ms, operation, input }) =>
-            command !== undefined
-              ? operation === undefined && input === undefined
-              : operation !== undefined &&
-                input !== undefined &&
-                cwd === undefined &&
-                timeout_ms === undefined,
-          "Provide either a command with optional cwd and timeout_ms, or a sample operation with input.requestId.",
-        );
-      server.registerTool(
-        "start_background_job",
-        {
-          description: submitCommand
-            ? "Queue a shell command on the connected device or start the bundled validate_sample_data operation. Commands use the same terminal handler as the terminal tool. Check the returned jobId with background_job_result."
-            : "Start the bundled validate_sample_data operation. Check the returned jobId with background_job_result.",
-          inputSchema: submitCommand ? commandInput : sampleInput,
-          annotations: {
-            readOnlyHint: false,
-            idempotentHint: false,
-            destructiveHint: true,
+      if (submitCommand)
+        server.registerTool(
+          "start_background_job",
+          {
+            description:
+              "Queue a shell command on the device. Read the result with background_job_result.",
+            inputSchema: z.strictObject({
+              command: z.string().min(1).max(16_000),
+              cwd: z.string().min(1).max(1024).optional(),
+              timeout_ms: z.number().int().min(1_000).max(3_600_000).optional(),
+            }),
+            annotations: {
+              readOnlyHint: false,
+              idempotentHint: false,
+              destructiveHint: true,
+            },
           },
-        },
-        async (raw: z.infer<typeof commandInput>): Promise<CallToolResult> => {
-          if ("command" in raw && raw.command && submitCommand) {
-            const job = await submitCommand(subject, {
-              command: raw.command,
-              ...(raw.cwd ? { cwd: raw.cwd } : {}),
-              ...(raw.timeout_ms ? { timeout_ms: raw.timeout_ms } : {}),
-            });
+          async (raw): Promise<CallToolResult> => {
+            const job = await submitCommand(subject, raw);
             if (!job || "error" in job)
               return reportError(
                 job && "error" in job ? job.error : "device_unavailable",
@@ -94,34 +70,8 @@ export const backgroundJobsToolset: McpTool = {
               ],
               structuredContent: job,
             };
-          }
-          if (!raw.input || !raw.operation)
-            return reportError("invalid_job_input");
-          const job = await runner.submit(
-            subject,
-            raw.input.requestId,
-            raw.operation,
-          );
-          if (!job)
-            return reportError("runner_unavailable_or_request_conflict");
-          return {
-            content: [
-              {
-                type: "text",
-                text:
-                  "Runner accepted job " +
-                  job.id +
-                  ". Use background_job_result to check it.",
-              },
-            ],
-            structuredContent: {
-              jobId: job.id,
-              operation: raw.operation,
-              status: "accepted",
-            },
-          };
-        },
-      );
+          },
+        );
       server.registerTool(
         "cancel_background_job",
         {

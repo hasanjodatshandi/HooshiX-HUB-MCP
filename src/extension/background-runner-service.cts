@@ -1,3 +1,4 @@
+import { createRunnerDeviceWorker } from "./runner/device-worker.cjs";
 import { openBackgroundRunnerPreview } from "./background-runner-preview-store.cjs";
 import { loadRunnerCredential } from "./background-runner-credential.cjs";
 import {
@@ -32,6 +33,13 @@ async function main() {
     let last = Number.NaN;
     let request: ReturnType<typeof secureRunnerTransport> | undefined;
     let pairedCredential: string | undefined;
+    let pairedOrigin: string | undefined;
+    const connection = () =>
+      pairedOrigin && pairedCredential
+        ? { origin: pairedOrigin, credential: pairedCredential }
+        : undefined;
+    const terminal = createRunnerDeviceWorker(connection, root, "terminal");
+    const files = createRunnerDeviceWorker(connection, root, "files");
     const project =
       process.platform === "linux"
         ? {
@@ -53,6 +61,7 @@ async function main() {
       if (!request || revision !== last) {
         const { origin, credential } = await loadRunnerCredential(file);
         pairedCredential = credential;
+        pairedOrigin = origin;
         request = secureRunnerTransport(
           origin,
           credential,
@@ -161,7 +170,10 @@ async function main() {
       let nextSync = 0;
       while (!stopping) {
         const accepting = await control.enabled();
-        const active = await runner.active();
+        const active =
+          (await runner.active()) + terminal.active() + files.active();
+        terminal.tick(accepting);
+        files.tick(accepting);
         // Keep syncing saved reports even when intake is switched off.
         if (!syncing && Date.now() >= nextSync)
           syncing = runner
@@ -187,7 +199,6 @@ async function main() {
           await syncing;
           break;
         }
-        await runner.advanceBundledValidation();
         await runner.advanceProjectProfiles();
         await sleep(500);
       }
@@ -195,6 +206,7 @@ async function main() {
     } finally {
       process.off("SIGTERM", stop);
       process.off("SIGINT", stop);
+      await Promise.all([terminal.drain(), files.drain()]);
       await runner.stopProjectProfiles();
       await runner.close();
     }

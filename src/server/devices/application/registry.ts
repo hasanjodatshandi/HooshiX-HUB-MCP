@@ -58,12 +58,18 @@ export function createDeviceRegistry(
     byToken.set(keyHash, device);
   }
   const counts = { ...initialCounters };
+  const runnerLastSeen = new WeakMap<Device, number>();
+  const fresh = (at: number | undefined) =>
+    at !== undefined && at + heartbeatTtl > now();
+  const interactiveActive = (device: Device) => fresh(device.lastSeen);
+  const lastSeen = (device: Device) =>
+    Math.max(
+      device.lastSeen ?? -Infinity,
+      runnerLastSeen.get(device) ?? -Infinity,
+    );
   function activeDevice(account: string) {
     const device = devices.get(account);
-    return canAccess(account) &&
-      device &&
-      device.lastSeen !== undefined &&
-      device.lastSeen + heartbeatTtl > now()
+    return canAccess(account) && device && fresh(lastSeen(device))
       ? device
       : undefined;
   }
@@ -90,6 +96,10 @@ export function createDeviceRegistry(
 
   return {
     activeDevice,
+    interactiveActive,
+    runnerHeartbeat(device: Device) {
+      runnerLastSeen.set(device, now());
+    },
     canAccess,
     enroll,
     getForAccount: (account: string) => devices.get(account),
@@ -119,16 +129,12 @@ export function createDeviceRegistry(
       if (!owner || !canAccess(owner)) return undefined;
       counts.statusCalls++;
       const device = devices.get(owner);
-      if (
-        !device ||
-        device.lastSeen === undefined ||
-        device.lastSeen + heartbeatTtl <= now()
-      ) {
+      if (!device || !fresh(lastSeen(device))) {
         counts.offlineReplies++;
         return "offline";
       }
       // A recent authenticated heartbeat is enough to report the device as ready.
-      if (now() - device.lastSeen <= freshStatusMs) {
+      if (now() - lastSeen(device) <= freshStatusMs) {
         counts.heartbeatReady++;
         return "ready";
       }
@@ -147,9 +153,7 @@ export function createDeviceRegistry(
     },
     diagnostics: () => ({
       ...counts,
-      connected: [...devices.values()].filter(
-        (d) => d.lastSeen !== undefined && d.lastSeen + heartbeatTtl > now(),
-      ).length,
+      connected: [...devices.values()].filter((d) => fresh(lastSeen(d))).length,
     }),
   };
 }

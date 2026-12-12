@@ -151,7 +151,13 @@ export function createHub(
     : undefined;
   const server = createServer(
     createDeviceRequestHandler({
-      ...(runnerRoute ? { runnerRoute } : {}),
+      ...(runnerRoute
+        ? {
+            runnerRoute,
+            identifyRunner: async (token: string) =>
+              (await getRunnerLedger()).identify(token),
+          }
+        : {}),
       jobs,
       verifyPairToken,
       ...(bindProjectFolder ? { bindProjectFolder } : {}),
@@ -312,21 +318,6 @@ export function createHub(
     ...(openRunner
       ? {
           runnerJobs: {
-            async submit(
-              account: string,
-              requestId: string,
-              operation: string,
-            ) {
-              const device = registry.getForAccount(account);
-              return device && canAccess(account)
-                ? (await getRunnerLedger()).submit(
-                    account,
-                    device.keyHash,
-                    requestId,
-                    operation,
-                  )
-                : undefined;
-            },
             async cancel(account: string, id: string) {
               return canAccess(account)
                 ? (await getRunnerLedger()).cancel(account, id)

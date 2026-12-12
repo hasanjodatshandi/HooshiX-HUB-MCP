@@ -30,6 +30,25 @@ export async function openLocalRunnerStore(
   ]);
   const write = <T,>(action: (em: EntityManager) => Promise<T>) =>
     orm.em.fork().transactional(action);
+  try {
+    await write(async (em) => {
+      const db = em.getKysely<RunnerTables>();
+      const profiles = db.selectFrom("runner_local_profiles").select("id");
+      await db
+        .updateTable("runner_local")
+        .set({ status: "interrupted", output: "Legacy workload retired" })
+        .where("status", "=", "running")
+        .where("id", "not in", profiles)
+        .execute();
+      await db
+        .deleteFrom("runner_outbox")
+        .where("id", "not in", profiles)
+        .execute();
+    });
+  } catch (error) {
+    await orm.close();
+    throw error;
+  }
   const queueReport = (
     em: EntityManager,
     { id, status, seq, percent, output }: Update,
@@ -104,22 +123,6 @@ export async function openLocalRunnerStore(
         await queueReport(em, progress);
         return true;
       });
-    },
-    availableValidation() {
-      const db = orm.em.getKysely<RunnerTables>();
-      return db
-        .selectFrom("runner_local")
-        .select(fields)
-        .where("status", "=", "running")
-        .where("ack", ">=", 1)
-        .where(
-          "id",
-          "not in",
-          db.selectFrom("runner_local_profiles").select("id"),
-        )
-        .orderBy("rowid")
-        .limit(2)
-        .execute();
     },
     async pendingProfiles() {
       const rows = await orm.em

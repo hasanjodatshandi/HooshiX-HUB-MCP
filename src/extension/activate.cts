@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import vscode = require("vscode");
 import {
   createConnectionSession,
@@ -27,10 +28,15 @@ export function createExtensionSession(
   const log = (line: string) => output.appendLine(line);
   const projectFolders = createLocalProjectFolders();
   const secretKey = "hooshix.hub.device.v2:" + new URL(config.origin).host;
+  const runnerStorage =
+    !vscode.env.remoteName && context.globalStorageUri
+      ? join(context.globalStorageUri.fsPath, "background-runner")
+      : undefined;
   const folders = createProjectFolderStorage(
     context.secrets,
     secretKey,
     projectFolders,
+    runnerStorage,
   );
   let stopped = false;
   const localWorkspaceAllowed = () =>
@@ -57,6 +63,7 @@ export function createExtensionSession(
     jobs,
     folders,
     localWorkspaceAllowed,
+    ...(runnerStorage ? { runnerStorage } : {}),
   });
   const connection: ConnectionSession = createConnectionSession({
     device,

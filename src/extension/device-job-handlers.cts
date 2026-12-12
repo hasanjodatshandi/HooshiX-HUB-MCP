@@ -49,6 +49,7 @@ export type DeviceJob = {
 export type DeviceJobContext = {
   workFolder: string | undefined;
   log(line: string): void;
+  nonInteractiveSudo?: boolean;
   requestSudoPassword?: () => Promise<string | undefined>;
   canWrite?: () => boolean;
   resolveProjectRead?: (

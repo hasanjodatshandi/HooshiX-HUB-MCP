@@ -1,3 +1,4 @@
+import { finishedJobStatus } from "../jobs.js";
 import type { EntityManager } from "@mikro-orm/sql";
 import type { DeviceJobResult, DeviceJobStore } from "../jobs.js";
 import { DeviceJobEntity } from "./job-entity.js";
@@ -59,7 +60,7 @@ export function createJobJournal(
           )) === 1
       );
     },
-    async finish(id, result, background) {
+    async finish(id, result, background, operation) {
       const encoded = background ? JSON.stringify(result) : null;
       if (encoded !== null && Buffer.byteLength(encoded) > 32 * 1024 * 1024)
         return false;
@@ -68,7 +69,7 @@ export function createJobJournal(
           DeviceJobEntity,
           { id, status: unfinished },
           {
-            status: "error" in result ? "failed" : "complete",
+            status: finishedJobStatus(operation, result),
             result: encoded,
             expiresAt: now() + retentionMs,
           },

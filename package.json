@@ -12,7 +12,7 @@
   "main": "./out/extension.cjs",
   "scripts": {
     "build": "tsc",
-    "build:extension": "tsc -p tsconfig.extension.json && node -e \"for (const f of ['connection-config.json']) require('node:fs').copyFileSync(f, 'out/'+f)\" && node scripts/stage-runner-orm.ts",
+    "build:extension": "tsc -p tsconfig.extension.json && node -e \"for (const f of ['connection-config.json']) require('node:fs').copyFileSync(f, 'out/'+f)\" && node scripts/stage-runner-orm.ts && esbuild src/extension/runner-file-executor.cts --bundle --platform=node --format=cjs --outfile=out/extension/runner-file-executor.cjs",
     "typecheck:tests": "npm run build && tsc -p tests/tsconfig.json --pretty false",
     "test:hub": "node --test tests/server/*.test.ts tests/extension/*.test.ts",
     "build:native-writer": "node scripts/build-native-file-writer.ts",
@@ -33,6 +33,7 @@
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.4",
     "@types/vscode": "1.96.0",
+    "esbuild": "0.28.2",
     "prettier": "3.6.2",
     "react": "19.2.7",
     "react-dom": "19.2.7",

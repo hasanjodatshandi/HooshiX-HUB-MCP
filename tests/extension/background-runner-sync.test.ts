@@ -18,7 +18,8 @@ test("Runner resends the same acknowledged job after a lost response and respect
         jobs: ids.map((id) => ({
           id,
           status: "queued",
-          operation: "validate_sample_data",
+          operation: "node_build_test_v1",
+          input: { projectId: ids[0]!, folderGrantId: ids[1]! },
         })),
       };
     pushed.push(body!);
@@ -28,11 +29,16 @@ test("Runner resends the same acknowledged job after a lost response and respect
     }
     return { ok: true };
   };
-  let local = await runner.openRunnerSync(file, transport);
+  const run = async () => ({
+    status: "complete" as const,
+    percent: 100 as const,
+    output: "verified",
+  });
+  let local = await runner.openRunnerSync(file, transport, run);
   try {
     await assert.rejects(local.sync(), /response lost/);
     await local.close();
-    local = await runner.openRunnerSync(file, transport);
+    local = await runner.openRunnerSync(file, transport, run);
     await local.sync();
     assert.deepEqual(pushed[0], pushed[1]);
     assert.equal((await local.state(ids[0]!))?.seq, 1);

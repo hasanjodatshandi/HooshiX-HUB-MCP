@@ -11,7 +11,7 @@ export type RunnerListEntry = Pick<RunnerJob, "id" | "status" | "percent"> & {
   project: string | null;
 };
 export type PendingRunnerJob = Pick<RunnerJob, "id" | "status"> & {
-  input?: RunnerProject;
+  input: RunnerProject;
 };
 
 export type RunnerRepository = {
@@ -79,7 +79,7 @@ export type RunnerStore = RunnerRepository & {
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const requestPattern = /^[a-zA-Z0-9_-]{1,80}$/;
 // This is a fixed, bundled workload. The caller cannot supply a command or a filesystem path.
-const workload = "validate_sample_data";
+const legacyWorkload = "validate_sample_data";
 const projectProfile = "node_build_test_v1";
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const reportHistoryLimit = 64;
@@ -115,6 +115,7 @@ export function createRunnerLedger(
         : undefined;
     },
     revoke: store.revokeCredential,
+    identify: (token: string) => authenticate(store, token),
     async submit(
       account: string,
       device: string,
@@ -123,15 +124,14 @@ export function createRunnerLedger(
       input?: RunnerProject,
     ) {
       if (!requestPattern.test(requestId)) return;
-      if (operation === projectProfile) {
-        if (
-          !input ||
-          !uuid.test(input.projectId) ||
-          !uuid.test(input.folderGrantId) ||
-          !allowProject(account, device, input)
-        )
-          return;
-      } else if (operation !== workload || input) return;
+      if (
+        operation !== projectProfile ||
+        !input ||
+        !uuid.test(input.projectId) ||
+        !uuid.test(input.folderGrantId) ||
+        !allowProject(account, device, input)
+      )
+        return;
       return store.write(async (transaction) => {
         if (
           !activeDevice(account, device) ||
@@ -164,7 +164,7 @@ export function createRunnerLedger(
         .slice(0, limit)
         .map(({ id, status, percent, project }) => ({
           jobId: id,
-          operation: project ? projectProfile : workload,
+          operation: project ? projectProfile : legacyWorkload,
           status,
           percent,
         }));
@@ -219,8 +219,7 @@ export function createRunnerLedger(
         const jobs = await transaction.listPending(who, withProfile);
         const accepted = [];
         for (const { id, status, input } of jobs) {
-          const revoked =
-            input && !allowProject(who.account, who.device, input);
+          const revoked = !allowProject(who.account, who.device, input);
           if (revoked && status === "queued") {
             await transaction.cancelQueued(who.account, id);
             continue;
@@ -228,9 +227,8 @@ export function createRunnerLedger(
           accepted.push({
             id,
             status,
-            ...(input
-              ? { operation: projectProfile, input }
-              : { operation: workload }),
+            operation: projectProfile,
+            input,
             ...(revoked || (await transaction.isCancellationRequested(id))
               ? { cancelRequested: true as const }
               : {}),

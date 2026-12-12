@@ -1,8 +1,6 @@
 import {
   jobId,
   parseJobs,
-  operation,
-  profile,
   type NodeTask,
   type RunProfile,
   type State,
@@ -23,7 +21,6 @@ export type LocalRunnerStore = {
     output: string,
     id: string,
   ): Promise<boolean>;
-  availableValidation(): Promise<Update[]>;
   pendingProfiles(): Promise<(NodeTask & { id: string; started: boolean })[]>;
   markProfileStarted(id: string): Promise<boolean>;
   close(): Promise<void>;
@@ -147,14 +144,10 @@ export function createRunnerSync(
             (await store.activeCount()) >= 2
           )
             continue;
-          const message =
-            job.operation === operation
-              ? "Started validation"
-              : "Accepted project build and test";
           await store.accept(
             job.id,
-            message,
-            job.operation === profile ? job.input : undefined,
+            "Accepted project build and test",
+            job.input,
           );
         }
         await sendPending();
@@ -176,32 +169,6 @@ export function createRunnerSync(
       const previous = await store.state(id);
       if (!previous || Number(previous.percent) > percent) return false;
       return store.advance(status, percent, output, id);
-    },
-    async advanceBundledValidation() {
-      for (const row of await store.availableValidation()) {
-        // Use only bundled deterministic data. Progress measures completed rows, not elapsed time.
-        const first = row.percent * 200;
-        const end = first + 2000;
-        for (let i = first; i < end; i++) {
-          const value: unknown = JSON.parse(
-            JSON.stringify({ id: i, category: i % 5 }),
-          );
-          if (
-            !value ||
-            typeof value !== "object" ||
-            !("id" in value) ||
-            value.id !== i
-          )
-            throw new Error("fixed_validation_failed");
-        }
-        const percent = row.percent + 10;
-        await store.advance(
-          percent === 100 ? "complete" : "running",
-          percent,
-          "Validated " + end + " of 20000 bundled rows",
-          row.id,
-        );
-      }
     },
     advanceProjectProfiles: tickProfiles,
     async stopProjectProfiles() {
