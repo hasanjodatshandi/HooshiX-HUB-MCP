@@ -46,15 +46,19 @@ fn move_new(
     use cap_std::fs::OpenOptionsExt;
     use std::mem::{offset_of, size_of};
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FileRenameInfo, SetFileInformationByHandle, DELETE, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_READ_ATTRIBUTES, FILE_RENAME_INFO,
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FileRenameInformation, NtSetInformationFile, FILE_RENAME_INFORMATION,
     };
+    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, SYNCHRONIZE,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
     let mut options = OpenOptions::new();
     options
         .read(true)
-        .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .follow(FollowSymlinks::No);
     let source = from.open_with(name, &options)?;
@@ -72,13 +76,14 @@ fn move_new(
     // directory handle. Keep ReplaceIfExists false in the zeroed buffer.
     let target: Vec<u16> = dest.encode_utf16().collect();
     let name_bytes = target.len() * size_of::<u16>();
-    let size =
-        (offset_of!(FILE_RENAME_INFO, FileName) + name_bytes).max(size_of::<FILE_RENAME_INFO>());
+    let size = (offset_of!(FILE_RENAME_INFORMATION, FileName) + name_bytes)
+        .max(size_of::<FILE_RENAME_INFORMATION>());
     let mut storage = vec![0_usize; size.div_ceil(size_of::<usize>())];
-    let info = storage.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    let info = storage.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
     // SAFETY: the aligned buffer covers the header and the trailing UTF-16
     // name, and both handles remain open for the duration of the syscall.
-    let ok = unsafe {
+    let mut result = IO_STATUS_BLOCK::default();
+    let status = unsafe {
         (*info).RootDirectory = to.as_raw_handle();
         (*info).FileNameLength = name_bytes as u32;
         std::ptr::copy_nonoverlapping(
@@ -86,15 +91,19 @@ fn move_new(
             std::ptr::addr_of_mut!((*info).FileName).cast::<u16>(),
             target.len(),
         );
-        SetFileInformationByHandle(
+        NtSetInformationFile(
             source.as_raw_handle(),
-            FileRenameInfo,
+            &mut result,
             info.cast(),
             size as u32,
+            FileRenameInformation,
         )
     };
-    if ok == 0 {
-        Err(io::Error::last_os_error())
+    if status < 0 {
+        // SAFETY: this conversion accepts any NTSTATUS and does not dereference pointers.
+        Err(io::Error::from_raw_os_error(
+            unsafe { RtlNtStatusToDosError(status) } as i32,
+        ))
     } else {
         Ok(())
     }
@@ -149,8 +158,14 @@ fn delete_contents(dir: &Dir, deadline: u128, depth: usize, remove: bool) -> io:
             let child = deletion_dir(dir, &name, &data)?;
             delete_contents(&child, deadline, depth + 1, remove)?;
             if remove {
+                // Windows requires closing the enumerated handle before removing its directory.
+                drop(child);
                 let current = dir.symlink_metadata(&name)?;
-                if current.ino() != data.ino() || current.dev() != data.dev() || !time_ok(deadline)
+                if !current.is_dir()
+                    || current.file_type().is_symlink()
+                    || current.ino() != data.ino()
+                    || current.dev() != data.dev()
+                    || !time_ok(deadline)
                 {
                     return Err(denied());
                 }
@@ -286,9 +301,12 @@ pub fn run(
                 return Err(denied());
             }
             delete_contents(&child, deadline, 1, true)?;
+            drop(child);
             recheck(root, parents, from)?;
             let current = from.symlink_metadata(name)?;
-            if current.ino() != expected.ino()
+            if !current.is_dir()
+                || current.file_type().is_symlink()
+                || current.ino() != expected.ino()
                 || current.dev() != expected.dev()
                 || !time_ok(deadline)
             {

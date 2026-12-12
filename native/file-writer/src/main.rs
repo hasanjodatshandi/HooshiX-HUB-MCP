@@ -169,6 +169,15 @@ fn main() {
                 &mut out,
             )
         })();
+        if let Err(ref error) = status {
+            if std::env::var_os("HOOSHIX_NATIVE_PATH_DIAGNOSTIC").is_some() {
+                eprintln!(
+                    "path operation failed: {:?} ({:?})",
+                    error.kind(),
+                    error.raw_os_error()
+                );
+            }
+        }
         let _ = writeln!(
             out,
             "{}",
