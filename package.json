@@ -2,7 +2,7 @@
   "name": "hooshix-mcp-hub-preview",
   "displayName": "HooshiX",
   "description": "Invite-only HooshiX: read device connection status from ChatGPT.",
-  "version": "0.6.9",
+  "version": "0.6.14",
   "publisher": "hooshix",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
   "main": "./out/extension.cjs",
   "scripts": {
     "build": "tsc",
-    "build:extension": "tsc -p tsconfig.extension.json && node -e \"for (const f of ['connection-config.json']) require('node:fs').copyFileSync(f, 'out/'+f)\" && node scripts/stage-runner-orm.ts",
+    "build:extension": "tsc -p tsconfig.extension.json && node -e \"for (const f of ['connection-config.json']) require('node:fs').copyFileSync(f, 'out/'+f)\" && node scripts/stage-runner-orm.ts && esbuild src/extension/runner-file-executor.cts --bundle --platform=node --format=cjs --outfile=out/extension/runner-file-executor.cjs",
     "typecheck:tests": "npm run build && tsc -p tests/tsconfig.json --pretty false",
     "test:hub": "node --test tests/server/*.test.ts tests/extension/*.test.ts",
     "build:native-writer": "node scripts/build-native-file-writer.ts",
@@ -33,6 +33,7 @@
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.4",
     "@types/vscode": "1.96.0",
+    "esbuild": "0.28.2",
     "prettier": "3.6.2",
     "react": "19.2.7",
     "react-dom": "19.2.7",
@@ -69,6 +70,48 @@
         "command": "hooshixHub.disconnect",
         "title": "Disconnect HooshiX",
         "category": "HooshiX"
+      },
+      {
+        "command": "hooshixHub.createSidebarProject",
+        "title": "Add Project",
+        "category": "HooshiX",
+        "icon": "$(add)"
+      },
+      {
+        "command": "hooshixHub.renameSidebarProject",
+        "title": "Rename Project",
+        "category": "HooshiX",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "hooshixHub.deleteSidebarProject",
+        "title": "Delete Project",
+        "category": "HooshiX",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "hooshixHub.createSidebarMemory",
+        "title": "Add Memory",
+        "category": "HooshiX",
+        "icon": "$(add)"
+      },
+      {
+        "command": "hooshixHub.deleteSidebarMemory",
+        "title": "Delete Memory",
+        "category": "HooshiX",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "hooshixHub.refreshProjectSidebar",
+        "title": "Refresh HooshiX Sidebar",
+        "category": "HooshiX",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "hooshixHub.deleteSidebarJob",
+        "title": "Delete Job",
+        "category": "HooshiX",
+        "icon": "$(trash)"
       }
     ],
     "viewsContainers": {
@@ -86,6 +129,55 @@
           "id": "hooshixSidebar.mainView",
           "name": "HooshiX",
           "icon": "$(comment-discussion)"
+        }
+      ]
+    },
+    "menus": {
+      "view/item/context": [
+        {
+          "command": "hooshixHub.createSidebarProject",
+          "when": "view == hooshixSidebar.mainView && viewItem == hooshixProjects",
+          "group": "hooshix"
+        },
+        {
+          "command": "hooshixHub.createSidebarProject",
+          "when": "view == hooshixSidebar.mainView && viewItem == hooshixProjects",
+          "group": "inline"
+        },
+        {
+          "command": "hooshixHub.renameSidebarProject",
+          "when": "view == hooshixSidebar.mainView && viewItem == hooshixProject",
+          "group": "hooshix"
+        },
+        {
+          "command": "hooshixHub.deleteSidebarProject",
+          "when": "view == hooshixSidebar.mainView && viewItem == hooshixProject",
+          "group": "hooshix"
+        },
+        {
+          "command": "hooshixHub.createSidebarMemory",
+          "when": "view == hooshixSidebar.mainView && viewItem == hooshixMemories",
+          "group": "hooshix"
+        },
+        {
+          "command": "hooshixHub.createSidebarMemory",
+          "when": "view == hooshixSidebar.mainView && viewItem == hooshixMemories",
+          "group": "inline"
+        },
+        {
+          "command": "hooshixHub.deleteSidebarMemory",
+          "when": "view == hooshixSidebar.mainView && viewItem == hooshixMemory",
+          "group": "hooshix"
+        },
+        {
+          "command": "hooshixHub.refreshProjectSidebar",
+          "when": "view == hooshixSidebar.mainView && viewItem == hooshixJobs",
+          "group": "inline"
+        },
+        {
+          "command": "hooshixHub.deleteSidebarJob",
+          "when": "view == hooshixSidebar.mainView && viewItem == hooshixFinishedJob",
+          "group": "hooshix"
         }
       ]
     }

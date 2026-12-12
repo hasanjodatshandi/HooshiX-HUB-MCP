@@ -100,6 +100,8 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
         ok?: unknown;
         projects?: unknown;
         memories?: unknown;
+        jobs?: unknown;
+        nextBeforeJobId?: unknown;
         memory?: unknown;
         revision?: unknown;
         id?: unknown;
@@ -271,6 +273,9 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
       )
         throw new Error("Project memory save was not confirmed.");
       return result.revision;
+    },
+    sidebarAction(token: string, input: object, signal?: AbortSignal) {
+      return send("/project-folders/bind", token, input, signal);
     },
     async bindProjectFolder(
       token: string,

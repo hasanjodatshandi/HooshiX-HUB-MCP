@@ -214,7 +214,7 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
     );
     assert.deepEqual(
       (await sidebar().getChildren()).slice(3).map((item) => item.label),
-      ["Projects", "Project Memories"],
+      ["Projects", "Project Memories", "Runner Jobs", "Background Jobs"],
     );
     assert.deepEqual(await status(), { state: "offline" });
     await runCommand("hooshixHub.connect");

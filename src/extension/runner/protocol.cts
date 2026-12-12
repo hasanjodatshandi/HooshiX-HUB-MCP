@@ -1,6 +1,5 @@
 export const jobId =
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
-export const operation = "validate_sample_data";
 export const profile = "node_build_test_v1";
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export type NodeTask = { projectId: string; folderGrantId: string };
@@ -8,10 +7,9 @@ export type Poll = {
   id: string;
   status: "queued" | "running";
   cancelRequested?: true;
-} & (
-  | { operation: typeof operation }
-  | { operation: typeof profile; input: NodeTask }
-);
+  operation: typeof profile;
+  input: NodeTask;
+};
 export type RunProfile = (
   input: NodeTask,
   signal: AbortSignal,
@@ -49,12 +47,6 @@ export function parseJobs(value: unknown, withProfile: boolean): Poll[] {
       ...(cancelRequested === true ? { cancelRequested: true as const } : {}),
     };
     const expected = 3 + (cancelRequested === true ? 1 : 0);
-    if (
-      Object.keys(job).length === expected &&
-      job.operation === operation &&
-      !("input" in job)
-    )
-      return { ...base, status, operation };
     if (
       withProfile &&
       Object.keys(job).length === expected + 1 &&

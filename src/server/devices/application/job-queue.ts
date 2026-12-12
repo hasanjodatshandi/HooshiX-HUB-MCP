@@ -1,3 +1,5 @@
+import { terminalJobName } from "../../../shared/terminal.cjs";
+import { finishedJobStatus } from "../jobs.js";
 import { projectPathJobName } from "../../../shared/project-path-rules.cjs";
 import { randomUUID } from "node:crypto";
 import deviceJobConfig from "../../../device-job-config.json" with { type: "json" };
@@ -76,10 +78,18 @@ export function createDeviceJobs(
   cleanup.unref();
   type Pending = {
     job: Job;
-    sent: boolean;
+    executor: string | undefined;
     complete: (result: unknown) => Promise<boolean>;
     cancel: () => Promise<boolean>;
   };
+  const genericFileJobs = new Set([
+    "read_file",
+    "list_files",
+    "write_file",
+    "write_transferred_file",
+    "edit_file",
+    "delete_file",
+  ]);
   const jobs = new Map<string, Map<string, Pending>>();
   let activeCount = 0;
   const waiters = new Map<string, (job?: Job) => void>();
@@ -125,7 +135,10 @@ export function createDeviceJobs(
       activeCount--;
       if (!perDevice.size) jobs.delete(key);
       try {
-        if (store && !(await store.finish(id, result, isBackground))) {
+        if (
+          store &&
+          !(await store.finish(id, result, isBackground, operation.name))
+        ) {
           receive(unavailable);
           return false;
         }
@@ -142,7 +155,7 @@ export function createDeviceJobs(
     const waiting = waiters.get(laneKey(key, jobLane(operation.name)));
     perDevice.set(id, {
       job,
-      sent: !!waiting,
+      executor: waiting ? "extension" : undefined,
       cancel,
       async complete(payload) {
         let result: Result | undefined;
@@ -244,7 +257,7 @@ export function createDeviceJobs(
               return;
             }
             entry.state = {
-              status: "error" in result ? "failed" : "complete",
+              status: finishedJobStatus(operation.name, result),
               result,
             };
             entry.expiresAt = now() + hour;
@@ -295,6 +308,35 @@ export function createDeviceJobs(
           status: entry.state.status,
         }));
     },
+    listBackground(account: string, before?: string) {
+      return exclusive(async () => {
+        if (store) return store.listBackground(account, before);
+        await prune();
+        return [...background.entries()]
+          .filter(
+            ([id, entry]) =>
+              entry.account === account && (!before || id > before),
+          )
+          .sort(([a], [b]) => a.localeCompare(b))
+          .slice(0, 26)
+          .map(([jobId, entry]) => ({
+            jobId,
+            operation: entry.operation,
+            status: entry.state.status,
+          }));
+      });
+    },
+    removeFinished(account: string, id: string) {
+      return exclusive(async () => {
+        if (store) return store.removeFinished(account, id);
+        const entry = background.get(id);
+        return (
+          entry?.account === account &&
+          "result" in entry.state &&
+          background.delete(id)
+        );
+      });
+    },
     /**
      * Delivers the next unsent job for this device without waiting for earlier jobs to finish.
      * If none is available, waits up to 12 seconds for a new job, or until the request is aborted.
@@ -309,10 +351,17 @@ export function createDeviceJobs(
       key: string,
       signal: AbortSignal,
       lane: DeviceJobLane = false,
+      runner?: {
+        executor: string;
+        files: boolean;
+        workFolder: boolean;
+        canClaim(): boolean;
+      },
     ): Promise<Job | undefined> {
       const laneKeyValue = laneKey(key, lane);
       if (
         lane &&
+        (!runner || runner.files) &&
         !stopped &&
         !signal.aborted &&
         (laneSeen.has(laneKeyValue) || laneSeen.size < capacity)
@@ -324,16 +373,26 @@ export function createDeviceJobs(
             stopped ||
             signal.aborted ||
             waiters.has(laneKeyValue) ||
-            waiters.size >= capacity
+            waiters.size >= capacity ||
+            (runner && !runner.canClaim())
           )
             return resolve(undefined);
           const pending = [...(jobs.get(key)?.values() ?? [])].find(
-            (item) => !item.sent && jobLane(item.job.operation.name) === lane,
+            (item) =>
+              item.executor === undefined &&
+              jobLane(item.job.operation.name) === lane &&
+              (!runner ||
+                (runner.files
+                  ? item.job.operation.name.startsWith("project_") ||
+                    (runner.workFolder &&
+                      genericFileJobs.has(item.job.operation.name))
+                  : item.job.operation.name === terminalJobName)),
           );
           if (pending) {
-            pending.sent = true;
+            pending.executor = runner?.executor ?? "extension";
             return dispatch(key, pending.job, resolve);
           }
+          if (runner) return resolve(undefined);
           const finish = (job?: Job) => {
             clearTimeout(timer);
             signal.removeEventListener("abort", cancel);
@@ -351,10 +410,12 @@ export function createDeviceJobs(
      * Matches the reply to a job already sent to this device and validates the result.
      * An accepted reply ends the wait, even if it reports an operation error.
      */
-    complete(key: string, id: string, result: unknown) {
+    complete(key: string, id: string, result: unknown, executor = "extension") {
       return exclusive(async () => {
         const pending = jobs.get(key)?.get(id);
-        return pending?.sent ? pending.complete(result) : false;
+        return pending?.executor === executor
+          ? pending.complete(result)
+          : false;
       });
     },
     /**

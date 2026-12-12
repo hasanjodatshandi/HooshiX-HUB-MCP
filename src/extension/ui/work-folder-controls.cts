@@ -15,6 +15,7 @@ export function createWorkFolderControls({
   jobs,
   folders,
   localWorkspaceAllowed,
+  runnerStorage,
 }: {
   context: vscode.ExtensionContext;
   origin: string;
@@ -23,11 +24,13 @@ export function createWorkFolderControls({
   jobs: DeviceJobPolling;
   folders: ProjectFolderStorage;
   localWorkspaceAllowed: () => boolean;
+  runnerStorage?: string;
 }) {
   const workFolderSetting = "hooshix.device.workFolder:" + origin;
   const { secrets } = context;
   let workFolder: string | undefined;
   let folderRevision = 0;
+  let publishedRoot: string | undefined;
   const localFolders = () =>
     (vscode.workspace.workspaceFolders ?? [])
       .filter(({ uri }) => uri.scheme === "file")
@@ -43,6 +46,14 @@ export function createWorkFolderControls({
       : undefined;
     if (revision !== folderRevision || !localWorkspaceAllowed()) return;
     workFolder = root;
+    if (
+      runnerStorage &&
+      publishedRoot !== undefined &&
+      root !== publishedRoot
+    ) {
+      publishedRoot = undefined;
+      await folders.clearRunnerWorkFolder();
+    }
     // Disabling local tools must stop every handler, including the terminal.
     const token = getToken();
     if (token && choice()?.mode !== "disabled") jobs.start(token);
@@ -118,6 +129,22 @@ export function createWorkFolderControls({
               return;
             await context.workspaceState.update(workFolderSetting, next);
             await refreshWorkFolder();
+            const token = getToken();
+            if (
+              runnerStorage &&
+              token &&
+              workFolder === root &&
+              localWorkspaceAllowed()
+            ) {
+              try {
+                await folders.setRunnerWorkFolder(token, root);
+                publishedRoot = root;
+              } catch {
+                void vscode.window.showWarningMessage(
+                  "Working folder is available in VS Code. Runner could not save its folder grant.",
+                );
+              }
+            }
           },
         ),
         vscode.commands.registerCommand(

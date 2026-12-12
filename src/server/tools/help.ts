@@ -284,7 +284,7 @@ const guides: Record<string, Guide> = {
       { command: "npm run build", cwd: "project", timeout_ms: 900000 },
     ],
     notes:
-      "Runs the exact command through the device shell on Linux, macOS, or Windows with no allow-list and no sandbox. Requires the VS Code extension connected. Default timeout is 10 minutes; pass timeout_ms up to 3600000 (1 hour). stdout and stderr share a 10 MiB text cap. JSON escaping can reach the response limit sooner. Check timedOut, truncated, and exitCode before reporting success. When the command uses sudo, VS Code asks for the password; cancelling the prompt cancels the command.",
+      "Runs the exact command through the device shell on Linux, macOS, or Windows with no allow-list and no sandbox. Requires an active VS Code connection or an enrolled Runner running on the device. Default timeout is 10 minutes; pass timeout_ms up to 3600000 (1 hour). stdout and stderr share a 10 MiB text cap. JSON escaping can reach the response limit sooner. Check timedOut, truncated, and exitCode before reporting success. When the command uses sudo, VS Code asks for the password; cancelling the prompt cancels the command.",
   },
   background_job_list: {
     examples: [{ limit: 10 }, { limit: 10, beforeJobId: taskId }],
@@ -344,13 +344,9 @@ const guides: Record<string, Guide> = {
     examples: [
       { command: "npm run build", cwd: "project", timeout_ms: 600000 },
       { command: "sudo systemctl restart nginx" },
-      {
-        operation: "validate_sample_data",
-        input: { requestId: "sample-validation" },
-      },
     ],
     notes:
-      "With terminal permission, queues a shell command on the connected device and returns a jobId without waiting. It runs through the same terminal handler as terminal, so a sudo command asks for the password in VS Code when it starts. Default timeout is 10 minutes; timeout_ms can be up to 3600000 (1 hour). Output shares the 10 MiB cap and is marked truncated. Read it with background_job_result. The device must stay connected while a command runs. The legacy bundled sample operation is still accepted.",
+      "With terminal permission, queues a shell command on the connected device and returns a jobId without waiting. It runs through the same terminal handler as terminal, so a sudo command asks for the password in VS Code when it starts. Default timeout is 10 minutes; timeout_ms can be up to 3600000 (1 hour). Output shares the 10 MiB cap and is marked truncated. Read it with background_job_result. Keep the device online while a command runs. An enabled Runner can run commands after VS Code closes, using noninteractive sudo where permitted.",
   },
   background_job_result: {
     examples: [{ jobId: taskId }],
@@ -447,17 +443,9 @@ export function createDocumentedTools(server: McpServer) {
     const commandAvailable =
       name === "start_background_job" &&
       schema?.safeParse({ command: "echo example" }).success === true;
-    const sampleAvailable =
-      name === "start_background_job" &&
-      schema?.safeParse({
-        operation: "validate_sample_data",
-        input: { requestId: "example" },
-      }).success === true;
     const notes =
       name === "start_background_job" && !commandAvailable
-        ? sampleAvailable
-          ? "Run the bundled validation sample on the enrolled Runner. Supply input.requestId and reuse it for an identical retry. Check the returned jobId with background_job_result."
-          : "Supply an available operation with its input. Use the returned jobId with background_job_result."
+        ? "Supply an available operation with its input. Use the returned jobId with background_job_result."
         : (guide?.notes ?? tool.description ?? "");
     // Keep examples valid for the variant actually registered for this account.
     const examples = detailed

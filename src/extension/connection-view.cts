@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ConnectionState } from "./application/connection-session.cjs";
 import vscode = require("vscode");
 import type { createDeviceClient } from "./device-client.cjs";
@@ -22,9 +23,11 @@ type Client = Pick<
   | "listProjectMemories"
   | "getProjectMemory"
   | "updateProjectMemory"
->;
+> &
+  Partial<Pick<ReturnType<typeof createDeviceClient>, "sidebarAction">>;
 type Branch =
   | { kind: "projects"; cursor?: string }
+  | { kind: "jobs"; source: "runner" | "device"; cursor?: string }
   | { kind: "memories"; cursor?: string; project?: Project };
 
 function treeItem(
@@ -55,6 +58,11 @@ export function createConnectionView(
   const editors = createProjectMemoryEditors();
   const branches = new WeakMap<vscode.TreeItem, Branch>();
   const projects = new Map<string, Project>();
+  const targets = new WeakMap<
+    vscode.TreeItem,
+    | { project: Project; scope: number; memoryId?: string }
+    | { jobId: string; scope: number; source: "runner" | "device" }
+  >();
   let token = getToken();
   let selected: Project | undefined;
   let generation = 0;
@@ -86,6 +94,22 @@ export function createConnectionView(
     { kind: "memories" },
     true,
   );
+
+  const jobPanels = [
+    branch("Runner Jobs", "server-process", "hooshix:runner-jobs", {
+      kind: "jobs",
+      source: "runner",
+    }),
+    branch("Background Jobs", "history", "hooshix:background-jobs", {
+      kind: "jobs",
+      source: "device",
+    }),
+  ];
+  if (client.sidebarAction) {
+    projectsPanel.contextValue = "hooshixProjects";
+    memoriesPanel.contextValue = "hooshixMemories";
+    for (const panel of jobPanels) panel.contextValue = "hooshixJobs";
+  }
 
   const reset = () => {
     generation++;
@@ -128,7 +152,173 @@ export function createConnectionView(
   const current = (session: string, scope: number) =>
     token === session && getToken() === session && generation === scope;
 
+  const actions = client.sidebarAction;
+  function sidebarCommand(
+    name: string,
+    run: (
+      send: (body: object) => Promise<boolean>,
+      item?: vscode.TreeItem,
+    ) => Promise<void>,
+  ) {
+    return vscode.commands.registerCommand(
+      "hooshixHub." + name,
+      async (item?: vscode.TreeItem) => {
+        const session = token;
+        const scope = generation;
+        if (!session || !actions || getState() !== "connected") return;
+        const target = item && targets.get(item);
+        if (target && target.scope !== scope) return;
+        try {
+          await run(async (body) => {
+            if (!current(session, scope)) return false;
+            await actions(session, body, connection.signal);
+            if (!current(session, scope)) return false;
+            tree.fire(undefined);
+            return true;
+          }, item);
+        } catch {
+          if (current(session, scope))
+            void vscode.window.showErrorMessage(
+              "HooshiX could not complete the action. Refresh and check its current state.",
+            );
+        }
+      },
+    );
+  }
+  async function confirm(message: string, button: string) {
+    return (
+      (await vscode.window.showWarningMessage(
+        message,
+        { modal: true },
+        button,
+      )) === button
+    );
+  }
+  const actionCommands = [
+    sidebarCommand("createSidebarProject", async (send) => {
+      const name = (
+        await vscode.window.showInputBox({ prompt: "Project name" })
+      )?.trim();
+      if (!name) return;
+      const goal = (
+        await vscode.window.showInputBox({ prompt: "Project goal" })
+      )?.trim();
+      if (goal === undefined) return;
+      await send({
+        action: "create_project",
+        name,
+        goal: goal || name,
+        requestId: randomUUID(),
+      });
+    }),
+    sidebarCommand("renameSidebarProject", async (send, item) => {
+      const target = item && targets.get(item);
+      if (!target || !("project" in target)) return;
+      const name = (
+        await vscode.window.showInputBox({
+          prompt: "New project name",
+          value: target.project.name,
+        })
+      )?.trim();
+      if (!name || name === target.project.name) return;
+      const sent = await send({
+        action: "rename_project",
+        projectId: target.project.id,
+        name,
+        requestId: randomUUID(),
+      });
+      if (!sent) return;
+      if (selected === target.project) {
+        selected = { ...selected, name };
+        memoriesPanel.description = name;
+        tree.fire(memoriesPanel);
+      }
+    }),
+    sidebarCommand("deleteSidebarProject", async (send, item) => {
+      const target = item && targets.get(item);
+      if (!target || !("project" in target)) return;
+      const { project } = target;
+      if (
+        !(await confirm(
+          `Permanently delete "${project.name}" and its records from the hub? Local files stay in place.`,
+          "Delete Project",
+        ))
+      )
+        return;
+      const sent = await send({
+        action: "delete_project",
+        projectId: project.id,
+        name: project.name,
+        archiveRequestId: randomUUID(),
+        requestId: randomUUID(),
+      });
+      if (!sent) return;
+      if (selected?.id === project.id) {
+        selection.abort();
+        selected = undefined;
+        delete memoriesPanel.description;
+        tree.fire(memoriesPanel);
+      }
+    }),
+    sidebarCommand("createSidebarMemory", async (send) => {
+      const project = selected;
+      if (!project) {
+        void vscode.window.showInformationMessage("Select a project first.");
+        return;
+      }
+      const title = (
+        await vscode.window.showInputBox({ prompt: "Memory title" })
+      )?.trim();
+      if (!title) return;
+      const content = await vscode.window.showInputBox({
+        prompt: "Memory content",
+      });
+      if (!content?.trim() || selected !== project) return;
+      await send({
+        action: "create_memory",
+        projectId: project.id,
+        title,
+        content,
+        requestId: randomUUID(),
+      });
+    }),
+    sidebarCommand("deleteSidebarMemory", async (send, item) => {
+      const target = item && targets.get(item);
+      if (!target || !("project" in target) || !target.memoryId) return;
+      if (
+        !(await confirm(
+          "Permanently delete this project memory?",
+          "Delete Memory",
+        ))
+      )
+        return;
+      await send({
+        action: "delete_memory",
+        projectId: target.project.id,
+        memoryId: target.memoryId,
+        requestId: randomUUID(),
+      });
+    }),
+    sidebarCommand("deleteSidebarJob", async (send, item) => {
+      const target = item && targets.get(item);
+      if (!target || !("jobId" in target)) return;
+      if (
+        !(await confirm(
+          "Delete this finished job and its saved output?",
+          "Delete Job",
+        ))
+      )
+        return;
+      await send({
+        action: "delete_job",
+        source: target.source,
+        jobId: target.jobId,
+      });
+    }),
+  ];
+
   const commands = [
+    ...actionCommands,
     vscode.commands.registerCommand(
       "hooshixHub.refreshProjectSidebar",
       refresh,
@@ -205,6 +395,7 @@ export function createConnectionView(
           ...runnerRows(),
           projectsPanel,
           memoriesPanel,
+          ...(actions ? jobPanels : []),
         ];
       }
       const data = branches.get(item);
@@ -215,6 +406,71 @@ export function createConnectionView(
         return [treeItem("Connect HooshiX to view projects.", "info")];
       if (getState() !== "connected")
         return [treeItem("Waiting for HooshiX to connect…", "info")];
+      if (data.kind === "jobs") {
+        if (!actions) return [];
+        try {
+          const page = await actions(
+            session,
+            {
+              action: "list_jobs",
+              source: data.source,
+              ...(data.cursor ? { beforeJobId: data.cursor } : {}),
+            },
+            connection.signal,
+          );
+          if (!current(session, scope)) return [];
+          if (!Array.isArray(page.jobs))
+            return [treeItem("No jobs found.", "info")];
+          const rows = page.jobs.flatMap((job: unknown) => {
+            if (
+              !job ||
+              typeof job !== "object" ||
+              !("jobId" in job) ||
+              typeof job.jobId !== "string" ||
+              !("operation" in job) ||
+              typeof job.operation !== "string" ||
+              !("status" in job) ||
+              typeof job.status !== "string"
+            )
+              return [];
+            const row = treeItem(job.operation, "tasklist");
+            row.id = "hooshix:job:" + data.source + ":" + job.jobId;
+            row.description = job.status + " · " + job.jobId;
+            if (
+              ["complete", "failed", "cancelled", "interrupted"].includes(
+                job.status,
+              )
+            )
+              row.contextValue = "hooshixFinishedJob";
+            targets.set(row, { jobId: job.jobId, scope, source: data.source });
+            return [row];
+          });
+          if (typeof page.nextBeforeJobId === "string")
+            rows.push(
+              branch(
+                "More jobs",
+                "ellipsis",
+                "hooshix:jobs:" + data.source + ":" + page.nextBeforeJobId,
+                {
+                  kind: "jobs",
+                  source: data.source,
+                  cursor: page.nextBeforeJobId,
+                },
+              ),
+            );
+          return rows.length ? rows : [treeItem("No jobs found.", "info")];
+        } catch {
+          return current(session, scope)
+            ? [
+                treeItem(
+                  "Could not load jobs. Retry",
+                  "warning",
+                  "hooshixHub.refreshProjectSidebar",
+                ),
+              ]
+            : [];
+        }
+      }
       if (data.kind === "projects") {
         try {
           const page = await client.listFolderProjects(
@@ -233,6 +489,10 @@ export function createConnectionView(
               title: project.name,
               arguments: [project.id, scope],
             };
+            if (actions) {
+              row.contextValue = "hooshixProject";
+              targets.set(row, { project, scope });
+            }
             projects.set(project.id, project);
             return row;
           });
@@ -284,6 +544,10 @@ export function createConnectionView(
         if (!valid()) return [];
         const rows = page.memories.map((note) => {
           const row = treeItem(note.title, "note");
+          if (actions) {
+            row.contextValue = "hooshixMemory";
+            targets.set(row, { project, memoryId: note.id, scope });
+          }
           row.id = "hooshix:memory:" + project.id + ":" + note.id;
           row.command = {
             command: "hooshixHub.openSidebarMemory",

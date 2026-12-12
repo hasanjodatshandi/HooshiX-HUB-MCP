@@ -54,7 +54,20 @@ export async function openSqliteRunnerLedger(
     entities: runnerEntities,
   });
   try {
-    await orm.em.fork().transactional(createMissingTables);
+    await orm.em.fork().transactional(async (em) => {
+      await createMissingTables(em);
+      const db = em.getKysely<LedgerDatabase>();
+      await db
+        .updateTable("runner_jobs")
+        .set({ status: "interrupted", output: "Legacy workload retired" })
+        .where("status", "in", ["queued", "running"])
+        .where(
+          "id",
+          "not in",
+          db.selectFrom("runner_project_jobs").select("id"),
+        )
+        .execute();
+    });
     return {
       ...repository(orm.em.fork({ disableContextResolution: true })),
       write: (action) =>
@@ -196,10 +209,11 @@ function repository(em: EntityManager): RunnerRepository {
       }));
     },
     async listPending({ account, device }, withProfile) {
+      if (!withProfile) return [];
       const db = manager().getKysely<LedgerDatabase>();
       const query = db
         .selectFrom("runner_jobs as job")
-        .leftJoin("runner_project_jobs as project", "project.id", "job.id")
+        .innerJoin("runner_project_jobs as project", "project.id", "job.id")
         .select(["job.id", "job.status", "project.project", "project.grant_id"])
         .where("job.device", "=", device)
         .where("job.account", "=", account)
@@ -209,16 +223,27 @@ function repository(em: EntityManager): RunnerRepository {
         ] satisfies RunnerStatus[])
         .orderBy("job.rowid")
         .limit(8);
-      const rows = await (
-        withProfile ? query : query.where("project.id", "is", null)
-      ).execute();
+      const rows = await query.execute();
       return rows.map(({ id, status, project, grant_id }) => ({
         id,
         status,
-        ...(project && grant_id
-          ? { input: { projectId: project, folderGrantId: grant_id } }
-          : {}),
+        input: { projectId: project, folderGrantId: grant_id },
       }));
+    },
+    async removeFinished(account, id) {
+      const em = manager();
+      if (
+        (await em.nativeDelete(RunnerJobEntity, {
+          account,
+          id,
+          status: { $in: ["complete", "failed", "interrupted", "cancelled"] },
+        })) !== 1
+      )
+        return false;
+      await em.nativeDelete(RunnerReportEntity, { id });
+      await em.nativeDelete(RunnerProjectEntity, { id });
+      await em.nativeDelete(RunnerCancellationEntity, { id });
+      return true;
     },
     async cancelQueued(account, id) {
       await manager().nativeUpdate(

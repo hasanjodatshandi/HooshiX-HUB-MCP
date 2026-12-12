@@ -106,9 +106,10 @@ function launch() {
     );
     view = replaceExactly(
       view,
-      "                    memoriesPanel,\n                ];",
+      "                    memoriesPanel,\n                    ...(actions ? jobPanels : []),\n                ];",
       [
         "                    memoriesPanel,",
+        "                    ...(actions ? jobPanels : []),",
         "                ];",
         '                require("node:fs").writeFileSync(' +
           JSON.stringify(join(root, "sidebar.json")) +

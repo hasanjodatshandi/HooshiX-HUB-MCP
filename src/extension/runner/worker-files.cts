@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import {
   cp,
   lstat,
@@ -18,6 +19,10 @@ const previewModules = [
   "background-runner-preview-store.cjs",
 ];
 const syncModules = [
+  "runner/terminal-protocol.cjs",
+  "runner/device-worker.cjs",
+  "terminal.cjs",
+  "runner-file-executor.cjs",
   "runner/protocol.cjs",
   "runner/sqlite-store.cjs",
   "runner/sync.cjs",
@@ -49,6 +54,13 @@ export function runnerWorkerFiles(
     ...(mode === "linux" ? linuxProfileModules : []),
     ...(mode === "win32" ? windowsProfileModules : []),
   ];
+  const nativeName =
+    mode === "win32" || (mode === "sync" && process.platform === "win32")
+      ? "hooshix-native-file-writer.exe"
+      : "hooshix-native-file-writer";
+  const native = join("native", nativeName);
+  if (mode !== "preview" && existsSync(join(source, native)))
+    dependencies.push(native);
   return [
     ...dependencies.map((name): [string, string] => [
       join(source, name),
@@ -59,18 +71,20 @@ export function runnerWorkerFiles(
 }
 
 export async function prepareRunnerModuleDirectory(storage: string) {
-  const directory = join(storage, "runner");
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const checked = await lstat(directory);
-  const real = await realpath(directory);
-  if (
-    !checked.isDirectory() ||
-    checked.isSymbolicLink() ||
-    relative(directory, real) !== "" ||
-    (process.platform !== "win32" &&
-      (checked.uid !== process.getuid?.() || (checked.mode & 0o077) !== 0))
-  ) {
-    throw new Error("unsafe_runner_module_directory");
+  for (const name of ["runner", "native"]) {
+    const directory = join(storage, name);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const checked = await lstat(directory);
+    const real = await realpath(directory);
+    if (
+      !checked.isDirectory() ||
+      checked.isSymbolicLink() ||
+      relative(directory, real) !== "" ||
+      (process.platform !== "win32" &&
+        (checked.uid !== process.getuid?.() || (checked.mode & 0o077) !== 0))
+    ) {
+      throw new Error("unsafe_runner_module_directory");
+    }
   }
 }
 

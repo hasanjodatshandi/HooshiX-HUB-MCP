@@ -26,17 +26,38 @@ test("Runner history stays bounded, durable and account-scoped; legacy latest re
       100,
       "legacy report",
     );
+  old
+    .prepare("INSERT INTO runner_jobs VALUES (?,?,?,?,?,?,?,?)")
+    .run(
+      "legacy-pending",
+      "first",
+      "owner",
+      "old-pending",
+      "queued",
+      0,
+      null,
+      null,
+    );
   old.close();
-  const ledger = await openRunnerLedger(dbPath);
+  const ledger = await openRunnerLedger(dbPath, undefined, () => true);
   const legacy = await ledger.logs("owner", "legacy", 16);
   assert.equal(legacy?.latest.output, "legacy report");
   assert.deepEqual(legacy?.reports, []);
+  assert.equal(
+    (await ledger.result("owner", "legacy-pending"))?.status,
+    "interrupted",
+  );
   const token = (await ledger.issue("owner", "first"))!;
+  assert.deepEqual(await ledger.poll(token, true), []);
   const job = (await ledger.submit(
     "owner",
     "first",
     "bounded",
-    "validate_sample_data",
+    "node_build_test_v1",
+    {
+      projectId: "321fbdcd-be51-4417-a293-9d8e6e5bb6da",
+      folderGrantId: "5ade2969-f972-473d-a1fa-1fbd79c7a61e",
+    },
   ))!;
   assert.ok(job && token);
   for (let seq = 1; seq <= 80; seq++) {
@@ -70,7 +91,7 @@ test("Runner history stays bounded, durable and account-scoped; legacy latest re
   assert.equal(await ledger.logs("owner", job.id, 33), undefined);
   await ledger.close();
 
-  const reopened = await openRunnerLedger(dbPath);
+  const reopened = await openRunnerLedger(dbPath, undefined, () => true);
   try {
     assert.deepEqual(await reopened.logs("owner", job.id, 32), last);
     assert.equal((await reopened.list("owner", 1))?.jobs[0]?.jobId, job.id);

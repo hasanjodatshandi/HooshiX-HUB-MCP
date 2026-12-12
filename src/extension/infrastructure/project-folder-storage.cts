@@ -1,3 +1,8 @@
+import {
+  forgetRunnerWorkFolder,
+  saveRunnerWorkFolder,
+} from "../runner/work-folder-grant.cjs";
+import { publishRunnerGrants } from "../runner/project-grants.cjs";
 import { createHash } from "node:crypto";
 import type vscode = require("vscode");
 import type { createLocalProjectFolders } from "../project-folders.cjs";
@@ -9,13 +14,14 @@ export function createProjectFolderStorage(
   secrets: vscode.SecretStorage,
   secretKey: string,
   projectFolders: ReturnType<typeof createLocalProjectFolders>,
+  runnerStorage?: string,
 ) {
   let folderSecretWrites: Promise<void> = Promise.resolve();
   let restoreEpoch = 0;
   const savedProjectFoldersKey = (token: string) =>
     secretKey + ":project-folders:" + projectNamespace(token);
 
-  function queueFolderSecretWrite(action: () => Thenable<void>) {
+  function queueFolderSecretWrite(action: () => PromiseLike<void>) {
     const operation = folderSecretWrites.then(action);
     folderSecretWrites = operation.catch(() => undefined);
     return operation;
@@ -23,16 +29,24 @@ export function createProjectFolderStorage(
 
   function persistProjectFolders(token: string) {
     const snapshot = projectFolders.snapshot(projectNamespace(token));
-    return queueFolderSecretWrite(() =>
-      secrets.store(savedProjectFoldersKey(token), snapshot),
-    );
+    return queueFolderSecretWrite(async () => {
+      await secrets.store(savedProjectFoldersKey(token), snapshot);
+      if (runnerStorage) await publishRunnerGrants(runnerStorage, snapshot);
+    });
   }
 
   function forgetProjectFolders(token: string) {
     invalidate();
-    return queueFolderSecretWrite(() =>
-      secrets.delete(savedProjectFoldersKey(token)),
-    );
+    return queueFolderSecretWrite(async () => {
+      await secrets.delete(savedProjectFoldersKey(token));
+      if (runnerStorage) {
+        await forgetRunnerWorkFolder(runnerStorage);
+        await publishRunnerGrants(
+          runnerStorage,
+          projectFolders.snapshot(projectNamespace(token)),
+        );
+      }
+    });
   }
 
   function invalidate() {
@@ -44,6 +58,17 @@ export function createProjectFolderStorage(
     epoch: () => restoreEpoch,
     invalidate,
     persist: persistProjectFolders,
+    setRunnerWorkFolder(token: string, root: string) {
+      return queueFolderSecretWrite(async () => {
+        if (runnerStorage)
+          await saveRunnerWorkFolder(runnerStorage, token, root);
+      });
+    },
+    clearRunnerWorkFolder() {
+      return queueFolderSecretWrite(async () => {
+        if (runnerStorage) await forgetRunnerWorkFolder(runnerStorage);
+      });
+    },
     forget: forgetProjectFolders,
     async load(token: string) {
       return Promise.resolve(secrets.get(savedProjectFoldersKey(token))).catch(

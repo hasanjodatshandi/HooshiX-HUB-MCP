@@ -100,3 +100,103 @@ git diff
 git add -A
 git commit -m "Describe your change"
 git push <https://github.com/hasanjodatshandi/HooshiX-Hub.git> HEAD
+
+
+
+
+env -u FORCE_COLOR NO_COLOR=1 bash "$HOME/hooshix-releases/build-hub-release.sh"
+
+sha256sum -c hooshix-hub-9b76848.tar.gz.sha256 &&
+sudo bash ./activate-hub-vps.sh ./hooshix-hub-9b76848.tar.gz \
+  "$(awk 'NR == 1 {print $1}' hooshix-hub-9b76848.tar.gz.sha256)"
+
+
+
+
+read -r -p 'آدرس ورود SSH به VPS: ' VPS_SSH
+
+ssh "$VPS_SSH" 'mkdir -p "$HOME/hooshix-update"' &&
+scp \
+  /home/coder/hooshix-releases/hooshix-hub-9b76848.tar.gz \
+  /home/coder/hooshix-releases/hooshix-hub-9b76848.tar.gz.sha256 \
+  /data/projects/experiments/HooshiX-HUB-MCP/out/release/activate-hub-vps.sh \
+  "$VPS_SSH:hooshix-update/" &&
+ssh "$VPS_SSH"
+
+
+
+
+cd "$HOME/hooshix-update" &&
+sha256sum -c hooshix-hub-9b76848.tar.gz.sha256 &&
+sudo systemctl is-active hooshix-hub.service &&
+sudo python3 -c 'import tarfile; assert hasattr(tarfile, "data_filter")' &&
+sudo bash -c '
+  set -e
+  pid=$(systemctl show hooshix-hub.service -p MainPID --value)
+  "/proc/$pid/exe" -e "if (Number(process.versions.node.split(\".\")[0]) < 24) process.exit(1); require(\"node:sqlite\"); console.log(process.version)"
+'
+
+
+
+
+
+
+sudo python3 - <<'PY'
+import os
+import sqlite3
+import subprocess
+import tempfile
+from pathlib import Path
+
+pid = subprocess.check_output(
+    ["systemctl", "show", "hooshix-hub.service", "-p", "MainPID", "--value"],
+    text=True,
+).strip()
+if not pid.isdigit() or pid == "0":
+    raise SystemExit("Hub service is not running")
+
+proc = Path("/proc") / pid
+env = dict(
+    os.fsdecode(entry).split("=", 1)
+    for entry in (proc / "environ").read_bytes().split(b"\0")
+    if b"=" in entry
+)
+state = env.get("HOOSHIX_PILOT_DEVICE_STATE")
+if not state:
+    raise SystemExit("Could not locate the hub state directory")
+
+cwd = (proc / "cwd").resolve()
+state_dir = (cwd / state).parent
+paths = [
+    state_dir / "projects.sqlite",
+    cwd / env["HOOSHIX_DEVICE_JOB_DB"] if env.get("HOOSHIX_DEVICE_JOB_DB")
+    else state_dir / "jobs.sqlite",
+    state_dir / "runner.sqlite",
+]
+if not paths[0].is_file():
+    raise SystemExit(f"Projects database not found: {paths[0]}")
+
+backup_dir = Path(tempfile.mkdtemp(prefix="hooshix-before-9b76848-", dir="/root"))
+for index, source in enumerate(dict.fromkeys(paths), start=1):
+    if not source.is_file():
+        continue
+    target = backup_dir / f"{index}-{source.name}"
+    with sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True) as src:
+        with sqlite3.connect(target) as dst:
+            src.backup(dst)
+            if dst.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise SystemExit(f"Backup integrity check failed: {target}")
+    print(f"BACKUP OK: {source} -> {target}")
+
+print(f"BACKUP READY: {backup_dir}")
+PY
+
+
+
+
+
+
+cd "$HOME/hooshix-update" &&
+sha256sum -c hooshix-hub-9b76848.tar.gz.sha256 &&
+sudo bash ./activate-hub-vps.sh ./hooshix-hub-9b76848.tar.gz \
+  "$(awk 'NR == 1 {print $1}' hooshix-hub-9b76848.tar.gz.sha256)"

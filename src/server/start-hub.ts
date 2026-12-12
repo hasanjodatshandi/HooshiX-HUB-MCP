@@ -100,6 +100,7 @@ const hub = createHub(
     isAccountActive,
     ...(process.env.HOOSHIX_ENABLE_PROJECT_WORKSPACES === "1"
       ? {
+          sidebarProjects: projectStore,
           bindProjectFolder: projectStore.workspaces.bind,
           confirmProjectFolder: projectStore.workspaces.confirmsBinding,
           listDeviceProjects: (owner, cursor) =>

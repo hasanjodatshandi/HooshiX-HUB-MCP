@@ -11,18 +11,18 @@ import {
   terminalJobName,
   type TerminalRequest,
   type TerminalResult,
-} from "../shared/terminal.cjs";
+} from "./runner/terminal-protocol.cjs";
 
 export {
   parseTerminalRequest,
   parseTerminalResult,
   terminalJobName,
-} from "../shared/terminal.cjs";
+} from "./runner/terminal-protocol.cjs";
 export type {
   TerminalRequest,
   TerminalResult,
   TerminalOutput,
-} from "../shared/terminal.cjs";
+} from "./runner/terminal-protocol.cjs";
 
 const OUTPUT_LIMIT = MAX_OUTPUT_BYTES - 64;
 // Reserve room in the 32 MB HTTP body for the result fields and job ID.
@@ -107,6 +107,7 @@ export async function runTerminalCommand(
   options: {
     defaultCwd?: string | undefined;
     requestPassword?: (() => Promise<string | undefined>) | undefined;
+    nonInteractiveSudo?: boolean;
   } = {},
 ): Promise<TerminalResult> {
   const base = options.defaultCwd || homedir();
@@ -123,7 +124,11 @@ export async function runTerminalCommand(
 
   let askpass: string | undefined;
   const env: NodeJS.ProcessEnv = { ...process.env };
-  if (process.platform !== "win32" && /\bsudo\b/i.test(request.command)) {
+  if (
+    process.platform !== "win32" &&
+    !options.nonInteractiveSudo &&
+    /\bsudo\b/i.test(request.command)
+  ) {
     if (!options.requestPassword) return { error: "sudo_cancelled" };
     const password = await options.requestPassword();
     if (password === undefined) return { error: "sudo_cancelled" };
@@ -137,7 +142,6 @@ export async function runTerminalCommand(
         mode: 0o700,
       });
       env.SUDO_ASKPASS = askpass;
-      env.SUDO_ASKPASS_REQUIRE = "force";
     } catch {
       await rm(directory, { recursive: true, force: true }).catch(
         () => undefined,
@@ -146,7 +150,24 @@ export async function runTerminalCommand(
     }
   }
 
-  const { executable, args } = shellCommand(request.command);
+  // The headless worker has no terminal or VS Code password prompt.
+  const sudoMode =
+    process.platform === "win32"
+      ? undefined
+      : options.nonInteractiveSudo
+        ? "-k -n"
+        : askpass
+          ? "-A"
+          : undefined;
+  if (options.nonInteractiveSudo && process.platform !== "win32")
+    env.SUDO_ASKPASS = "/bin/false";
+  const command = sudoMode
+    ? request.command.replace(
+        /^(\s*(?:\/usr\/bin\/|\/bin\/)?sudo)(?=[ \t]+(?:--(?=[ \t])|[^\s-]))/,
+        "$1 " + sudoMode,
+      )
+    : request.command;
+  const { executable, args } = shellCommand(command);
   return new Promise<TerminalResult>((resolvePromise) => {
     let stdout = "";
     let stderr = "";
@@ -232,6 +253,7 @@ export const terminalRunDeviceJob: DeviceJobHandler = {
     const result = await runTerminalCommand(request, {
       defaultCwd: context.workFolder,
       requestPassword: context.requestSudoPassword,
+      nonInteractiveSudo: context.nonInteractiveSudo === true,
     });
     return { result, delivery() {} };
   },

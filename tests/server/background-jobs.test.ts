@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {
+  parseTerminalResult,
+  terminalJobName,
+} from "../../out/shared/terminal.cjs";
 import { createDeviceJobs } from "../../out/server/device-jobs.js";
 
 test("the internal background queue preserves owner, status, result, and expiry", async () => {
@@ -99,5 +103,39 @@ test("one device can receive 100 jobs before any completion and return results o
     );
   } finally {
     await queue.close();
+  }
+});
+
+test("the in-memory queue marks unsuccessful shell results as failed and keeps their output", async (t) => {
+  const queue = createDeviceJobs();
+  t.after(() => queue.close());
+  for (const [exitCode, timedOut] of [
+    [7, false],
+    [null, true],
+    [0, false],
+  ] as const) {
+    const job = await queue.submit("owner", "device", {
+      name: terminalJobName,
+      input: { command: "fixture" },
+      parseResult: parseTerminalResult,
+    });
+    assert.ok(job);
+    assert.equal(
+      (await queue.next("device", new AbortController().signal))?.id,
+      job.jobId,
+    );
+    const result = {
+      stdout: "",
+      stderr: "fixture",
+      exitCode,
+      timedOut,
+      truncated: false,
+    };
+    assert.equal(await queue.complete("device", job.jobId, result), true);
+    assert.deepEqual(await queue.result("owner", job.jobId), {
+      operation: terminalJobName,
+      status: exitCode === 0 && !timedOut ? "complete" : "failed",
+      result,
+    });
   }
 });
