@@ -57,6 +57,57 @@ test("path jobs use a capability lane distinct from legacy and patch clients", a
   }
 });
 
+test("a Runner blocked by an active editor does not mark its path lane ready", async () => {
+  const jobs = createDeviceJobs();
+  const controller = new AbortController();
+  const runner = { executor: "runner", files: true, workFolder: true, canClaim: () => false };
+  try {
+    assert.equal(await jobs.next("device", controller.signal, "path", runner), undefined);
+    assert.equal(jobs.pathReady("device"), false);
+    await jobs.next("device", controller.signal, "path", { ...runner, canClaim: () => true });
+    assert.equal(jobs.pathReady("device"), true);
+  } finally {
+    controller.abort();
+    await jobs.close();
+  }
+});
+
+const nativePathHelper = "out/extension/native/hooshix-native-file-writer" +
+  (process.platform === "win32" ? ".exe" : "");
+
+test("native path helper creates folders and moves without replacing files", {
+  timeout: 8000,
+  skip: !["linux", "win32"].includes(process.platform) || !existsSync(nativePathHelper),
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "hooshix-native-path-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = async (operation: string, path: string, dest = "") => {
+    const child = spawn(nativePathHelper, [
+      "path-op", operation, root, path, dest,
+      ".hooshix-path-" + randomBytes(16).toString("hex"),
+      String(Date.now() + 3000),
+    ], { stdio: ["pipe", "pipe", "ignore"] });
+    const closed = once(child, "close");
+    t.after(() => child.kill());
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const first = (await lines.next()).value;
+    child.stdin.end(first === "READY" ? "COMMIT\n" : undefined);
+    const status = first === "READY" ? (await lines.next()).value : first;
+    assert.equal((await closed)[0], 0);
+    return status;
+  };
+  assert.equal(await run("mkdir", "child"), "APPLIED");
+  await writeFile(join(root, "first.txt"), "source");
+  await writeFile(join(root, "kept.txt"), "existing");
+  assert.equal(await run("rename_file", "first.txt", "kept.txt"), "EXISTS");
+  assert.equal(await readFile(join(root, "kept.txt"), "utf8"), "existing");
+  assert.equal(await run("rename_file", "first.txt", "renamed.txt"), "APPLIED");
+  assert.equal(await run("move_file", "renamed.txt", "child/moved.txt"), "APPLIED");
+  assert.equal(await run("move_directory", "child", "moved-child"), "APPLIED");
+  assert.equal(await readFile(join(root, "moved-child", "moved.txt"), "utf8"), "source");
+  assert.equal(await run("rmdir_tree", "moved-child"), "APPLIED");
+});
+
 test(
   "phase four runs through local MCP, authenticated hub and extension handler",
   {

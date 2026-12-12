@@ -24,12 +24,84 @@ fn recheck(root: &Path, parents: &[&str], previous: &Dir) -> io::Result<()> {
     Ok(())
 }
 #[cfg(target_os = "linux")]
-fn move_new(from: &Dir, name: &str, to: &Dir, dest: &str) -> io::Result<()> {
+fn move_new(
+    from: &Dir,
+    name: &str,
+    to: &Dir,
+    dest: &str,
+    _: &cap_std::fs::Metadata,
+) -> io::Result<()> {
     rustix::fs::renameat_with(from, name, to, dest, rustix::fs::RenameFlags::NOREPLACE)
         .map_err(io::Error::from)
 }
-#[cfg(not(target_os = "linux"))]
-fn move_new(_: &Dir, _: &str, _: &Dir, _: &str) -> io::Result<()> {
+
+#[cfg(windows)]
+fn move_new(
+    from: &Dir,
+    name: &str,
+    to: &Dir,
+    dest: &str,
+    expected: &cap_std::fs::Metadata,
+) -> io::Result<()> {
+    use cap_std::fs::OpenOptionsExt;
+    use std::mem::{offset_of, size_of};
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileRenameInfo, SetFileInformationByHandle, DELETE, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_READ_ATTRIBUTES, FILE_RENAME_INFO,
+    };
+
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .follow(FollowSymlinks::No);
+    let source = from.open_with(name, &options)?;
+    let actual = source.metadata()?;
+    if actual.ino() != expected.ino()
+        || actual.dev() != expected.dev()
+        || actual.is_dir() != expected.is_dir()
+        || actual.is_file() != expected.is_file()
+        || (actual.is_file() && actual.nlink() != 1)
+    {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
+
+    // Rename the open source relative to the already verified destination
+    // directory handle. Keep ReplaceIfExists false in the zeroed buffer.
+    let target: Vec<u16> = dest.encode_utf16().collect();
+    let name_bytes = target.len() * size_of::<u16>();
+    let size =
+        (offset_of!(FILE_RENAME_INFO, FileName) + name_bytes).max(size_of::<FILE_RENAME_INFO>());
+    let mut storage = vec![0_usize; size.div_ceil(size_of::<usize>())];
+    let info = storage.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: the aligned buffer covers the header and the trailing UTF-16
+    // name, and both handles remain open for the duration of the syscall.
+    let ok = unsafe {
+        (*info).RootDirectory = to.as_raw_handle();
+        (*info).FileNameLength = name_bytes as u32;
+        std::ptr::copy_nonoverlapping(
+            target.as_ptr(),
+            std::ptr::addr_of_mut!((*info).FileName).cast::<u16>(),
+            target.len(),
+        );
+        SetFileInformationByHandle(
+            source.as_raw_handle(),
+            FileRenameInfo,
+            info.cast(),
+            size as u32,
+        )
+    };
+    if ok == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn move_new(_: &Dir, _: &str, _: &Dir, _: &str, _: &cap_std::fs::Metadata) -> io::Result<()> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 // Never descend into links or cross mounted filesystems while deleting.
@@ -125,7 +197,7 @@ pub fn run(
     {
         return Err(bad_input());
     }
-    if moving && !cfg!(target_os = "linux") {
+    if moving && !cfg!(any(target_os = "linux", windows)) {
         return Err(io::ErrorKind::Unsupported.into());
     }
     let parts = parse_path(path)?;
@@ -224,7 +296,13 @@ pub fn run(
             }
             from.remove_dir(name)
         }
-        "move_file" | "rename_file" | "move_directory" => move_new(from, name, to.unwrap(), target),
+        "move_file" | "rename_file" | "move_directory" => move_new(
+            from,
+            name,
+            to.unwrap(),
+            target,
+            before.as_ref().ok_or_else(bad_input)?,
+        ),
         "copy_file" => {
             let to = to.unwrap();
             let mut opts = OpenOptions::new();

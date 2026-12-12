@@ -11,6 +11,36 @@ import {
 } from "../device-job-handlers.cjs";
 import { setTimeout as sleep } from "node:timers/promises";
 
+// Retry only the result upload, never the command or file operation.
+export async function uploadDeviceJobResult(
+  upload: () => Promise<unknown>,
+  signal: AbortSignal,
+  isCurrent: () => boolean,
+): Promise<"sent" | "not_sent" | "unconfirmed"> {
+  if (!isCurrent() || signal.aborted) return "not_sent";
+  try {
+    await upload();
+    return "sent";
+  } catch (error) {
+    if (
+      signal.aborted ||
+      !isCurrent() ||
+      (error instanceof DeviceRequestError &&
+        error.status !== 408 &&
+        error.status < 500)
+    )
+      return "unconfirmed";
+    try {
+      await sleep(250, undefined, { signal });
+      if (!isCurrent()) return "unconfirmed";
+      await upload();
+      return "sent";
+    } catch {
+      return "unconfirmed";
+    }
+  }
+}
+
 export function createDeviceJobPolling(
   device: Pick<
     ReturnType<typeof createDeviceClient>,
@@ -42,16 +72,13 @@ export function createDeviceJobPolling(
       const task = (async () => {
         const execution = await executeDeviceJob(job, context);
         if (!execution) return;
-        if (!isCurrent()) {
-          execution.delivery("not_sent");
-          return;
-        }
-        try {
-          await device.finishDeviceJob(token, job.id, execution.result, signal);
-          execution.delivery("sent");
-        } catch {
-          execution.delivery("unconfirmed");
-        }
+        execution.delivery(
+          await uploadDeviceJobResult(
+            () => device.finishDeviceJob(token, job.id, execution.result, signal),
+            signal,
+            isCurrent,
+          ),
+        );
       })().catch(() => undefined);
       activeDeviceJobs.add(task);
       void task.then(() => activeDeviceJobs.delete(task));
@@ -86,7 +113,9 @@ export function createDeviceJobPolling(
         }
       })();
     pollSpecial("patch", "project_apply_patch");
-    if (process.platform === "linux") pollSpecial("path", projectPathJobName);
+    if (process.platform === "linux" || process.platform === "win32") {
+      pollSpecial("path", projectPathJobName);
+    }
     void (async () => {
       try {
         while (isCurrent()) {

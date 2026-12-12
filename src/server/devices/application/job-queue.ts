@@ -361,7 +361,7 @@ export function createDeviceJobs(
       const laneKeyValue = laneKey(key, lane);
       if (
         lane &&
-        (!runner || runner.files) &&
+        (!runner || (runner.files && runner.canClaim())) &&
         !stopped &&
         !signal.aborted &&
         (laneSeen.has(laneKeyValue) || laneSeen.size < capacity)
