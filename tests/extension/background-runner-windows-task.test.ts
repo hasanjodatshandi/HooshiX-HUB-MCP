@@ -57,6 +57,31 @@ test("reject malformed identities, relative paths, other executables and argumen
     assert.throws(bad);
 });
 
+test("the exported task can put the restart count before the interval", async () => {
+  const { windowsRunnerHasRestartPolicy } = (
+    await import("../../out/extension/background-runner-windows.cjs")
+  ).default;
+  const definition = windows.windowsRunnerTask(
+    "S-1-5-21-1846-1931-1630-1000",
+    "C:\\Node\\node.exe",
+    "C:\\Users\\Hasan\\HooshiX",
+  ).definition;
+  const exported = definition.replace(
+    "<Interval>PT1M</Interval><Count>3</Count>",
+    "<Count>3</Count>\r\n      <Interval>PT1M</Interval>",
+  );
+  assert.equal(windowsRunnerHasRestartPolicy(definition), true);
+  assert.equal(windowsRunnerHasRestartPolicy(exported), true);
+  assert.equal(
+    windowsRunnerHasRestartPolicy(exported.replace("<Count>3</Count>", "")),
+    false,
+  );
+  assert.equal(
+    windowsRunnerHasRestartPolicy(exported.replace("PT1M", "PT10M")),
+    false,
+  );
+});
+
 test("Windows task ownership accepts UTF-16LE scheduler XML without relaxing the identity checks", async () => {
   const win = (
     await import("../../out/extension/background-runner-windows.cjs")
