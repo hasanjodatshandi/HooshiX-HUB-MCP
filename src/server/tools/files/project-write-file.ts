@@ -1,3 +1,4 @@
+import { deviceIdSchema } from "../device-id.js";
 import { z } from "zod/v4";
 import {
   parseWriteFileInput,
@@ -20,6 +21,11 @@ export const projectWriteFileTool: McpTool = {
           "Create a new UTF-8 file in the selected project's own folder. The project must be linked in Execute mode; no per-operation local prompt is shown. Never overwrite an existing file or retry a timeout blindly.",
         inputSchema: z.strictObject({
           projectId: z.uuid(),
+          device_id: deviceIdSchema
+            .optional()
+            .describe(
+              "Device ID from device_status. Required when this project is linked on multiple devices.",
+            ),
           path: z
             .string()
             .min(1)
@@ -41,10 +47,10 @@ export const projectWriteFileTool: McpTool = {
           ],
         },
       },
-      async ({ projectId, path, text }) => {
+      async ({ projectId, path, text, device_id }) => {
         const file = parseWriteFileInput({ path, text });
         const result = file
-          ? await write(subject, projectId, file.path, file.text)
+          ? await write(subject, projectId, file.path, file.text, device_id)
           : { error: "invalid_input" };
         return "error" in result
           ? {

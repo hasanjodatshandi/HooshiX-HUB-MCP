@@ -31,13 +31,14 @@ type Dispatch = <Result extends DeviceJobResult>(
   account: string,
   operation: DeviceOperation<Result>,
   timeoutMs?: number,
+  deviceId?: string,
 ) => Promise<Result | { error: "device_unavailable" }>;
 
 export function createProjectFileOperations({
   projectExecution,
-  registry: { activeDevice, canAccess },
+  registry: { activeDevice, canAccess, listDevices, resolveBindingId },
   jobs,
-  runDeviceOperation,
+  runDeviceOperation: dispatchDevice,
   now,
   enableFileReads,
   enableFileListings,
@@ -46,8 +47,14 @@ export function createProjectFileOperations({
   enableFileWrites,
   skipProjectFileConfirmation,
 }: {
-  projectExecution: Pick<ProjectWorkspaces, "get" | "canExecute"> | undefined;
-  registry: Pick<DeviceRegistry, "activeDevice" | "canAccess">;
+  projectExecution:
+    | (Pick<ProjectWorkspaces, "get" | "canExecute"> &
+        Partial<Pick<ProjectWorkspaces, "list">>)
+    | undefined;
+  registry: Pick<
+    DeviceRegistry,
+    "activeDevice" | "canAccess" | "listDevices" | "resolveBindingId"
+  >;
   jobs: DeviceJobs | undefined;
   runDeviceOperation: Dispatch;
   now: () => number;
@@ -58,19 +65,56 @@ export function createProjectFileOperations({
   enableFileWrites: boolean;
   skipProjectFileConfirmation: boolean;
 }) {
+  const selectBinding = async (
+    account: string,
+    projectId: string,
+    deviceId?: string,
+  ) => {
+    if (!projectExecution)
+      return { error: "project_execution_required" } as const;
+    if (deviceId || !projectExecution.list) {
+      const binding = await projectExecution.get(
+        account,
+        projectId,
+        deviceId
+          ? (resolveBindingId(account, deviceId) ?? deviceId)
+          : undefined,
+      );
+      return binding ?? ({ error: "project_execution_required" } as const);
+    }
+    const bindings = await projectExecution.list(account, projectId);
+    const registered = new Set(
+      listDevices(account).map(({ device_id }) => device_id),
+    );
+    const eligible = bindings.filter(({ deviceBindingId }) =>
+      registered.has(deviceBindingId),
+    );
+    if (eligible.length > 1)
+      return { error: "device_selection_required" } as const;
+    if (eligible[0]) return eligible[0];
+    if (bindings.length === 1) return bindings[0]!;
+    return {
+      error: bindings.length
+        ? "device_unavailable"
+        : "project_execution_required",
+    } as const;
+  };
+  const dispatchTo =
+    (deviceId: string): Dispatch =>
+    (owner, operation, timeout) =>
+      dispatchDevice(owner, operation, timeout, deviceId);
+
   const projectPatchService: Partial<
     ReturnType<typeof createProjectPatchService>
   > =
     projectExecution && enableFileEdits && enableFileReads
       ? createProjectPatchService({
           now,
-          async getGrant(account, projectId) {
-            const binding = await projectExecution.get(account, projectId);
-            const device = activeDevice(account);
-            if (
-              !binding ||
-              !(await projectExecution.canExecute(account, binding))
-            )
+          async getGrant(account, projectId, deviceId) {
+            const binding = await selectBinding(account, projectId, deviceId);
+            if ("error" in binding) return binding;
+            const device = activeDevice(account, binding.deviceBindingId);
+            if (!(await projectExecution.canExecute(account, binding)))
               return { error: "project_execution_required" } as const;
             if (
               !device ||
@@ -83,9 +127,9 @@ export function createProjectFileOperations({
               deviceBindingId: binding.deviceBindingId,
             };
           },
-          dispatch: runDeviceOperation,
-          approvalReady(account) {
-            const device = activeDevice(account);
+          dispatch: dispatchDevice,
+          approvalReady(account, deviceId) {
+            const device = activeDevice(account, deviceId);
             return !!device && jobs?.patchReady(device.keyHash) === true;
           },
         })
@@ -108,6 +152,7 @@ export function createProjectFileOperations({
             account: string,
             projectId: string,
             raw: unknown,
+            deviceId?: string,
           ) {
             // Long-copy receipts are isolated by authenticated account and project.
             const copyOwner = JSON.stringify([
@@ -116,12 +161,12 @@ export function createProjectFileOperations({
               projectId,
             ]);
             if (raw && typeof raw === "object" && "jobId" in raw) {
-              const binding = await projectExecution.get(account, projectId);
+              const binding = await selectBinding(account, projectId, deviceId);
+              if ("error" in binding) return binding;
               if (
                 !enableFileReads ||
                 !enableFileWrites ||
                 !canAccess(account) ||
-                !binding ||
                 !(await projectExecution.canExecute(account, binding))
               )
                 return { error: "project_execution_required" } as const;
@@ -149,13 +194,11 @@ export function createProjectFileOperations({
                       : enableFileDeletes));
             if (!enabled)
               return { error: "project_execution_required" } as const;
-            const binding = await projectExecution.get(account, projectId);
-            if (
-              !binding ||
-              !(await projectExecution.canExecute(account, binding))
-            )
+            const binding = await selectBinding(account, projectId, deviceId);
+            if ("error" in binding) return binding;
+            if (!(await projectExecution.canExecute(account, binding)))
               return { error: "project_execution_required" } as const;
-            const device = activeDevice(account);
+            const device = activeDevice(account, binding.deviceBindingId);
             if (
               !device ||
               projectDeviceId(device.keyHash) !== binding.deviceBindingId ||
@@ -184,7 +227,12 @@ export function createProjectFileOperations({
                 ? { jobId: receipt.jobId, status: receipt.status }
                 : ({ error: "device_unavailable" } as const);
             }
-            const result = await runDeviceOperation(account, operation, 60_000);
+            const result = await dispatchDevice(
+              account,
+              operation,
+              60_000,
+              binding.deviceBindingId,
+            );
             return "error" in result && result.error === "device_unavailable"
               ? ({ error: "path_outcome_unknown" } as const)
               : result;
@@ -201,19 +249,19 @@ export function createProjectFileOperations({
             chunkBytes: number,
             lines?: { startLine: number; endLine: number },
             followImports = false,
+            deviceId?: string,
           ) {
-            const binding = await projectExecution.get(account, projectId);
-            if (
-              !binding ||
-              !(await projectExecution.canExecute(account, binding))
-            )
+            const binding = await selectBinding(account, projectId, deviceId);
+            if ("error" in binding) return binding;
+            if (!(await projectExecution.canExecute(account, binding)))
               return { error: "project_execution_required" } as const;
-            const device = activeDevice(account);
+            const device = activeDevice(account, binding.deviceBindingId);
             if (
               !device ||
               projectDeviceId(device.keyHash) !== binding.deviceBindingId
             )
               return { error: "device_unavailable" } as const;
+            const runDeviceOperation = dispatchTo(binding.deviceBindingId);
             const grant = { projectId, folderGrantId: binding.folderGrantId };
             const result = followImports
               ? await runDeviceOperation(
@@ -247,19 +295,19 @@ export function createProjectFileOperations({
             paths: string[],
             chunkBytes: number,
             readFull = false,
+            deviceId?: string,
           ) {
-            const binding = await projectExecution.get(account, projectId);
-            if (
-              !binding ||
-              !(await projectExecution.canExecute(account, binding))
-            )
+            const binding = await selectBinding(account, projectId, deviceId);
+            if ("error" in binding) return binding;
+            if (!(await projectExecution.canExecute(account, binding)))
               return { error: "project_execution_required" } as const;
-            const device = activeDevice(account);
+            const device = activeDevice(account, binding.deviceBindingId);
             if (
               !device ||
               projectDeviceId(device.keyHash) !== binding.deviceBindingId
             )
               return { error: "device_unavailable" } as const;
+            const runDeviceOperation = dispatchTo(binding.deviceBindingId);
             const result = await runDeviceOperation(
               account,
               readProjectBatchOperation(
@@ -281,21 +329,21 @@ export function createProjectFileOperations({
             account: string,
             projectId: string,
             input: DiscoveryInput,
+            deviceId?: string,
           ) {
             if (input.mode === "search" && !enableFileReads)
               return { error: "project_execution_required" } as const;
-            const binding = await projectExecution.get(account, projectId);
-            if (
-              !binding ||
-              !(await projectExecution.canExecute(account, binding))
-            )
+            const binding = await selectBinding(account, projectId, deviceId);
+            if ("error" in binding) return binding;
+            if (!(await projectExecution.canExecute(account, binding)))
               return { error: "project_execution_required" } as const;
-            const device = activeDevice(account);
+            const device = activeDevice(account, binding.deviceBindingId);
             if (
               !device ||
               projectDeviceId(device.keyHash) !== binding.deviceBindingId
             )
               return { error: "device_unavailable" } as const;
+            const runDeviceOperation = dispatchTo(binding.deviceBindingId);
             const result = await runDeviceOperation(
               account,
               projectDiscoveryOperation(
@@ -312,19 +360,19 @@ export function createProjectFileOperations({
             account: string,
             projectId: string,
             input: ListFilesInput,
+            deviceId?: string,
           ) {
-            const binding = await projectExecution.get(account, projectId);
-            if (
-              !binding ||
-              !(await projectExecution.canExecute(account, binding))
-            )
+            const binding = await selectBinding(account, projectId, deviceId);
+            if ("error" in binding) return binding;
+            if (!(await projectExecution.canExecute(account, binding)))
               return { error: "project_execution_required" } as const;
-            const device = activeDevice(account);
+            const device = activeDevice(account, binding.deviceBindingId);
             if (
               !device ||
               projectDeviceId(device.keyHash) !== binding.deviceBindingId
             )
               return { error: "device_unavailable" } as const;
+            const runDeviceOperation = dispatchTo(binding.deviceBindingId);
             const result = await runDeviceOperation(account, {
               ...listFilesOperation(input),
               name: "project_list_files",
@@ -346,19 +394,19 @@ export function createProjectFileOperations({
             account: string,
             projectId: string,
             path: string,
+            deviceId?: string,
           ) {
-            const binding = await projectExecution.get(account, projectId);
-            if (
-              !binding ||
-              !(await projectExecution.canExecute(account, binding))
-            )
+            const binding = await selectBinding(account, projectId, deviceId);
+            if ("error" in binding) return binding;
+            if (!(await projectExecution.canExecute(account, binding)))
               return { error: "project_execution_required" } as const;
-            const device = activeDevice(account);
+            const device = activeDevice(account, binding.deviceBindingId);
             if (
               !device ||
               projectDeviceId(device.keyHash) !== binding.deviceBindingId
             )
               return { error: "device_unavailable" } as const;
+            const runDeviceOperation = dispatchTo(binding.deviceBindingId);
             const expiresAt = now() + 30_000;
             const operation = deleteFileOperation(path, expiresAt);
             return runDeviceOperation(
@@ -395,19 +443,19 @@ export function createProjectFileOperations({
             account: string,
             projectId: string,
             input: EditFileInput,
+            deviceId?: string,
           ) {
-            const binding = await projectExecution.get(account, projectId);
-            if (
-              !binding ||
-              !(await projectExecution.canExecute(account, binding))
-            )
+            const binding = await selectBinding(account, projectId, deviceId);
+            if ("error" in binding) return binding;
+            if (!(await projectExecution.canExecute(account, binding)))
               return { error: "project_execution_required" } as const;
-            const device = activeDevice(account);
+            const device = activeDevice(account, binding.deviceBindingId);
             if (
               !device ||
               projectDeviceId(device.keyHash) !== binding.deviceBindingId
             )
               return { error: "device_unavailable" } as const;
+            const runDeviceOperation = dispatchTo(binding.deviceBindingId);
             const operation = editFileOperation(input);
             return runDeviceOperation(
               account,
@@ -446,19 +494,19 @@ export function createProjectFileOperations({
             projectId: string,
             path: string,
             text: string,
+            deviceId?: string,
           ) {
-            const binding = await projectExecution.get(account, projectId);
-            if (
-              !binding ||
-              !(await projectExecution.canExecute(account, binding))
-            )
+            const binding = await selectBinding(account, projectId, deviceId);
+            if ("error" in binding) return binding;
+            if (!(await projectExecution.canExecute(account, binding)))
               return { error: "project_execution_required" } as const;
-            const device = activeDevice(account);
+            const device = activeDevice(account, binding.deviceBindingId);
             if (
               !device ||
               projectDeviceId(device.keyHash) !== binding.deviceBindingId
             )
               return { error: "device_unavailable" } as const;
+            const runDeviceOperation = dispatchTo(binding.deviceBindingId);
             const operation = writeFileOperation(path, text);
             return runDeviceOperation(
               account,

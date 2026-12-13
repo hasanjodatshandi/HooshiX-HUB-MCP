@@ -93,12 +93,14 @@ export function createProjectPatchService(options: {
   getGrant(
     account: string,
     projectId: string,
+    deviceId?: string,
   ): Grant | ErrorResult | Promise<Grant | ErrorResult>;
-  approvalReady?(account: string): boolean;
+  approvalReady?(account: string, deviceId: string): boolean;
   dispatch<R extends DeviceJobResult>(
     account: string,
     op: DeviceOperation<R>,
     timeout?: number,
+    deviceId?: string,
   ): Promise<R | { error: "device_unavailable" }>;
 }) {
   const previews = new Map<string, RecordState>();
@@ -111,6 +113,7 @@ export function createProjectPatchService(options: {
       account: string,
       projectId: string,
       raw: unknown,
+      deviceId?: string,
     ) {
       const patches = parseProjectPatches(raw);
       if (!patches || Buffer.byteLength(JSON.stringify(patches)) > 32_768)
@@ -121,16 +124,25 @@ export function createProjectPatchService(options: {
         [...previews.values()].filter((x) => x.account === account).length >= 16
       )
         return { error: "preview_capacity" };
-      const grant = await options.getGrant(account, projectId);
+      const grant = await options.getGrant(account, projectId, deviceId);
       if ("error" in grant) return grant;
-      const response = await options.dispatch(account, {
-        name: "project_preview_patch",
-        input: { projectId, folderGrantId: grant.folderGrantId, patches },
-        journalInput: { projectId, paths: patches.map((x) => x.path) },
-        parseResult: (raw) => parseFiles(raw, patches, true),
-      });
+      const response = await options.dispatch(
+        account,
+        {
+          name: "project_preview_patch",
+          input: { projectId, folderGrantId: grant.folderGrantId, patches },
+          journalInput: { projectId, paths: patches.map((x) => x.path) },
+          parseResult: (raw) => parseFiles(raw, patches, true),
+        },
+        undefined,
+        grant.deviceBindingId,
+      );
       if ("error" in response) return response;
-      const current = await options.getGrant(account, projectId);
+      const current = await options.getGrant(
+        account,
+        projectId,
+        grant.deviceBindingId,
+      );
       if (
         "error" in current ||
         current.deviceBindingId !== grant.deviceBindingId ||
@@ -184,7 +196,11 @@ export function createProjectPatchService(options: {
         return claim.requestId === requestId
           ? claim.result
           : { error: "preview_already_claimed" };
-      const current = await options.getGrant(account, projectId);
+      const current = await options.getGrant(
+        account,
+        projectId,
+        state.grant.deviceBindingId,
+      );
       if ("error" in current) return current;
       if (
         current.deviceBindingId !== state.grant.deviceBindingId ||
@@ -197,7 +213,10 @@ export function createProjectPatchService(options: {
           : { error: "preview_already_claimed" };
       if (previews.get(previewId) !== state || state.expiresAt <= options.now())
         return { error: "preview_unavailable" };
-      if (options.approvalReady && !options.approvalReady(account))
+      if (
+        options.approvalReady &&
+        !options.approvalReady(account, current.deviceBindingId)
+      )
         return { error: "patch_approval_client_not_ready" };
       const expiresAt = Math.min(state.expiresAt, options.now() + 85_000);
       const { patches, digests } = state;
@@ -223,6 +242,7 @@ export function createProjectPatchService(options: {
               parseResult: (raw) => parseFiles(raw, patches, false),
             },
             95_000,
+            current.deviceBindingId,
           );
           if ("error" in response && response.error === "device_unavailable")
             return { error: "patch_outcome_unknown", requestId };

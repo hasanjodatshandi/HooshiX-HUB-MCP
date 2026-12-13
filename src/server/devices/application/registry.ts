@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import {
   digest,
+  projectDeviceId,
+  publicDeviceId,
   type Device,
   type DeviceState,
   type DeviceStore,
@@ -43,19 +45,19 @@ export function createDeviceRegistry(
   const ownerIds = new Set(members.values());
   const canAccess = isAccountActive ?? ((id: string) => ownerIds.has(id));
   const statusTokens = new Map(Object.entries(accounts));
-  const devices = new Map<string, Device>();
+  const devices = new Map<string, Map<string, Device>>();
+  function register(device: Device) {
+    const owned = devices.get(device.account) ?? new Map<string, Device>();
+    owned.set(projectDeviceId(device.keyHash), device);
+    devices.set(device.account, owned);
+    byToken.set(device.keyHash, device);
+  }
   const byToken = new Map<string, Device>();
   // Restore registered devices, but wait for a fresh heartbeat after restart.
-  for (const [account, keyHash] of deviceStore?.entries() ?? []) {
-    if (
-      (!isAccountActive && !ownerIds.has(account)) ||
-      devices.has(account) ||
-      byToken.has(keyHash)
-    )
+  for (const [account, keyHash, name] of deviceStore?.entries() ?? []) {
+    if ((!isAccountActive && !ownerIds.has(account)) || byToken.has(keyHash))
       throw new Error("Invalid saved device");
-    const device = { account, keyHash, lastSeen: undefined };
-    devices.set(account, device);
-    byToken.set(keyHash, device);
+    register({ account, keyHash, name, lastSeen: undefined });
   }
   const counts = { ...initialCounters };
   const runnerLastSeen = new WeakMap<Device, number>();
@@ -67,52 +69,85 @@ export function createDeviceRegistry(
       device.lastSeen ?? -Infinity,
       runnerLastSeen.get(device) ?? -Infinity,
     );
-  function activeDevice(account: string) {
-    const device = devices.get(account);
-    return canAccess(account) && device && fresh(lastSeen(device))
+  const ownedDevices = (account: string) =>
+    canAccess(account) ? [...(devices.get(account)?.values() ?? [])] : [];
+  function resolveBindingId(account: string, selector: string) {
+    const matches = ownedDevices(account)
+      .map((device) => projectDeviceId(device.keyHash))
+      .filter((id) => selector === id || selector === publicDeviceId(id));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+  function activeDevice(account: string, deviceId?: string) {
+    const owned = ownedDevices(account);
+    const bindingId = deviceId
+      ? resolveBindingId(account, deviceId)
+      : undefined;
+    const device = deviceId
+      ? bindingId && devices.get(account)?.get(bindingId)
+      : owned.length === 1
+        ? owned[0]
+        : undefined;
+    return owned.length > 0 && device && fresh(lastSeen(device))
       ? device
       : undefined;
+  }
+  function stateOf(device: Device): DeviceState {
+    return !fresh(lastSeen(device))
+      ? "offline"
+      : now() - lastSeen(device) <= freshStatusMs
+        ? "ready"
+        : "unreachable";
   }
 
   function remove(device: Device) {
     cancelJobs(device.keyHash);
-    devices.delete(device.account);
+    const owned = devices.get(device.account);
+    owned?.delete(projectDeviceId(device.keyHash));
+    if (!owned?.size) devices.delete(device.account);
     byToken.delete(device.keyHash);
   }
 
-  // Store the new key fingerprint, replace any existing device for this account, and return the key to the extension.
-  function enroll(account: string, requestedKey?: string) {
+  function enroll(account: string, requestedKey?: string, name?: string) {
     const token = requestedKey ?? newToken();
     const keyHash = digest(token);
-    const old = devices.get(account);
-    deviceStore?.set(account, keyHash);
+    const owned = ownedDevices(account);
+    const old = !name && owned.find((device) => !device.name);
+    if (!old && owned.length >= 16)
+      return { error: "device_limit_reached" } as const;
+    deviceStore?.set(account, keyHash, name);
     if (old) remove(old);
-    const device = { account, keyHash, lastSeen: undefined };
-    devices.set(account, device);
-    byToken.set(keyHash, device);
+    register({ account, keyHash, name, lastSeen: undefined });
     counts.enrolled++;
     return { deviceToken: token };
   }
 
   return {
     activeDevice,
+    resolveBindingId,
     interactiveActive,
     runnerHeartbeat(device: Device) {
       runnerLastSeen.set(device, now());
     },
     canAccess,
     enroll,
-    getForAccount: (account: string) => devices.get(account),
+    ownsKey(account: string, keyHash: string) {
+      return canAccess(account) && byToken.get(keyHash)?.account === account;
+    },
+    listDevices(account: string) {
+      return ownedDevices(account).map((device) => ({
+        device_id: projectDeviceId(device.keyHash),
+        name: device.name ?? "Device",
+        state: stateOf(device),
+      }));
+    },
     getByKeyHash: (keyHash: string) => byToken.get(keyHash),
     isCurrent(device: Device) {
       return (
-        devices.get(device.account) === device &&
-        byToken.get(device.keyHash) === device &&
-        canAccess(device.account)
+        byToken.get(device.keyHash) === device && canAccess(device.account)
       );
     },
     disconnect(device: Device) {
-      deviceStore?.set(device.account, null);
+      deviceStore?.set(device.account, null, undefined, device.keyHash);
       remove(device);
     },
     heartbeat(device: Device) {
@@ -128,13 +163,13 @@ export function createDeviceRegistry(
       const owner = members.get(bearer);
       if (!owner || !canAccess(owner)) return undefined;
       counts.statusCalls++;
-      const device = devices.get(owner);
-      if (!device || !fresh(lastSeen(device))) {
+      const states = ownedDevices(owner).map(stateOf);
+      if (!states.some((state) => state !== "offline")) {
         counts.offlineReplies++;
         return "offline";
       }
       // A recent authenticated heartbeat is enough to report the device as ready.
-      if (now() - lastSeen(device) <= freshStatusMs) {
+      if (states.includes("ready")) {
         counts.heartbeatReady++;
         return "ready";
       }
@@ -153,7 +188,7 @@ export function createDeviceRegistry(
     },
     diagnostics: () => ({
       ...counts,
-      connected: [...devices.values()].filter((d) => fresh(lastSeen(d))).length,
+      connected: [...byToken.values()].filter((d) => fresh(lastSeen(d))).length,
     }),
   };
 }

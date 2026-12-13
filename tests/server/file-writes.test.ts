@@ -427,6 +427,7 @@ test(
       assert.deepEqual(Object.keys(listed.inputSchema.properties).sort(), [
         "command",
         "cwd",
+        "device_id",
         "timeout_ms",
       ]);
       assert.deepEqual(listed.inputSchema.required, ["command"]);

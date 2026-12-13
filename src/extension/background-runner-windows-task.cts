@@ -70,7 +70,8 @@ export function windowsRunnerTask(
       "<Settings><Enabled>false</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
       "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
       "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
-      "<StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>",
+      "<StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
+      "<RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure></Settings>",
       '<Actions Context="HooshiXOwner"><Exec><Command>' +
         command +
         "</Command><Arguments>" +

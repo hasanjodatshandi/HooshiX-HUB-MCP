@@ -1,3 +1,4 @@
+import { deviceIdSchema } from "../device-id.js";
 import { z } from "zod/v4";
 import { parseEditFileInput } from "../../../shared/edit-file-rules.cjs";
 import { MCP_FILES_READ_SCOPE } from "../../../mcp-access.js";
@@ -32,6 +33,11 @@ export const projectListFilesTool: McpTool = {
           "List direct children of an approved Execute project directory. Use '.' for its root. Continue with nextCursor and the same project and directory.",
         inputSchema: z.strictObject({
           projectId,
+          device_id: deviceIdSchema
+            .optional()
+            .describe(
+              "Device ID from device_status. Required when this project is linked on multiple devices.",
+            ),
           path,
           cursor: z.string().regex(listCursorPattern).optional(),
         }),
@@ -45,10 +51,15 @@ export const projectListFilesTool: McpTool = {
       async (raw) => {
         const input = parseListFilesInput(raw);
         const result = input
-          ? await list(subject, raw.projectId, {
-              path: input.path,
-              ...(input.cursor ? { cursor: input.cursor } : {}),
-            })
+          ? await list(
+              subject,
+              raw.projectId,
+              {
+                path: input.path,
+                ...(input.cursor ? { cursor: input.cursor } : {}),
+              },
+              raw.device_id,
+            )
           : { error: "invalid_input" };
         return "error" in result
           ? {
@@ -78,6 +89,11 @@ export const projectEditFileTool: McpTool = {
           "Insert text into an existing UTF-8 file, or request a preview using replace. Replace only previews; apply its preview with project_apply_patch. Never creates a file.",
         inputSchema: z.strictObject({
           projectId,
+          device_id: deviceIdSchema
+            .optional()
+            .describe(
+              "Device ID from device_status. Required when this project is linked on multiple devices.",
+            ),
           path,
           text: z.string().min(1).max(MAX_WRITE_BYTES).optional(),
           replace: z
@@ -119,9 +135,12 @@ export const projectEditFileTool: McpTool = {
           const preview = services.hub?.previewProjectPatch;
           const result =
             preview && scopes.includes(MCP_FILES_READ_SCOPE)
-              ? await preview(subject, raw.projectId, [
-                  { type: "replace", path: raw.path, ...raw.replace },
-                ])
+              ? await preview(
+                  subject,
+                  raw.projectId,
+                  [{ type: "replace", path: raw.path, ...raw.replace }],
+                  raw.device_id,
+                )
               : { error: "project_patch_unavailable" };
           return {
             ...("error" in result ? { isError: true } : {}),
@@ -139,7 +158,7 @@ export const projectEditFileTool: McpTool = {
         }
         const input = parseEditFileInput(raw);
         const result = input
-          ? await edit(subject, raw.projectId, input)
+          ? await edit(subject, raw.projectId, input, raw.device_id)
           : { error: "invalid_input" };
         return "error" in result
           ? {

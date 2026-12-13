@@ -1,5 +1,5 @@
 type DeviceState = {
-  devices: Map<string, string>;
+  devices: Map<string, DeviceRecord>;
   claims: Map<string, number>;
 };
 
@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import type { Stats } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { digest, type DeviceStore } from "../domain.js";
+import { digest, type DeviceRecord, type DeviceStore } from "../domain.js";
 import { isAccountId } from "../../account-access.js";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -32,7 +32,7 @@ const privateFile = (meta: Stats) =>
   meta.nlink === 1 &&
   meta.size < maxStateBytes;
 
-// Store only device-key fingerprints and one-time token identifiers.
+// Store device names and fingerprints without retaining raw device keys or pairing tokens.
 export function openDeviceStore(
   path: string,
   owners: readonly string[],
@@ -57,30 +57,42 @@ export function openDeviceStore(
       throw new Error("Invalid device state");
     const state = input as Partial<{
       version: number;
-      devices: [string, string][];
+      devices: DeviceRecord[];
       claims: [string, number][];
     }>;
     if (
       !state ||
-      state.version !== 1 ||
+      (state.version !== 1 && state.version !== 2) ||
       !Array.isArray(state.devices) ||
       !Array.isArray(state.claims) ||
-      (!isAccountActive && state.devices.length > allowed.size) ||
       state.claims.length > 512
     )
       throw new Error("Invalid device state");
-    const devices = new Map(state.devices),
+    if (
+      state.devices.some(
+        (record) =>
+          !Array.isArray(record) ||
+          record.length < 2 ||
+          record.length > 3 ||
+          (!isAccountActive
+            ? !allowed.has(record[0])
+            : !isAccountId(record[0])) ||
+          !isDigest(record[1]) ||
+          (record.length === 3 &&
+            (typeof record[2] !== "string" ||
+              !record[2].trim() ||
+              record[2].length > 120)),
+      )
+    )
+      throw new Error("Invalid device records");
+    const devices = new Map(state.devices.map((record) => [record[1], record])),
       claims = new Map(state.claims);
+    const legacy = state.devices.filter((record) => record.length === 2);
     if (
       devices.size !== state.devices.length ||
       claims.size !== state.claims.length ||
-      new Set(devices.values()).size !== devices.size ||
-      [...devices].some(
-        ([id, hash]) =>
-          !(isAccountActive
-            ? typeof id === "string" && isAccountId(id)
-            : allowed.has(id)) || !isDigest(hash),
-      ) ||
+      new Set(legacy.map(([account]) => account)).size !== legacy.length ||
+      (state.version === 1 && legacy.length !== state.devices.length) ||
       [...claims].some(
         ([hash, expires]) =>
           !isDigest(hash) || !Number.isSafeInteger(expires) || expires <= 0,
@@ -95,7 +107,13 @@ export function openDeviceStore(
     devices: DeviceState["devices"],
     claims: DeviceState["claims"],
   ) {
-    const state = { version: 1, devices: [...devices], claims: [...claims] };
+    const state = {
+      version: [...devices.values()].some((record) => record.length === 3)
+        ? 2
+        : 1,
+      devices: [...devices.values()],
+      claims: [...claims],
+    };
     validate(state);
     const encoded = JSON.stringify(state) + "\n";
     // Never replace a readable file with state that startup would reject.
@@ -157,14 +175,26 @@ export function openDeviceStore(
     write(state.devices, state.claims);
   }
   return {
-    entries: () => [...state.devices],
+    entries: () => [...state.devices.values()],
     // Persist the change before acknowledging it to the device.
-    set(account: string, hash: string | null) {
+    set(
+      account: string,
+      hash: string | null,
+      name?: string,
+      removeHash?: string,
+    ) {
       if (!(isAccountActive ?? ((id: string) => allowed.has(id)))(account))
         throw new Error("Unknown device owner");
       const devices = new Map(state.devices);
-      if (hash === null) devices.delete(account);
-      else devices.set(account, hash);
+      for (const [key, record] of devices) {
+        if (
+          record[0] === account &&
+          (removeHash ? key === removeHash : !name && !record[2])
+        )
+          devices.delete(key);
+      }
+      if (hash !== null)
+        devices.set(hash, name ? [account, hash, name] : [account, hash]);
       write(devices, state.claims);
       state.devices = devices;
     },

@@ -302,7 +302,7 @@ for (const version of [2, 3, 4]) {
     try {
       assert.equal(
         migrated.prepare("PRAGMA user_version").get()?.user_version,
-        4,
+        5,
       );
     } finally {
       migrated.close();

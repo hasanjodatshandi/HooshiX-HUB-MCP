@@ -7,6 +7,13 @@ import type { createProjects } from "./projects.js";
 import type { createProjectRecords, ProjectContext } from "./records.js";
 import type { createProjectSearch } from "./search.js";
 
+export type ProjectDeviceAssociation = {
+  projectId: string;
+  deviceId: string;
+  linked: boolean;
+  createdHere: boolean;
+};
+
 type Records = ReturnType<typeof createProjectRecords>;
 
 export type ProjectServices = ReturnType<typeof createProjects> &
@@ -16,6 +23,10 @@ export type ProjectServices = ReturnType<typeof createProjects> &
       owner: string,
       id: string,
     ): Promise<({ project: Project } & ProjectContext) | undefined>;
+    projectDevices(
+      owner: string,
+      projectIds: string[],
+    ): Promise<ProjectDeviceAssociation[]>;
     memories: ProjectMemories;
     list: Records["list"];
     listOverview: ReturnType<typeof createProjectOverview>;

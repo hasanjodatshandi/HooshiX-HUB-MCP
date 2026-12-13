@@ -16,6 +16,7 @@ export type BindDeviceProject = (
 export type ListDeviceProjects = (
   account: string,
   cursor?: string,
+  deviceBindingId?: string,
 ) => Promise<
   | {
       kind: "ok";
@@ -139,7 +140,12 @@ export async function bindDeviceProjectFolder(
   ) {
     if (!sidebar) return reply(404, { error: "not_found" });
     try {
-      const result = await sidebar(device.account, input, current);
+      const result = await sidebar(
+        device.account,
+        device.keyHash,
+        input,
+        current,
+      );
       if (!current()) return reply(401, { error: "unauthorized" });
       return reply(
         "error" in result && result.error
@@ -163,8 +169,12 @@ export async function bindDeviceProjectFolder(
     input.action === "list"
   ) {
     const cursor = "cursor" in input ? input.cursor : undefined;
+    const scope = "scope" in input ? input.scope : undefined;
     if (
-      Object.keys(input).some((key) => key !== "action" && key !== "cursor") ||
+      Object.keys(input).some(
+        (key) => !["action", "cursor", "scope"].includes(key),
+      ) ||
+      (scope !== undefined && scope !== "device") ||
       (cursor !== undefined && (typeof cursor !== "string" || !id.test(cursor)))
     )
       return reply(400, { error: "invalid_input" });
@@ -172,7 +182,11 @@ export async function bindDeviceProjectFolder(
     if (!list) return reply(404, { error: "not_found" });
     try {
       // The paired device key determines the owner; never accept an account in the request.
-      const page = await list(device.account, cursor);
+      const page = await list(
+        device.account,
+        cursor,
+        scope === "device" ? projectDeviceId(device.keyHash) : undefined,
+      );
       if (page.kind !== "ok") return reply(400, { error: "invalid_input" });
       if (!current()) return reply(401, { error: "unauthorized" });
       return reply(200, {

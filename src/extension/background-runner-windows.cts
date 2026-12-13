@@ -243,7 +243,11 @@ export function createWindowsBackgroundRunner(options: Options) {
     }
     if (result.mismatch)
       throw new Error("unexpected_windows_task:" + result.mismatch);
-    return { ...task, isLegacy: result.isLegacy };
+    const restartConfigured =
+      /<RestartOnFailure>\s*<Interval>PT1M<\/Interval>\s*<Count>3<\/Count>\s*<\/RestartOnFailure>/.test(
+        decoded,
+      );
+    return { ...task, isLegacy: result.isLegacy, restartConfigured };
   }
   async function control(node: string, action: "enable" | "disable" | "state") {
     const { stdout } = await call(node, [worker, heartbeat, action]);
@@ -395,7 +399,7 @@ export function createWindowsBackgroundRunner(options: Options) {
         throw new Error("unexpected_windows_task");
       const current = await ownTask(sid, realNode);
       await prepareLauncher();
-      if (current.isLegacy) {
+      if (current.isLegacy || !current.restartConfigured) {
         // Upgrade only after the user has turned off the previous task.
         const observed = await inspect();
         if (
@@ -414,7 +418,8 @@ export function createWindowsBackgroundRunner(options: Options) {
         );
         try {
           await tool("/Create", "/TN", task.name, "/XML", upgrade, "/F");
-          if ((await ownTask(sid, realNode)).isLegacy)
+          const upgraded = await ownTask(sid, realNode);
+          if (upgraded.isLegacy || !upgraded.restartConfigured)
             throw new Error("windows_runner_upgrade_unconfirmed");
         } finally {
           await unlink(upgrade);
@@ -526,5 +531,17 @@ export function createWindowsBackgroundRunner(options: Options) {
     await ownTask(previous.sid, previous.node);
     return previous.node;
   }
-  return { enable, disable, inspect, installedNode };
+  let nextRecoveryAt = 0;
+  async function recover() {
+    if (Date.now() < nextRecoveryAt) return;
+    nextRecoveryAt = Date.now() + 60_000;
+    const previous = await stateFile();
+    if (!previous || previous.sid !== (await identity())) return;
+    const task = await ownTask(previous.sid, previous.node);
+    if (!(await control(previous.node, "state"))) return;
+    const status = await inspect();
+    if (status.enabled && status.state === "stopped")
+      await tool("/Run", "/TN", task.name);
+  }
+  return { enable, disable, inspect, installedNode, recover };
 }

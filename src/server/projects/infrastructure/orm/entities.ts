@@ -9,6 +9,7 @@ const projectSchema = defineEntity({
     requestId: p.text().fieldName("request_id"),
     name: p.text(),
     goal: p.text(),
+    createdOnDevice: p.text().fieldName("created_on_device").nullable(),
     revision: p.bigint("number"),
     createdAt: p.bigint("number").fieldName("created_at"),
     updatedAt: p.bigint("number").fieldName("updated_at").default(0),
@@ -135,7 +136,7 @@ const workspaceSchema = defineEntity({
       .joinColumns("owner", "project_id")
       .primary()
       .deleteRule("cascade"),
-    deviceBindingId: p.text().fieldName("device_binding_id"),
+    deviceBindingId: p.text().fieldName("device_binding_id").primary(),
     folderGrantId: p.text().fieldName("folder_grant_id"),
     mode: p.enum(["plan", "design", "execute"]).default("plan"),
   },

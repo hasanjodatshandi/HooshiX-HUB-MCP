@@ -68,7 +68,18 @@ export async function openDeviceJobStore(
     ensureDatabase: false,
   });
   try {
-    await orm.em.fork().transactional(createMissingTables);
+    await orm.em.fork().transactional(async (em) => {
+      await createMissingTables(em);
+      const db = em.getKysely();
+      const table = (await db.introspection.getTables()).find(
+        ({ name }) => name === "device_jobs",
+      );
+      if (!table?.columns.some(({ name }) => name === "device"))
+        await db.schema
+          .alterTable("device_jobs")
+          .addColumn("device", "text")
+          .execute();
+    });
     const journal = createJobJournal(orm.em, now);
     await journal.recover();
     return { ...journal, close: () => orm.close() };

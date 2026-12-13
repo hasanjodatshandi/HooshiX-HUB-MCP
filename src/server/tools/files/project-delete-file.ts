@@ -1,3 +1,4 @@
+import { deviceIdSchema } from "../device-id.js";
 import { z } from "zod/v4";
 import { parseDeleteFileInput } from "../../../shared/delete-file-rules.cjs";
 import { MCP_FILES_DELETE_SCOPE } from "../../../mcp-access.js";
@@ -17,6 +18,11 @@ export const projectDeleteFileTool: McpTool = {
           "Permanently delete one existing file from the approved Execute project folder. No local confirmation prompt is shown. No folders, no trash or undo. Verify the file's status before retrying an unconfirmed result.",
         inputSchema: z.strictObject({
           projectId: z.uuid(),
+          device_id: deviceIdSchema
+            .optional()
+            .describe(
+              "Device ID from device_status. Required when this project is linked on multiple devices.",
+            ),
           path: z.string().min(1).max(480),
         }),
         annotations: {
@@ -33,10 +39,10 @@ export const projectDeleteFileTool: McpTool = {
           ],
         },
       },
-      async ({ projectId, path }) => {
+      async ({ projectId, path, device_id }) => {
         const file = parseDeleteFileInput({ path });
         const result = file
-          ? await remove(subject, projectId, file.path)
+          ? await remove(subject, projectId, file.path, device_id)
           : { error: "invalid_input" };
         return "error" in result
           ? {

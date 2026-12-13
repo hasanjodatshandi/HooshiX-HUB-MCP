@@ -1,3 +1,4 @@
+import { hostname } from "node:os";
 import { LARGE_FILE_IO_TIMEOUT_MS } from "../shared/write-file-rules.cjs";
 import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
@@ -122,7 +123,10 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
     async pairOAuth(token: string) {
       const deviceKey = randomBytes(32).toString("base64url");
       try {
-        const { deviceToken } = await send("/pair/oauth", token, { deviceKey });
+        const { deviceToken } = await send("/pair/oauth", token, {
+          deviceKey,
+          deviceName: hostname().slice(0, 120) || "VS Code",
+        });
         if (deviceToken !== deviceKey)
           throw new Error("Device registration response did not match.");
         return deviceKey;
@@ -149,12 +153,14 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
       token: string,
       cursor?: string,
       signal?: AbortSignal,
+      scope?: "device",
     ) {
       const page = await send(
         "/project-folders/bind",
         token,
         {
           action: "list",
+          ...(scope ? { scope } : {}),
           ...(cursor ? { cursor } : {}),
         },
         signal,

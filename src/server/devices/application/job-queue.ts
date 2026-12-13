@@ -28,6 +28,7 @@ type BackgroundState =
   | { status: "complete" | "failed"; result: DeviceJobResult };
 type BackgroundJob = {
   account: string;
+  device: string;
   operation: DeviceOperation["name"];
   state: BackgroundState;
   expiresAt: number;
@@ -117,7 +118,7 @@ export function createDeviceJobs(
     try {
       if (
         store &&
-        !(await store.add(id, account, operation, isBackground, timeoutMs))
+        !(await store.add(id, account, operation, isBackground, timeoutMs, key))
       )
         return false;
     } catch {
@@ -239,6 +240,7 @@ export function createDeviceJobs(
         const job = { id: randomUUID(), operation };
         const entry: BackgroundJob = {
           account,
+          device: key,
           operation: operation.name,
           state: { status: "queued" },
           expiresAt: now() + timeoutMs + hour,
@@ -308,14 +310,16 @@ export function createDeviceJobs(
           status: entry.state.status,
         }));
     },
-    listBackground(account: string, before?: string) {
+    listBackground(account: string, before?: string, device?: string) {
       return exclusive(async () => {
-        if (store) return store.listBackground(account, before);
+        if (store) return store.listBackground(account, before, device);
         await prune();
         return [...background.entries()]
           .filter(
             ([id, entry]) =>
-              entry.account === account && (!before || id > before),
+              entry.account === account &&
+              (device === undefined || entry.device === device) &&
+              (!before || id > before),
           )
           .sort(([a], [b]) => a.localeCompare(b))
           .slice(0, 26)
@@ -326,12 +330,13 @@ export function createDeviceJobs(
           }));
       });
     },
-    removeFinished(account: string, id: string) {
+    removeFinished(account: string, id: string, device?: string) {
       return exclusive(async () => {
-        if (store) return store.removeFinished(account, id);
+        if (store) return store.removeFinished(account, id, device);
         const entry = background.get(id);
         return (
           entry?.account === account &&
+          (device === undefined || entry.device === device) &&
           "result" in entry.state &&
           background.delete(id)
         );

@@ -1,4 +1,5 @@
 import type { EntityManager } from "@mikro-orm/sql";
+import type { ProjectDeviceAssociation } from "../../application/services.js";
 import type { HistoryRepository } from "../../application/history.js";
 import type { RecordsRepository } from "../../application/records.js";
 import type { ProjectState, TaskStatus } from "../../domain.js";
@@ -12,7 +13,18 @@ import {
 import { projectExists, type Manager } from "./project-repositories.js";
 
 type ProjectTables = {
-  projects: { owner: string; id: string; name: string; updated_at: number };
+  projects: {
+    owner: string;
+    id: string;
+    name: string;
+    updated_at: number;
+    created_on_device: string | null;
+  };
+  project_workspaces: {
+    owner: string;
+    project_id: string;
+    device_binding_id: string;
+  };
   project_archive: { owner: string; project_id: string; archived_at: number };
   project_tasks: {
     owner: string;
@@ -68,10 +80,15 @@ export function checkpoint(row: ProjectCheckpointEntity) {
   };
 }
 
-export function recordsRepository(manager: Manager): RecordsRepository {
+export function recordsRepository(manager: Manager): RecordsRepository & {
+  deviceAssociations(
+    owner: string,
+    projectIds: string[],
+  ): Promise<ProjectDeviceAssociation[]>;
+} {
   return {
     hasProject: (owner, id) => projectExists(manager(), owner, id),
-    listPage(owner, after, query, state, limit) {
+    listPage(owner, after, query, state, limit, deviceBindingId) {
       const db = manager().getKysely<ProjectTables>();
       const page = db
         .selectFrom("projects as project")
@@ -99,11 +116,69 @@ export function recordsRepository(manager: Manager): RecordsRepository {
         )
         .orderBy("project.id")
         .limit(limit);
+      const scoped = deviceBindingId
+        ? page.where(({ eb, exists, or, selectFrom }) =>
+            or([
+              eb("project.created_on_device", "=", deviceBindingId),
+              exists(
+                selectFrom("project_workspaces as workspace")
+                  .select("workspace.project_id")
+                  .whereRef("workspace.owner", "=", "project.owner")
+                  .whereRef("workspace.project_id", "=", "project.id")
+                  .where("workspace.device_binding_id", "=", deviceBindingId),
+              ),
+            ]),
+          )
+        : page;
       return (
         state === "all"
-          ? page
-          : page.where("archive.archived_at", withState(state), null)
+          ? scoped
+          : scoped.where("archive.archived_at", withState(state), null)
       ).execute();
+    },
+    async deviceAssociations(owner: string, projectIds: string[]) {
+      if (!projectIds.length) return [];
+      const db = manager().getKysely<ProjectTables>();
+      const [projects, workspaces] = await Promise.all([
+        db
+          .selectFrom("projects")
+          .select(["id", "created_on_device"])
+          .where("owner", "=", owner)
+          .where("id", "in", projectIds)
+          .execute(),
+        db
+          .selectFrom("project_workspaces")
+          .select(["project_id", "device_binding_id"])
+          .where("owner", "=", owner)
+          .where("project_id", "in", projectIds)
+          .execute(),
+      ]);
+      const creators = new Map(
+        projects.map(({ id, created_on_device }) => [id, created_on_device]),
+      );
+      const associations = workspaces.map(
+        ({ project_id, device_binding_id }) => ({
+          projectId: project_id,
+          deviceId: device_binding_id,
+          linked: true,
+          createdHere: creators.get(project_id) === device_binding_id,
+        }),
+      );
+      for (const [projectId, deviceId] of creators) {
+        if (
+          deviceId &&
+          !associations.some(
+            (row) => row.projectId === projectId && row.deviceId === deviceId,
+          )
+        )
+          associations.push({
+            projectId,
+            deviceId,
+            linked: false,
+            createdHere: true,
+          });
+      }
+      return associations;
     },
     async context(owner, id) {
       const em = manager();

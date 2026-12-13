@@ -74,7 +74,8 @@ export function createDeviceJobPolling(
         if (!execution) return;
         execution.delivery(
           await uploadDeviceJobResult(
-            () => device.finishDeviceJob(token, job.id, execution.result, signal),
+            () =>
+              device.finishDeviceJob(token, job.id, execution.result, signal),
             signal,
             isCurrent,
           ),

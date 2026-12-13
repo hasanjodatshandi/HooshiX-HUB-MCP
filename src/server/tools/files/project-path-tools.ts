@@ -1,3 +1,4 @@
+import { deviceIdSchema } from "../device-id.js";
 import { z } from "zod/v4";
 import {
   MCP_FILES_READ_SCOPE,
@@ -78,6 +79,11 @@ export const projectPathTools: McpTool = {
       const path = z.string().min(1).max(480);
       const start = z.strictObject({
         projectId: z.uuid(),
+        device_id: deviceIdSchema
+          .optional()
+          .describe(
+            "Device ID from device_status. Required when this project is linked on multiple devices.",
+          ),
         path,
         to: operation.pair ? path : z.never().optional(),
       });
@@ -86,6 +92,11 @@ export const projectPathTools: McpTool = {
           ? z
               .strictObject({
                 projectId: z.uuid(),
+                device_id: deviceIdSchema
+                  .optional()
+                  .describe(
+                    "Device ID from device_status. Required when this project is linked on multiple devices.",
+                  ),
                 path: path.optional(),
                 to: path.optional(),
                 jobId: z.uuid().optional(),
@@ -100,6 +111,11 @@ export const projectPathTools: McpTool = {
           : operation.kind === "rmdir"
             ? z.strictObject({
                 projectId: z.uuid(),
+                device_id: deviceIdSchema
+                  .optional()
+                  .describe(
+                    "Device ID from device_status. Required when this project is linked on multiple devices.",
+                  ),
                 path,
                 recursive: z
                   .boolean()
@@ -125,6 +141,7 @@ export const projectPathTools: McpTool = {
         },
         async (input: {
           projectId: string;
+          device_id?: string | undefined;
           path?: string | undefined;
           to?: string | undefined;
           jobId?: string | undefined;
@@ -143,6 +160,7 @@ export const projectPathTools: McpTool = {
                   path: input.path,
                   to: input.to,
                 },
+            input.device_id,
           );
           const error = "error" in result ? result.error : undefined;
           return {

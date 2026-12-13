@@ -8,7 +8,9 @@ export type WorkspaceRepository = {
   get(
     owner: string,
     projectId: string,
+    deviceBindingId?: string,
   ): Promise<ProjectWorkspaceBinding | undefined>;
+  list(owner: string, projectId: string): Promise<ProjectWorkspaceBinding[]>;
   ownsActiveProject(owner: string, projectId: string): Promise<boolean>;
   save(
     owner: string,
@@ -31,6 +33,7 @@ export function createProjectWorkspaces(
 ) {
   return {
     get: repository.get,
+    list: repository.list,
     async bind(
       owner: string,
       binding: ProjectWorkspaceBinding,
@@ -71,7 +74,11 @@ export function createProjectWorkspaces(
       owner: string,
       request: ProjectWorkspaceBinding,
     ): Promise<boolean> {
-      const saved = await repository.get(owner, request.projectId);
+      const saved = await repository.get(
+        owner,
+        request.projectId,
+        request.deviceBindingId,
+      );
       return (
         !!saved &&
         saved.deviceBindingId === request.deviceBindingId &&

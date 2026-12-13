@@ -204,12 +204,16 @@ export function createConnectionView(
         await vscode.window.showInputBox({ prompt: "Project goal" })
       )?.trim();
       if (goal === undefined) return;
-      await send({
+      const created = await send({
         action: "create_project",
         name,
         goal: goal || name,
         requestId: randomUUID(),
       });
+      if (created)
+        void vscode.window.showInformationMessage(
+          "Project created. Use HooshiX: Select Project Folder to link it to this device.",
+        );
     }),
     sidebarCommand("renameSidebarProject", async (send, item) => {
       const target = item && targets.get(item);
@@ -477,6 +481,7 @@ export function createConnectionView(
             session,
             data.cursor,
             connection.signal,
+            "device",
           );
           if (!current(session, scope)) return [];
           const rows = page.projects.map((project) => {
@@ -506,7 +511,7 @@ export function createConnectionView(
               ),
             );
           if (rows.length === 0)
-            rows.push(treeItem("No projects found.", "info"));
+            rows.push(treeItem("No projects on this device.", "info"));
           if (!data.cursor)
             rows.push(
               treeItem(

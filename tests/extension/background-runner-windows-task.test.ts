@@ -11,6 +11,10 @@ test("the Windows task schedules only the bundled runner for the current unprivi
   );
   assert.equal(config.name, "HooshiX.BackgroundRunner." + sid);
   assert.match(config.definition, /<LogonTrigger>/);
+  assert.match(
+    config.definition,
+    /<RestartOnFailure><Interval>PT1M<\/Interval><Count>3<\/Count><\/RestartOnFailure>/,
+  );
   assert.equal(
     config.definition.match(new RegExp("<UserId>" + sid + "</UserId>", "g"))
       ?.length,

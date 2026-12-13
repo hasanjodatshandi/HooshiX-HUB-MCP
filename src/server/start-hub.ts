@@ -103,8 +103,8 @@ const hub = createHub(
           sidebarProjects: projectStore,
           bindProjectFolder: projectStore.workspaces.bind,
           confirmProjectFolder: projectStore.workspaces.confirmsBinding,
-          listDeviceProjects: (owner, cursor) =>
-            projectStore.list(owner, "", cursor),
+          listDeviceProjects: (owner, cursor, deviceBindingId) =>
+            projectStore.list(owner, "", cursor, "active", deviceBindingId),
           deviceProjectMemories: {
             ...projectStore.memories,
             get: projectStore.memories.getVersioned,

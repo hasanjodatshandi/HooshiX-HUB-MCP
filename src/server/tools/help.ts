@@ -29,12 +29,13 @@ const guides: Record<string, Guide> = {
   },
   device_status: {
     examples: [{}],
-    notes: "Checks device connectivity; project memory does not depend on it.",
+    notes:
+      "Lists paired device names, IDs, and connectivity. Use device_id for terminal and background commands when multiple devices are paired. For project file tools, use device_id when the project is linked on multiple devices.",
   },
   project_context: {
     examples: [{ projectName: "Example project" }, { projectId }],
     notes:
-      "Use the user's exact wording. Supply one selector only. If ambiguous, ask; do not guess or fall back to file search.",
+      "Use the user's exact wording as projectName, or give projectId. Add device_id from device_status to narrow the results. If ambiguous, present the returned project and device choices.",
   },
   project_create: {
     notes:
@@ -284,7 +285,7 @@ const guides: Record<string, Guide> = {
       { command: "npm run build", cwd: "project", timeout_ms: 900000 },
     ],
     notes:
-      "Runs the exact command through the device shell on Linux, macOS, or Windows with no allow-list and no sandbox. Requires an active VS Code connection or an enrolled Runner running on the device. Default timeout is 10 minutes; pass timeout_ms up to 3600000 (1 hour). stdout and stderr share a 10 MiB text cap. JSON escaping can reach the response limit sooner. Check timedOut, truncated, and exitCode before reporting success. When the command uses sudo, VS Code asks for the password; cancelling the prompt cancels the command.",
+      "With multiple paired devices, pass device_id from device_status. Runs the exact command through the device shell on Linux, macOS, or Windows with no allow-list and no sandbox. Requires an active VS Code connection or an enrolled Runner running on the device. Default timeout is 10 minutes; pass timeout_ms up to 3600000 (1 hour). stdout and stderr share a 10 MiB text cap. JSON escaping can reach the response limit sooner. Check timedOut, truncated, and exitCode before reporting success. When the command uses sudo, VS Code asks for the password; cancelling the prompt cancels the command.",
   },
   background_job_list: {
     examples: [{ limit: 10 }, { limit: 10, beforeJobId: taskId }],
@@ -346,7 +347,7 @@ const guides: Record<string, Guide> = {
       { command: "sudo systemctl restart nginx" },
     ],
     notes:
-      "With terminal permission, queues a shell command on the connected device and returns a jobId without waiting. It runs through the same terminal handler as terminal, so a sudo command asks for the password in VS Code when it starts. Default timeout is 10 minutes; timeout_ms can be up to 3600000 (1 hour). Output shares the 10 MiB cap and is marked truncated. Read it with background_job_result. Keep the device online while a command runs. An enabled Runner can run commands after VS Code closes, using noninteractive sudo where permitted.",
+      "With terminal permission, queues a shell command on the selected device. Pass device_id from device_status when multiple devices are paired. Returns immediately with a jobId. It runs through the same terminal handler as terminal, so a sudo command asks for the password in VS Code when it starts. Default timeout is 10 minutes; timeout_ms can be up to 3600000 (1 hour). Output shares the 10 MiB cap and is marked truncated. Read it with background_job_result. Keep the device online while a command runs. An enabled Runner can run commands after VS Code closes, using noninteractive sudo where permitted.",
   },
   background_job_result: {
     examples: [{ jobId: taskId }],

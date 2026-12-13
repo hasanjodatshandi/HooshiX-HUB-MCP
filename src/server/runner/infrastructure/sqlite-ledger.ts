@@ -170,13 +170,16 @@ function repository(em: EntityManager): RunnerRepository {
       });
       return row ? jobData(row) : undefined;
     },
-    listJobs(account, limit, beforeJobId) {
+    listJobs(account, limit, beforeJobId, device) {
       const db = manager().getKysely<LedgerDatabase>();
       const page = db
         .selectFrom("runner_jobs as job")
         .leftJoin("runner_project_jobs as project", "project.id", "job.id")
         .select(["job.id", "job.status", "job.percent", "project.project"])
         .where("job.account", "=", account)
+        .$if(device !== undefined, (query) =>
+          query.where("job.device", "=", device!),
+        )
         .orderBy("job.rowid", "desc")
         .limit(limit);
       return (
@@ -230,12 +233,13 @@ function repository(em: EntityManager): RunnerRepository {
         input: { projectId: project, folderGrantId: grant_id },
       }));
     },
-    async removeFinished(account, id) {
+    async removeFinished(account, id, device) {
       const em = manager();
       if (
         (await em.nativeDelete(RunnerJobEntity, {
           account,
           id,
+          ...(device !== undefined ? { device } : {}),
           status: { $in: ["complete", "failed", "interrupted", "cancelled"] },
         })) !== 1
       )

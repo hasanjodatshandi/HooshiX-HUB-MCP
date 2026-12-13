@@ -18,6 +18,7 @@ export function registerProjectFolderCommand(
   projectFolders: ReturnType<typeof createLocalProjectFolders>,
   folders: ProjectFolderStorage,
   localWorkspaceAllowed: () => boolean,
+  refreshProjects: () => void,
 ) {
   const selectingProjects = new Set<string>();
   return vscode.commands.registerCommand(
@@ -120,6 +121,7 @@ export function registerProjectFolderCommand(
             !projectFolders.confirm(namespace, projectId, folderGrantId)
           )
             return;
+          refreshProjects();
           try {
             await folders.persist(token);
           } catch {

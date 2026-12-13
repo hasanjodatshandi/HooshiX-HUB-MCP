@@ -25,7 +25,7 @@ export function createJobJournal(
         },
       );
     },
-    async add(id, account, operation, background, timeoutMs) {
+    async add(id, account, operation, background, timeoutMs, device) {
       const input = JSON.stringify(operation.journalInput ?? operation.input);
       if (Buffer.byteLength(input) > 8192) return false;
       return em.fork().transactional(async (transaction) => {
@@ -39,6 +39,7 @@ export function createJobJournal(
         await transaction.insert(DeviceJobEntity, {
           id,
           account,
+          device: device ?? null,
           operation: operation.name,
           input,
           background: Number(background),
@@ -123,13 +124,14 @@ export function createJobJournal(
         status: status === "interrupted" ? "failed" : status,
       }));
     },
-    async listBackground(account, before) {
+    async listBackground(account, before, device) {
       const rows = await em.fork().find(
         DeviceJobEntity,
         {
           account,
           background: 1,
           expiresAt: { $gt: now() },
+          ...(device !== undefined ? { device } : {}),
           ...(before ? { id: { $gt: before } } : {}),
         },
         {
@@ -144,11 +146,12 @@ export function createJobJournal(
         status: status === "interrupted" ? "failed" : status,
       }));
     },
-    async removeFinished(account, id) {
+    async removeFinished(account, id, device) {
       return (
         (await em.fork().nativeDelete(DeviceJobEntity, {
           account,
           id,
+          ...(device !== undefined ? { device } : {}),
           background: 1,
           status: { $in: ["complete", "failed", "interrupted"] },
         })) === 1

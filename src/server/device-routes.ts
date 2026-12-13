@@ -47,10 +47,12 @@ async function requestedDeviceKey(
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 128) throw new Error("Invalid enrollment input");
+    if (size > 1024) throw new Error("Invalid enrollment input");
     chunks.push(chunk);
   }
-  const value = JSON.parse(Buffer.concat(chunks).toString("utf8")).deviceKey;
+  const { deviceKey: value, deviceName } = JSON.parse(
+    Buffer.concat(chunks).toString("utf8"),
+  );
   if (
     typeof value !== "string" ||
     !/^[A-Za-z0-9_-]{43}$/.test(value) ||
@@ -58,7 +60,15 @@ async function requestedDeviceKey(
   ) {
     throw new Error("Invalid enrollment key");
   }
-  return value;
+  if (
+    deviceName !== undefined &&
+    (typeof deviceName !== "string" ||
+      !deviceName.trim() ||
+      deviceName.length > 120 ||
+      /[\x00-\x1f\x7f]/.test(deviceName))
+  )
+    throw new Error("Invalid device name");
+  return { key: value, name: deviceName?.trim() as string | undefined };
 }
 
 /**
@@ -77,22 +87,24 @@ async function pairDevice(
     header.length <= 8200
       ? /^Bearer ([A-Za-z0-9._-]+)$/.exec(header)?.[1]
       : undefined;
-  let account, key;
+  let account, enrollment;
   try {
     account = jwt && verifyPairToken ? await verifyPairToken(jwt) : null;
     if (!account || !registry.canAccess(account))
       return reply(401, { error: "unauthorized" });
-    key = await requestedDeviceKey(req, registry.getByKeyHash);
+    enrollment = await requestedDeviceKey(req, registry.getByKeyHash);
   } catch {
     return reply(400, { error: "invalid_enrollment" });
   }
   if (!registry.canAccess(account))
     return reply(401, { error: "unauthorized" });
   // Check again after reading the body: another request may have registered the same key in the meantime.
+  const key = enrollment?.key;
   if (key && registry.getByKeyHash(digest(key)))
     return reply(400, { error: "invalid_enrollment" });
   try {
-    return reply(200, registry.enroll(account, key));
+    const result = registry.enroll(account, key, enrollment?.name);
+    return reply("error" in result ? 409 : 200, result);
   } catch {
     return reply(503, { error: "device_store_unavailable" });
   }

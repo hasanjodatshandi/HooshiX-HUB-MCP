@@ -78,13 +78,19 @@ export function projectRepository(manager: Manager): ProjectRepository {
       const row = await em.findOne(ProjectEntity, key(owner, id));
       return row ? toProject(em, row) : undefined;
     },
-    async insert(owner, requestId, { id, name, goal, createdAt }) {
+    async insert(
+      owner,
+      requestId,
+      { id, name, goal, createdAt },
+      deviceBindingId,
+    ) {
       await manager().insert(ProjectEntity, {
         owner,
         id,
         requestId,
         name,
         goal,
+        createdOnDevice: deviceBindingId ?? null,
         createdAt,
         updatedAt: createdAt,
         revision: 1,
@@ -134,17 +140,33 @@ export function mutationRepository(manager: Manager): MutationRepository {
 
 export function workspaceRepository(manager: Manager): WorkspaceRepository {
   return {
-    async get(owner, projectId) {
-      const row = await manager().findOne(
+    async get(owner, projectId, deviceBindingId) {
+      const rows = await manager().find(
         ProjectWorkspaceEntity,
-        projectKey(owner, projectId),
+        {
+          ...projectKey(owner, projectId),
+          ...(deviceBindingId ? { deviceBindingId } : {}),
+        },
+        { limit: 2 },
       );
+      const row = rows.length === 1 ? rows[0] : undefined;
       if (!row) return undefined;
       return {
         projectId,
         deviceBindingId: row.deviceBindingId,
         folderGrantId: row.folderGrantId,
       };
+    },
+    async list(owner, projectId) {
+      const rows = await manager().find(
+        ProjectWorkspaceEntity,
+        projectKey(owner, projectId),
+      );
+      return rows.map(({ deviceBindingId, folderGrantId }) => ({
+        projectId,
+        deviceBindingId,
+        folderGrantId,
+      }));
     },
     async ownsActiveProject(owner, id) {
       const em = manager();

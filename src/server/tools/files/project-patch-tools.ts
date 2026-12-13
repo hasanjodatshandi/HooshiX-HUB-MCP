@@ -1,3 +1,4 @@
+import { deviceIdSchema } from "../device-id.js";
 import { z } from "zod/v4";
 import {
   MCP_FILES_EDIT_SCOPE,
@@ -56,13 +57,18 @@ export const projectPatchTools: McpTool = {
           "Preview exact replace or append changes to explicit existing files only. Does not write. Use its previewId to apply successful entries.",
         inputSchema: z.strictObject({
           projectId,
+          device_id: deviceIdSchema
+            .optional()
+            .describe(
+              "Device ID from device_status. Required when this project is linked on multiple devices.",
+            ),
           patches: z.array(patch).min(1).max(8),
         }),
         annotations: { readOnlyHint: true, destructiveHint: false },
         _meta,
       },
-      async ({ projectId, patches }) =>
-        response(await preview(subject, projectId, patches)),
+      async ({ projectId, patches, device_id }) =>
+        response(await preview(subject, projectId, patches, device_id)),
     );
     server.registerTool(
       "project_search_replace_multi",
@@ -71,6 +77,11 @@ export const projectPatchTools: McpTool = {
           "Preview an exact find/replace across explicit existing files. Skip missing or ambiguous matches. Does not write.",
         inputSchema: z.strictObject({
           projectId,
+          device_id: deviceIdSchema
+            .optional()
+            .describe(
+              "Device ID from device_status. Required when this project is linked on multiple devices.",
+            ),
           paths: z.array(path).min(1).max(8),
           find,
           text,
@@ -78,12 +89,13 @@ export const projectPatchTools: McpTool = {
         annotations: { readOnlyHint: true, destructiveHint: false },
         _meta,
       },
-      async ({ projectId, paths, find, text }) =>
+      async ({ projectId, paths, find, text, device_id }) =>
         response(
           await preview(
             subject,
             projectId,
             paths.map((path) => ({ type: "replace", path, find, text })),
+            device_id,
           ),
         ),
     );
@@ -94,6 +106,11 @@ export const projectPatchTools: McpTool = {
           "Preview appending text to the start or end of explicit existing files. Does not create or write files.",
         inputSchema: z.strictObject({
           projectId,
+          device_id: deviceIdSchema
+            .optional()
+            .describe(
+              "Device ID from device_status. Required when this project is linked on multiple devices.",
+            ),
           paths: z.array(path).min(1).max(8),
           at,
           text: text.min(1),
@@ -101,12 +118,13 @@ export const projectPatchTools: McpTool = {
         annotations: { readOnlyHint: true, destructiveHint: false },
         _meta,
       },
-      async ({ projectId, paths, at, text }) =>
+      async ({ projectId, paths, at, text, device_id }) =>
         response(
           await preview(
             subject,
             projectId,
             paths.map((path) => ({ type: "append", path, at, text })),
+            device_id,
           ),
         ),
     );

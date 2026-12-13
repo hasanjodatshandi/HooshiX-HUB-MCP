@@ -1,3 +1,4 @@
+import { deviceIdSchema } from "../device-id.js";
 import { z } from "zod/v4";
 import {
   MCP_FILES_LIST_SCOPE,
@@ -13,6 +14,11 @@ import type { McpTool } from "../register-tools.js";
 
 const inputFields = {
   projectId: z.uuid(),
+  device_id: deviceIdSchema
+    .optional()
+    .describe(
+      "Device ID from device_status. Required when this project is linked on multiple devices.",
+    ),
   path: z.string().min(1).max(480).optional(),
   depth: z.int().min(1).max(6).optional(),
   cursor: z.string().regex(discoveryCursor).optional(),
@@ -68,7 +74,7 @@ function discoveryTool(
             depth: raw.depth ?? 3,
           });
           const result = input
-            ? await discover(subject, raw.projectId, input)
+            ? await discover(subject, raw.projectId, input, raw.device_id)
             : { error: "invalid_input" };
           return {
             ...("error" in result ? { isError: true } : {}),

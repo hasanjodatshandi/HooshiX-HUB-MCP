@@ -91,6 +91,10 @@ export type ToolServices = {
     | "projectPathEnabled"
     | "runProjectPathOperation"
   > & {
+    listDevices?: ReturnType<typeof createHub>["listDevices"];
+    resolveDeviceBindingId?: ReturnType<
+      typeof createHub
+    >["resolveDeviceBindingId"];
     cancelBackgroundJob?(
       account: string,
       jobId: string,

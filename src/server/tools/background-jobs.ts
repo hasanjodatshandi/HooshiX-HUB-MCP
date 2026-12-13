@@ -1,3 +1,4 @@
+import { deviceIdSchema } from "./device-id.js";
 /**
  * Exposes background job submission and result lookup as MCP tools.
  * Only exposes these tools when the account can run a registered background
@@ -42,6 +43,11 @@ export const backgroundJobsToolset: McpTool = {
             description:
               "Queue a shell command on the device. Read the result with background_job_result.",
             inputSchema: z.strictObject({
+              device_id: deviceIdSchema
+                .optional()
+                .describe(
+                  "Device ID from device_status. Required with multiple paired devices.",
+                ),
               command: z.string().min(1).max(16_000),
               cwd: z.string().min(1).max(1024).optional(),
               timeout_ms: z.number().int().min(1_000).max(3_600_000).optional(),
@@ -149,18 +155,28 @@ export const backgroundJobsToolset: McpTool = {
         description:
           "Queue an authorized device operation and immediately return a jobId. Use background_job_result to check it.",
         inputSchema: {
+          device_id: deviceIdSchema
+            .optional()
+            .describe(
+              "Device ID from device_status. Required with multiple paired devices.",
+            ),
           operation: z.string().max(80),
           input: z.record(z.string(), z.unknown()),
         },
         annotations: { readOnlyHint: false, destructiveHint: false },
       },
-      async ({ operation, input }) => {
+      async ({ operation, input, device_id }) => {
         const definition = backgroundOperations.get(operation);
         if (!definition || !scopes?.includes(definition.scope))
           return reportError("operation_not_available");
         const work = definition.parse(input);
         if (!work) return reportError("invalid_job_input");
-        const job = await hub.submitBackgroundJob?.(subject, work);
+        if (
+          device_id === undefined &&
+          (hub.listDevices?.(subject).length ?? 0) > 1
+        )
+          return reportError("device_selection_required");
+        const job = await hub.submitBackgroundJob?.(subject, work, device_id);
         if (!job) return reportError("device_unavailable_or_queue_full");
         return {
           content: [
