@@ -7,6 +7,7 @@ export interface McpAccessOptions {
   allowedSubject?: string; // Single allowed account ID if no callback or list is set.
   allowedSubjects?: readonly string[]; // Allowed account IDs if no callback is set.
   resolveKey: JWTVerifyGetKey;
+  enableOfflineAccess?: boolean;
   enableFileReads?: boolean;
   enableFileWrites?: boolean;
   enableFileEdits?: boolean;
@@ -16,6 +17,7 @@ export interface McpAccessOptions {
   enableProjects?: boolean;
   enableBackgroundRunner?: boolean;
 }
+export const OFFLINE_ACCESS_SCOPE = "offline_access";
 export const MCP_STATUS_SCOPE = "mcp:status:read";
 export const MCP_FILES_READ_SCOPE = "mcp:files:read";
 export const MCP_FILES_WRITE_SCOPE = "mcp:files:write";
@@ -72,6 +74,8 @@ export function createMcpAccess(options: McpAccessOptions) {
     resource,
     authorization_servers: Object.freeze([issuer]),
     scopes_supported: Object.freeze([
+      // Clients use this list when the initial challenge omits a scope.
+      ...(options.enableOfflineAccess ? [OFFLINE_ACCESS_SCOPE] : []),
       MCP_STATUS_SCOPE,
       ...(options.enableBackgroundRunner ? [MCP_RUNNER_RUN] : []),
       ...(options.enableFileReads ? [MCP_FILES_READ_SCOPE] : []),

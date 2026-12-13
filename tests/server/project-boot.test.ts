@@ -35,6 +35,13 @@ test(
             : {
                 issuer,
                 code_challenge_methods_supported: ["S256"],
+                grant_types_supported: ["authorization_code", "refresh_token"],
+                scopes_supported: [
+                  "openid",
+                  "offline_access",
+                  "email",
+                  ...scopes,
+                ],
               },
         ),
       );
@@ -92,6 +99,7 @@ test(
             HOOSHIX_HUB_CONFIG_FILE: config,
             HOOSHIX_PILOT_DEVICE_STATE: devices,
             HOOSHIX_PUBLIC_ACCOUNTS: "1",
+            HOOSHIX_MCP_OFFLINE_ACCESS: "1",
           },
           stdio: ["ignore", "pipe", "pipe"],
         },
@@ -118,12 +126,12 @@ test(
       assert.deepEqual(
         (await metadata("/.well-known/oauth-protected-resource/mcp"))
           .scopes_supported,
-        scopes,
+        ["offline_access", ...scopes],
       );
       assert.deepEqual(
         (await metadata("/realms/hooshix-hub/.well-known/openid-configuration"))
           .scopes_supported,
-        ["openid", ...scopes],
+        ["openid", "offline_access", ...scopes],
       );
       assert.deepEqual(
         (
@@ -131,7 +139,7 @@ test(
             "/.well-known/oauth-authorization-server/realms/hooshix-hub",
           )
         ).scopes_supported,
-        ["openid", ...scopes],
+        ["openid", "offline_access", ...scopes],
       );
       assert.equal(statSync(join(dir, "projects.sqlite")).mode & 0o777, 0o600);
       const token = await new SignJWT({ scope: scopes.join(" ") })

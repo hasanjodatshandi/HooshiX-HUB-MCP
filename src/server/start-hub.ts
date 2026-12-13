@@ -68,6 +68,7 @@ const skipProjectFileConfirmation =
   process.env.HOOSHIX_SKIP_PROJECT_FILE_CONFIRMATION ?? "0";
 if (skipProjectFileConfirmation !== "0" && skipProjectFileConfirmation !== "1")
   throw new Error("HOOSHIX_SKIP_PROJECT_FILE_CONFIRMATION must be 0 or 1.");
+const enableOfflineAccess = process.env.HOOSHIX_MCP_OFFLINE_ACCESS === "1";
 const enableFileReads = process.env.HOOSHIX_ENABLE_FILE_READS === "1";
 const enableFileWrites =
   !planning && process.env.HOOSHIX_ENABLE_FILE_WRITES === "1";
@@ -150,6 +151,7 @@ const mcp = createMcpServer({
   ...(projectWorkflowMode === undefined ? {} : { projectWorkflowMode }),
   services: { hub, projects: projectStore },
   uploadDownloadHosts: config.uploadDownloadHosts,
+  enableOfflineAccess,
   enableFileReads,
   enableFileWrites,
   enableFileEdits,
@@ -161,6 +163,7 @@ attachIssuerDiscovery(mcp, {
   realm: config.realmPath,
   issuer,
   request: issuerRequest,
+  enableOfflineAccess,
   enableProjects: true,
   enableBackgroundRunner: !!hub.runnerJobs,
   enableFileReads,

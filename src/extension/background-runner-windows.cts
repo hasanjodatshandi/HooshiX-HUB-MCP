@@ -57,6 +57,19 @@ function responseXml(output: string) {
     .replace(/\r/g, "");
 }
 
+export function windowsRunnerHasRestartPolicy(output: string) {
+  const settings = /<Settings>([\s\S]*?)<\/Settings>/.exec(output)?.[1];
+  if (!settings) return false;
+  const restart = /<RestartOnFailure>\s*([\s\S]*?)\s*<\/RestartOnFailure>/.exec(
+    settings,
+  )?.[1];
+  if (!restart) return false;
+  // Task Scheduler exports Count before Interval on some Windows versions.
+  return /^(?:<Count>3<\/Count>\s*<Interval>PT1M<\/Interval>|<Interval>PT1M<\/Interval>\s*<Count>3<\/Count>)$/.test(
+    restart,
+  );
+}
+
 export function matchesWindowsRunnerTask(
   output: string,
   expected: Task,
@@ -243,11 +256,11 @@ export function createWindowsBackgroundRunner(options: Options) {
     }
     if (result.mismatch)
       throw new Error("unexpected_windows_task:" + result.mismatch);
-    const restartConfigured =
-      /<RestartOnFailure>\s*<Interval>PT1M<\/Interval>\s*<Count>3<\/Count>\s*<\/RestartOnFailure>/.test(
-        decoded,
-      );
-    return { ...task, isLegacy: result.isLegacy, restartConfigured };
+    return {
+      ...task,
+      isLegacy: result.isLegacy,
+      restartConfigured: windowsRunnerHasRestartPolicy(decoded),
+    };
   }
   async function control(node: string, action: "enable" | "disable" | "state") {
     const { stdout } = await call(node, [worker, heartbeat, action]);
