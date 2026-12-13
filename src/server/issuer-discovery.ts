@@ -1,6 +1,7 @@
 import { get } from "node:http";
 import type { Express } from "express";
 import {
+  OFFLINE_ACCESS_SCOPE,
   MCP_FILES_READ_SCOPE,
   MCP_FILES_WRITE_SCOPE,
   MCP_FILES_EDIT_SCOPE,
@@ -65,6 +66,7 @@ export function attachIssuerDiscovery(
     realm,
     issuer,
     request: issuerRequest,
+    enableOfflineAccess = false,
     enableFileReads = false,
     enableFileWrites = false,
     enableFileEdits = false,
@@ -77,6 +79,7 @@ export function attachIssuerDiscovery(
     realm: string;
     issuer: string;
     request: IssuerRequest;
+    enableOfflineAccess?: boolean;
     enableFileReads?: boolean;
     enableFileWrites?: boolean;
     enableFileEdits?: boolean;
@@ -101,12 +104,22 @@ export function attachIssuerDiscovery(
       ) {
         throw new Error("Unexpected identity provider metadata");
       }
+      if (
+        enableOfflineAccess &&
+        (!Array.isArray(data.scopes_supported) ||
+          !data.scopes_supported.includes(OFFLINE_ACCESS_SCOPE) ||
+          !Array.isArray(data.grant_types_supported) ||
+          !data.grant_types_supported.includes("refresh_token"))
+      ) {
+        throw new Error("Issuer does not advertise offline refresh");
+      }
       delete data.registration_endpoint;
       delete data.userinfo_endpoint;
       data.token_endpoint_auth_methods_supported = ["none"];
       // Advertise only the scopes supported by this connection.
       data.scopes_supported = [
         "openid",
+        ...(enableOfflineAccess ? [OFFLINE_ACCESS_SCOPE] : []),
         MCP_STATUS_SCOPE,
         ...(enableFileReads ? [MCP_FILES_READ_SCOPE] : []),
         ...(enableFileWrites ? [MCP_FILES_WRITE_SCOPE] : []),

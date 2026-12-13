@@ -50,6 +50,26 @@ test("missing token is denied", async () =>
   assert.equal((await access.check(undefined)).status, 401));
 test("approved identity can access status", async () =>
   assert.equal((await access.check("Bearer " + (await mint()))).status, 200));
+test("offline access permits renewal only and never grants MCP access", async () => {
+  const enabled = createMcpAccess({
+    issuer,
+    resource,
+    allowedSubject: approved,
+    resolveKey: async () => publicKey,
+    enableOfflineAccess: true,
+  });
+  assert.deepEqual(enabled.metadata.scopes_supported, [
+    "offline_access",
+    "mcp:status:read",
+  ]);
+  const check = async (options: TokenOptions) =>
+    (await enabled.check("Bearer " + (await mint(options)))).status;
+  assert.equal(await check({ scope: "offline_access" }), 403);
+  const scope = "offline_access mcp:status:read";
+  assert.equal(await check({ scope }), 200);
+  assert.equal(await check({ scope, exp: 1 }), 401);
+  assert.equal(await check({ scope, typ: "Offline" }), 401);
+});
 for (const [label, opts, status] of [
   ["wrong issuer", { iss: "https://other.invalid" }, 401],
   ["wrong audience", { aud: "https://other.invalid/mcp" }, 401],
