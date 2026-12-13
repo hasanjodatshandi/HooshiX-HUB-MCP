@@ -6,6 +6,7 @@ const jobSchema = defineEntity({
   properties: {
     id: p.text().primary(),
     account: p.text(),
+    device: p.text().nullable(),
     operation: p.text(),
     input: p.text(),
     background: p.integer(),

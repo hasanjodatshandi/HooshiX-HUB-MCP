@@ -34,14 +34,23 @@ export const deviceStatusTool: McpTool = {
       "device_status",
       {
         description:
-          "Report whether the device associated with the signed-in account is online.",
+          "List your paired devices, their IDs and online status. Use device_id to target a terminal or background command.",
         inputSchema: z.strictObject({}),
         annotations: { readOnlyHint: true },
       },
       async () => {
         const state = await readDeviceStatus(context);
+        const devices =
+          context.services.hub?.listDevices?.(context.subject) ?? [];
         return {
-          content: [{ type: "text", text: "Device status: " + state + "." }],
+          content: [
+            { type: "text", text: "Device status: " + state + "." },
+            ...devices.map((device) => ({
+              type: "text" as const,
+              text: JSON.stringify(device),
+            })),
+          ],
+          structuredContent: { state, devices },
         };
       },
     );

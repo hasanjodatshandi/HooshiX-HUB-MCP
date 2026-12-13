@@ -1,7 +1,8 @@
+import { deviceIdSchema } from "../device-id.js";
 import { z } from "zod/v4";
 import type { McpTool } from "../register-tools.js";
 import { PROJECTS_READ_SCOPE } from "./project-context.js";
-import { matchProject } from "./project-selection.js";
+import { matchProject, projectDeviceDetails } from "./project-selection.js";
 
 export const projectListTool: McpTool = {
   audience: "authenticated",
@@ -13,8 +14,11 @@ export const projectListTool: McpTool = {
       "project_list",
       {
         description:
-          "Use to list HooshiX projects or find a project by title before resuming it. If matchStatus is ambiguous, ask which project and do not open one; if not_found, do not inspect the device or files. Ordinary listing is active-only; choose archived or all explicitly. Reuse the cursor only with the same account, state, and search.",
+          "Use to list HooshiX projects or find a project by title before resuming it. If matchStatus is ambiguous, ask which project and do not open one; if not_found, do not inspect the device or files. Returns each project’s known device associations. Use device_id to filter by a paired device. Ordinary listing is active-only; choose archived or all explicitly. Reuse the cursor only with the same account, state, and search.",
         inputSchema: z.strictObject({
+          device_id: deviceIdSchema
+            .optional()
+            .describe("Device ID from device_status."),
           state: z.enum(["active", "archived", "all"]).optional(),
           query: z
             .string()
@@ -28,9 +32,19 @@ export const projectListTool: McpTool = {
         }),
         annotations: { readOnlyHint: true },
       },
-      async ({ query, cursor, state }) => {
+      async ({ query, cursor, state, device_id }) => {
+        const bindingId = device_id
+          ? (services.hub?.resolveDeviceBindingId?.(subject, device_id) ??
+            device_id)
+          : undefined;
         try {
-          const result = await store.list(subject, query, cursor, state);
+          const result = await store.list(
+            subject,
+            query,
+            cursor,
+            state,
+            bindingId,
+          );
           if (result.kind === "ok") {
             const match =
               query && !cursor
@@ -42,10 +56,18 @@ export const projectListTool: McpTool = {
                 : match?.kind === "not_found"
                   ? "No project matches."
                   : "HooshiX projects retrieved.";
+            const details = await projectDeviceDetails(
+              subject,
+              services,
+              result.projects.map(({ id }) => id),
+            );
             return {
               content: [{ type: "text", text: message }],
               structuredContent: {
-                projects: result.projects,
+                projects: result.projects.map((project) => ({
+                  ...project,
+                  devices: details(project.id),
+                })),
                 nextCursor: result.nextCursor,
                 ...(match ? { matchStatus: match.kind } : {}),
               },

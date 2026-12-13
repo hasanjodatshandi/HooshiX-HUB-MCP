@@ -10,7 +10,12 @@ export type ProjectRepository = {
     requestId: string,
   ): Promise<{ project: Project; creationName: string } | undefined>;
   get(owner: string, projectId: string): Promise<Project | undefined>;
-  insert(owner: string, requestId: string, project: Project): Promise<void>;
+  insert(
+    owner: string,
+    requestId: string,
+    project: Project,
+    deviceBindingId?: string,
+  ): Promise<void>;
 };
 
 export type CreateInput = { name: string; goal: string; requestId: string };
@@ -24,7 +29,11 @@ export function createProjects(
   now: () => number,
 ) {
   return {
-    async create(owner: string, input: CreateInput): Promise<CreateResult> {
+    async create(
+      owner: string,
+      input: CreateInput,
+      deviceBindingId?: string,
+    ): Promise<CreateResult> {
       if (
         !checkedText(owner, 256) ||
         !checkedText(input.name, 240) ||
@@ -48,7 +57,7 @@ export function createProjects(
           revision: 1,
           createdAt: now(),
         };
-        await repository.insert(owner, requestId, created);
+        await repository.insert(owner, requestId, created, deviceBindingId);
         return { kind: "ok", project: created };
       });
     },

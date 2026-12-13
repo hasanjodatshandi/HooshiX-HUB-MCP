@@ -34,7 +34,8 @@ type HubOptions = {
   backgroundRunnerDb?: string;
   createBackgroundRunner?: CreateRunnerLedger;
   skipProjectFileConfirmation?: boolean;
-  projectExecution?: Pick<ProjectWorkspaces, "get" | "canExecute">;
+  projectExecution?: Pick<ProjectWorkspaces, "get" | "canExecute"> &
+    Partial<Pick<ProjectWorkspaces, "list">>;
   bindProjectFolder?: import("./project-device-binding.js").BindDeviceProject;
   confirmProjectFolder?: import("./project-device-binding.js").BindDeviceProject;
   listDeviceProjects?: import("./project-device-binding.js").ListDeviceProjects;
@@ -57,7 +58,7 @@ import {
 import { createServer } from "node:http";
 import { createDeviceRequestHandler } from "./device-routes.js";
 import type { ProjectWorkspaces } from "./projects/application/workspaces.js";
-import { digest, type DeviceStore } from "./devices/domain.js";
+import { digest, publicDeviceId, type DeviceStore } from "./devices/domain.js";
 import { createDeviceRegistry } from "./devices/application/registry.js";
 import type { CreateRunnerLedger } from "./runner/application/ledger.js";
 
@@ -114,8 +115,9 @@ export function createHub(
     account: string,
     operation: DeviceOperation<R>,
     timeoutMs?: number,
+    deviceId?: string,
   ) {
-    const device = activeDevice(account);
+    const device = activeDevice(account, deviceId);
     if (!device || !jobs) return { error: "device_unavailable" } as const;
     const result = await jobs.run(
       device.keyHash,
@@ -128,6 +130,26 @@ export function createHub(
     return result;
   }
 
+  function terminalTarget(account: string, raw: unknown) {
+    if (!raw || typeof raw !== "object")
+      return { ok: false, error: "invalid_input" } as const;
+    const { device_id, ...command } = raw as Record<string, unknown>;
+    const request = parseTerminalRequest(command);
+    if (
+      !request ||
+      (device_id !== undefined &&
+        (typeof device_id !== "string" ||
+          !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(device_id)))
+    )
+      return { ok: false, error: "invalid_input" } as const;
+    if (device_id === undefined && registry.listDevices(account).length > 1)
+      return { ok: false, error: "device_selection_required" } as const;
+    const device = activeDevice(account, device_id);
+    return device
+      ? ({ ok: true, device, deviceId: device_id, request } as const)
+      : ({ ok: false, error: "device_unavailable" } as const);
+  }
+
   const openRunner =
     createBackgroundRunner ??
     (backgroundRunnerDb
@@ -138,8 +160,7 @@ export function createHub(
   const getRunnerLedger = () =>
     (runnerStartup ??= openRunner!(
       (account, keyHash) =>
-        canAccess(account) &&
-        registry.getForAccount(account)?.keyHash === keyHash,
+        canAccess(account) && registry.ownsKey(account, keyHash),
     ));
   const runnerRoute = openRunner
     ? async (
@@ -156,23 +177,24 @@ export function createHub(
   const sidebar =
     sidebarProjects &&
     createDeviceSidebarActions(sidebarProjects, {
-      async list(owner, source, cursor) {
+      async list(owner, device, source, cursor) {
         if (source === "runner")
           return openRunner
-            ? (await getRunnerLedger()).list(owner, 25, cursor)
+            ? (await getRunnerLedger()).list(owner, 25, cursor, device)
             : { jobs: [], nextBeforeJobId: null };
-        const rows = (await jobs?.listBackground(owner, cursor)) ?? [];
+        const rows = (await jobs?.listBackground(owner, cursor, device)) ?? [];
         return {
           jobs: rows.slice(0, 25),
           nextBeforeJobId: rows.length > 25 ? (rows[24]?.jobId ?? null) : null,
         };
       },
-      async delete(owner, source, id) {
+      async delete(owner, device, source, id) {
         if (source === "runner")
           return (
-            !!openRunner && (await getRunnerLedger()).removeFinished(owner, id)
+            !!openRunner &&
+            (await getRunnerLedger()).removeFinished(owner, id, device)
           );
-        return (await jobs?.removeFinished(owner, id)) ?? false;
+        return (await jobs?.removeFinished(owner, id, device)) ?? false;
       },
     });
   const server = createServer(
@@ -204,6 +226,13 @@ export function createHub(
         : undefined;
     },
     statusCredential: registry.statusCredential,
+    listDevices(account: string) {
+      return registry.listDevices(account).map(({ device_id, ...device }) => ({
+        ...device,
+        device_id: publicDeviceId(device_id),
+      }));
+    },
+    resolveDeviceBindingId: registry.resolveBindingId,
     ...(enableFileReads
       ? {
           readDeviceFile(
@@ -279,10 +308,9 @@ export function createHub(
     ...(enableTerminal
       ? {
           async runTerminal(account: string, input: unknown) {
-            const request = parseTerminalRequest(input);
-            if (!request) return { error: "invalid_input" } as const;
-            const device = activeDevice(account);
-            if (!device) return { error: "device_unavailable" } as const;
+            const target = terminalTarget(account, input);
+            if (!target.ok) return { error: target.error };
+            const { request } = target;
             return runDeviceOperation(
               account,
               {
@@ -296,6 +324,7 @@ export function createHub(
                 parseResult: parseTerminalResult,
               },
               request.timeoutMs + 10_000,
+              target.deviceId,
             );
           },
         }
@@ -303,13 +332,12 @@ export function createHub(
     ...(jobs && enableTerminal
       ? {
           submitBackgroundCommand(account: string, raw: unknown) {
-            const request = parseTerminalRequest(raw);
-            if (!request) return { error: "invalid_input" } as const;
-            const device = activeDevice(account);
-            if (!device) return { error: "device_unavailable" } as const;
+            const target = terminalTarget(account, raw);
+            if (!target.ok) return { error: target.error };
+            const { request } = target;
             return jobs.submit(
               account,
-              device.keyHash,
+              target.device.keyHash,
               {
                 name: terminalJobName,
                 input: {
@@ -327,9 +355,13 @@ export function createHub(
       : {}),
     ...(jobs
       ? {
-          submitBackgroundJob(account: string, operation: DeviceOperation) {
+          submitBackgroundJob(
+            account: string,
+            operation: DeviceOperation,
+            deviceId?: string,
+          ) {
             if (!backgroundOperations.has(operation.name)) return undefined;
-            const device = activeDevice(account);
+            const device = activeDevice(account, deviceId);
             return device
               ? jobs.submit(account, device.keyHash, operation)
               : undefined;

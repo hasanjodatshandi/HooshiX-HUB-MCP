@@ -45,6 +45,7 @@ export type RunnerRepository = {
     account: string,
     limit: number,
     beforeJobId?: string,
+    device?: string,
   ): Promise<RunnerListEntry[]>;
   listReports(
     account: string,
@@ -55,7 +56,11 @@ export type RunnerRepository = {
     identity: RunnerIdentity,
     withProfile: boolean,
   ): Promise<PendingRunnerJob[]>;
-  removeFinished(account: string, id: string): Promise<boolean>;
+  removeFinished(
+    account: string,
+    id: string,
+    device?: string,
+  ): Promise<boolean>;
   cancelQueued(account: string, id: string): Promise<void>;
   requestCancellation(id: string): Promise<void>;
   isCancellationRequested(id: string): Promise<boolean>;
@@ -157,10 +162,26 @@ export function createRunnerLedger(
       });
     },
     result: store.getJob,
-    async list(account: string, limit: number, beforeJobId?: string) {
+    async list(
+      account: string,
+      limit: number,
+      beforeJobId?: string,
+      device?: string,
+    ) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 50) return;
-      if (beforeJobId && !(await store.getJob(account, beforeJobId))) return;
-      const records = await store.listJobs(account, limit + 1, beforeJobId);
+      if (
+        beforeJobId &&
+        !(await (device
+          ? store.getDeviceJob({ account, device }, beforeJobId)
+          : store.getJob(account, beforeJobId)))
+      )
+        return;
+      const records = await store.listJobs(
+        account,
+        limit + 1,
+        beforeJobId,
+        device,
+      );
       const jobs = records
         .slice(0, limit)
         .map(({ id, status, percent, project }) => ({
@@ -191,8 +212,8 @@ export function createRunnerLedger(
         moreRetainedReports: entries.length > limit,
       };
     },
-    removeFinished: (account: string, id: string) =>
-      store.write((tx) => tx.removeFinished(account, id)),
+    removeFinished: (account: string, id: string, device?: string) =>
+      store.write((tx) => tx.removeFinished(account, id, device)),
     async cancel(account: string, id: string) {
       return store.write(async (transaction) => {
         const job = await transaction.getJob(account, id);

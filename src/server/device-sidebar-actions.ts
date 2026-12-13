@@ -1,3 +1,4 @@
+import { projectDeviceId } from "./devices/domain.js";
 import { z } from "zod/v4";
 import type { ProjectServices } from "./projects/application/services.js";
 
@@ -58,33 +59,44 @@ export function createDeviceSidebarActions(
   jobs: {
     list(
       owner: string,
+      device: string,
       source: "runner" | "device",
       cursor?: string,
     ): Promise<object | undefined>;
     delete(
       owner: string,
+      device: string,
       source: "runner" | "device",
       id: string,
     ): Promise<boolean>;
   },
 ) {
-  return async (owner: string, raw: unknown, current: () => boolean) => {
+  return async (
+    owner: string,
+    device: string,
+    raw: unknown,
+    current: () => boolean,
+  ) => {
     const checked = input.safeParse(raw);
     if (!checked.success) return { error: "invalid_input" };
     const action = checked.data;
     if (!current()) return { error: "unauthorized" };
     if (action.action === "list_jobs")
       return (
-        (await jobs.list(owner, action.source, action.beforeJobId)) ?? {
+        (await jobs.list(owner, device, action.source, action.beforeJobId)) ?? {
           error: "not_found",
         }
       );
     if (action.action === "delete_job")
-      return (await jobs.delete(owner, action.source, action.jobId))
+      return (await jobs.delete(owner, device, action.source, action.jobId))
         ? { ok: true }
         : { error: "job_not_finished_or_not_found" };
     if (action.action === "create_project") {
-      const created = await projects.create(owner, action);
+      const created = await projects.create(
+        owner,
+        action,
+        projectDeviceId(device),
+      );
       return created.kind === "ok"
         ? { project: created.project }
         : { error: created.kind };

@@ -29,6 +29,7 @@ export type DeviceJobStore = {
     operation: DeviceOperation,
     background: boolean,
     timeoutMs: number,
+    device?: string,
   ): Promise<boolean>;
   dispatch(id: string): Promise<boolean>;
   finish(
@@ -53,8 +54,13 @@ export type DeviceJobStore = {
   listBackground(
     account: string,
     before?: string,
+    device?: string,
   ): Promise<{ jobId: string; operation: string; status: DeviceJobStatus }[]>;
-  removeFinished(account: string, id: string): Promise<boolean>;
+  removeFinished(
+    account: string,
+    id: string,
+    device?: string,
+  ): Promise<boolean>;
   prune(): Promise<void>;
   close(): Promise<void>;
 };

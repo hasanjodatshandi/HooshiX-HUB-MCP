@@ -61,7 +61,8 @@ export async function openProjectStore(
       transaction,
       now,
     );
-    const records = createProjectRecords(recordsRepository(manager), mutate);
+    const repositoryRecords = recordsRepository(manager);
+    const records = createProjectRecords(repositoryRecords, mutate);
     return {
       ...createProjects(repository, transaction, now),
       getContext(owner, id) {
@@ -72,6 +73,7 @@ export async function openProjectStore(
             : undefined;
         });
       },
+      projectDevices: repositoryRecords.deviceAssociations,
       workspaces: createProjectWorkspaces(
         workspaceRepository(manager),
         transaction,

@@ -56,6 +56,7 @@ export type RecordsRepository = {
     query: string,
     state: ProjectState,
     limit: number,
+    deviceBindingId?: string,
   ): Promise<ProjectListRow[]>;
   context(owner: string, projectId: string): Promise<ProjectContext>;
   rename(owner: string, projectId: string, name: string): Promise<void>;
@@ -104,6 +105,7 @@ export function createProjectRecords(
       query = "",
       cursor = "",
       state: ProjectState = "active",
+      deviceBindingId?: string,
     ) {
       if (
         (query && !checkedText(query, 240)) ||
@@ -116,6 +118,7 @@ export function createProjectRecords(
         query,
         state,
         pageSize + 1,
+        deviceBindingId,
       );
       const projects = rows
         .slice(0, pageSize)

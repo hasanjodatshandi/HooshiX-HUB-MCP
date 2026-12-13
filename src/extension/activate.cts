@@ -112,6 +112,7 @@ export function createExtensionSession(
       projectFolders,
       folders,
       localWorkspaceAllowed,
+      view.refresh,
     ),
     ...workFolders.registerCommands(),
   );

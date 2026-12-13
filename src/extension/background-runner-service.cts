@@ -194,7 +194,17 @@ async function main() {
           }),
           { mode: 0o600 },
         );
-        renameSync(tmp, destination);
+        try {
+          renameSync(tmp, destination);
+        } catch (error) {
+          // A Windows reader can briefly hold the heartbeat open while the worker is healthy.
+          const code = (error as NodeJS.ErrnoException).code;
+          if (
+            process.platform !== "win32" ||
+            (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")
+          )
+            throw error;
+        }
         if (!accepting && active === 0) {
           await syncing;
           break;

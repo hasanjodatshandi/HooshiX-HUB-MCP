@@ -125,7 +125,13 @@ test("sidebar loads the selected project's memories without showing stale result
     () => state,
     () => token,
     {
-      async listFolderProjects() {
+      async listFolderProjects(
+        _token: string,
+        _cursor?: string,
+        _signal?: AbortSignal,
+        scope?: "device",
+      ) {
+        assert.equal(scope, "device");
         return { projects: hubProjects, nextCursor: null };
       },
       async listProjectMemories(_token, id) {
@@ -158,7 +164,7 @@ test("sidebar loads the selected project's memories without showing stale result
     const empty = await get(projects);
     assert.deepEqual(
       empty.map((row) => row.label),
-      ["No projects found.", "Refresh Projects"],
+      ["No projects on this device.", "Refresh Projects"],
     );
     hubProjects = [a, b];
     expand!({ element: projects });

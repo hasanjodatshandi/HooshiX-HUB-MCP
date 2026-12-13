@@ -114,7 +114,15 @@ export function createBackgroundRunnerControls(
     inspection = true;
     try {
       const current = await manager.inspect();
-      if (revision === at && !busy) show(describeRunner(current));
+      if (revision === at && !busy) {
+        show(describeRunner(current));
+        if (
+          current.enabled &&
+          current.state === "stopped" &&
+          "recover" in manager
+        )
+          await manager.recover().catch(() => undefined);
+      }
     } catch {
       if (revision === at && !busy)
         show({ label: "Status unavailable", icon: "warning" });

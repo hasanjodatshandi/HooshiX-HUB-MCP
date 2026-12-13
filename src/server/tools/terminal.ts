@@ -1,3 +1,4 @@
+import { deviceIdSchema } from "./device-id.js";
 import { z } from "zod/v4";
 import { MCP_TERMINAL_SCOPE } from "../../mcp-access.js";
 import type { McpTool } from "./register-tools.js";
@@ -14,6 +15,11 @@ export const terminalTool: McpTool = {
         description:
           "Run any shell command on the connected device (Linux, macOS, or Windows) and return stdout, stderr, the exit code, and whether it timed out. There is no command restriction or sandbox. When the command uses sudo, VS Code asks the user for the password before it runs; cancelling the prompt cancels the command. Default timeout is 10 minutes (max 1 hour), and stdout plus stderr share a 10 MiB cap marked as truncated.",
         inputSchema: z.strictObject({
+          device_id: deviceIdSchema
+            .optional()
+            .describe(
+              "Device ID from device_status. Required with multiple paired devices.",
+            ),
           command: z
             .string()
             .min(1)

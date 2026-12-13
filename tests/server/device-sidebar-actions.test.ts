@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import { createHub } from "../../out/server/hub.js";
 import { openProjectStore } from "../../out/server/project-store.js";
 import { openDeviceJobStore } from "../../out/server/device-job-store.js";
 import { openRunnerLedger } from "../../out/server/background-runner-ledger.js";
-import { digest } from "../../out/server/devices/domain.js";
+import { digest, projectDeviceId } from "../../out/server/devices/domain.js";
 
 test("the paired sidebar manages owned projects, notes and finished job history", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "hooshix-sidebar-"));
@@ -20,6 +20,8 @@ test("the paired sidebar manages owned projects, notes and finished job history"
     {
       bindProjectFolder: projects.workspaces.bind,
       sidebarProjects: projects,
+      listDeviceProjects: (owner, cursor, device) =>
+        projects.list(owner, "", cursor, "active", device),
       jobStore: journal,
       enableTerminal: true,
       createBackgroundRunner: async (active) =>
@@ -53,6 +55,16 @@ test("the paired sidebar manages owned projects, notes and finished job history"
     .deviceToken as string;
   const other = (await (await post("/pair/oauth", "other")).json())
     .deviceToken as string;
+  const secondDevice = randomBytes(32).toString("base64url");
+  assert.equal(
+    (
+      await post("/pair/oauth", "owner", {
+        deviceKey: secondDevice,
+        deviceName: "Second device",
+      })
+    ).status,
+    200,
+  );
   const action = (body: object, key = owner) =>
     post("/project-folders/bind", key, body);
   const create = {
@@ -68,6 +80,29 @@ test("the paired sidebar manages owned projects, notes and finished job history"
   } = await initial.json();
   assert.match(projectId, /^[0-9a-f-]{36}$/);
   assert.equal((await (await action(create)).json()).project.id, projectId);
+  const scopedProjects = { action: "list", scope: "device" };
+  assert.deepEqual((await (await action(scopedProjects)).json()).projects, [
+    { id: projectId, name: "Sidebar QA" },
+  ]);
+  assert.equal(await projects.workspaces.get("owner", projectId), undefined);
+  assert.ok(
+    await projects.workspaces.bind("owner", {
+      projectId,
+      deviceBindingId: projectDeviceId(digest(owner)),
+      folderGrantId: randomUUID(),
+    }),
+  );
+  assert.deepEqual((await (await action(scopedProjects)).json()).projects, [
+    { id: projectId, name: "Sidebar QA" },
+  ]);
+  assert.deepEqual(
+    (await (await action(scopedProjects, secondDevice)).json()).projects,
+    [],
+  );
+  assert.deepEqual(
+    (await (await action({ action: "list" }, secondDevice)).json()).projects,
+    [{ id: projectId, name: "Sidebar QA" }],
+  );
   const rename = {
     action: "rename_project",
     projectId,
@@ -108,6 +143,7 @@ test("the paired sidebar manages owned projects, notes and finished job history"
   assert.equal((await post("/poll", owner)).status, 200);
   const queued = await hub.submitBackgroundCommand!("owner", {
     command: "printf x",
+    device_id: projectDeviceId(digest(owner)),
   });
   assert.ok(queued && "jobId" in queued);
   const list = { action: "list_jobs", source: "device" };
@@ -136,6 +172,9 @@ test("the paired sidebar manages owned projects, notes and finished job history"
     200,
   );
   assert.equal((await action(remove, other)).status, 409);
+  assert.deepEqual((await (await action(list, secondDevice)).json()).jobs, []);
+  assert.equal((await action(remove, secondDevice)).status, 409);
+  assert.ok(await hub.backgroundJobResult!("owner", queued.jobId));
   assert.equal((await action(remove)).status, 200);
   assert.deepEqual((await (await action(list)).json()).jobs, []);
 
@@ -172,6 +211,16 @@ test("the paired sidebar manages owned projects, notes and finished job history"
     runnerJob.id,
   );
   assert.equal((await action(runnerRemove, other)).status, 409);
+  assert.deepEqual(
+    (
+      await (
+        await action({ action: "list_jobs", source: "runner" }, secondDevice)
+      ).json()
+    ).jobs,
+    [],
+  );
+  assert.equal((await action(runnerRemove, secondDevice)).status, 409);
+  assert.ok(await ledger!.result("owner", runnerJob.id));
   assert.equal((await action(runnerRemove)).status, 200);
   assert.equal(await ledger!.logs("owner", runnerJob.id, 10), undefined);
 

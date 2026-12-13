@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -40,6 +41,7 @@ async function start(path: string) {
   });
   const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
   return {
+    store,
     async request(bearer: string, method: string, params: object = {}) {
       const response = await fetch(url + "/mcp", {
         method: "POST",
@@ -535,10 +537,11 @@ test("ambiguous HooshiX titles return choices without opening a project", async 
     assert.deepEqual(ambiguity.structuredContent, {
       error: "ambiguous_project",
       choices: [
-        { id, name: "تست حافظهٔ هوشیکس" },
+        { id, name: "تست حافظهٔ هوشیکس", devices: [] },
         {
           id: second.result.structuredContent.project.id,
           name: "تست حافظهٔ هوشیکس - نمونهٔ دوم",
+          devices: [],
         },
       ].sort((a, b) => a.id.localeCompare(b.id)),
       moreMatches: false,
@@ -555,7 +558,48 @@ test("ambiguous HooshiX titles return choices without opening a project", async 
     assert.deepEqual((await byName("چتر آبی ۷۴۱")).result.structuredContent, {
       error: "not_found",
     });
-    await create("تست حافظهٔ هوشیکس", "duplicate-exact");
+    const duplicate = await create("تست حافظهٔ هوشیکس", "duplicate-exact");
+    const duplicateId = duplicate.result.structuredContent.project.id;
+    // Device identifiers are hexadecimal hashes rendered in a GUID shape.
+    const windows = "04856e93-a1d1-4c1e-00f4-01b06f042629";
+    const linux = "6672795f-210e-d765-071d-47f0cc58fffa";
+    for (const [projectId, deviceBindingId] of [
+      [id, linux],
+      [duplicateId, windows],
+    ]) {
+      assert.ok(
+        await hub.store.workspaces.bind(
+          "a",
+          {
+            projectId,
+            deviceBindingId: deviceBindingId!,
+            folderGrantId: randomUUID(),
+          },
+          "execute",
+        ),
+      );
+    }
+    const selected = (
+      await call("project_context", {
+        projectName: "تست حافظهٔ هوشیکس",
+        device_id: windows,
+      })
+    ).result.structuredContent;
+    assert.equal(selected.project.id, duplicateId);
+    assert.deepEqual(selected.devices, [
+      { device_id: windows, linked: true, createdHere: false },
+    ]);
+    const narrowed = (await call("project_list", { device_id: linux })).result
+      .structuredContent.projects;
+    assert.deepEqual(
+      narrowed.map(({ id }: { id: string }) => id),
+      [id],
+    );
+    assert.deepEqual(
+      (await call("project_context", { projectId: id, device_id: windows }))
+        .result.structuredContent,
+      { error: "not_found" },
+    );
     assert.equal(
       (await byName("تست حافظهٔ هوشیکس")).result.structuredContent.choices
         .length,

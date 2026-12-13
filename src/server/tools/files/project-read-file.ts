@@ -1,3 +1,4 @@
+import { deviceIdSchema } from "../device-id.js";
 import { z } from "zod/v4";
 import { MCP_FILES_READ_SCOPE } from "../../../mcp-access.js";
 import { PROJECTS_READ_SCOPE } from "../projects/project-context.js";
@@ -16,6 +17,11 @@ export const projectReadFileTool: McpTool = {
           "Read UTF-8 text inside the approved Execute project. Use a relative path. Supply startLine and endLine together for a 1-based inclusive range, or use offset for byte chunks. Follow nextLine or nextOffset only in its matching mode. followImports optionally scans bounded local JS/TS dependencies without executing code.",
         inputSchema: z.strictObject({
           projectId: z.uuid(),
+          device_id: deviceIdSchema
+            .optional()
+            .describe(
+              "Device ID from device_status. Required when this project is linked on multiple devices.",
+            ),
           path: z.string().min(1).max(240),
           offset: z
             .number()
@@ -46,6 +52,7 @@ export const projectReadFileTool: McpTool = {
         endLine,
         chunkBytes,
         followImports,
+        device_id,
       }) => {
         const lines = startLine !== undefined || endLine !== undefined;
         if (
@@ -72,6 +79,7 @@ export const projectReadFileTool: McpTool = {
             ? { startLine, endLine }
             : undefined,
           followImports === true,
+          device_id,
         );
         if ("error" in result)
           return {
