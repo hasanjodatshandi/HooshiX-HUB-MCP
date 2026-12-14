@@ -41,7 +41,24 @@ export function createNativeIdentity(
   });
   app.use(
     cfg.prefix,
-    panelRouter(store, service, cfg, extras),
+    panelRouter(store, service, cfg, {
+      ...extras,
+      closeBrowserSession: async (req, res) => {
+        const name = provider.cookieName("session");
+        const { cookies } = provider.createContext(req, res);
+        const opts = {
+          signed: true,
+          secure: cfg.secure,
+          sameSite: "lax" as const,
+        };
+        const id = cookies.get(name, opts);
+        if (id) {
+          // Browser logout does not revoke offline grants or registered devices.
+          await (await provider.Session.find(id))?.destroy();
+        }
+        cookies.set(name, null, opts);
+      },
+    }),
     interactionRouter(provider, service, cfg),
   );
   app.post(cfg.prefix + "/device", formBody, (req, res, next) => {

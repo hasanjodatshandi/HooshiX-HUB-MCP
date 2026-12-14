@@ -223,6 +223,28 @@ test("self-registered account gets ChatGPT OAuth, status scope and durable refre
   });
   assert.equal(token.payload.sub, user.id);
   assert.equal(token.payload.scope, "mcp:status:read");
+  assert.equal(
+    (await call(login, { email: user.email, password })).status,
+    303,
+  );
+  assert.equal((await call(prefix + "/console/logout", {}, false)).status, 403);
+  const oldBrowserSession = new Map(
+    [...cookies].filter(
+      ([key]) => key === "_session" || key === "_session.sig",
+    ),
+  );
+  assert.equal(oldBrowserSession.size, 2, "OAuth browser session exists");
+  assert.equal((await call(prefix + "/console/logout", {})).status, 303);
+  assert.equal((await call(prefix + "/console")).status, 303);
+  // A stale browser must not resume a session invalidated by panel logout.
+  for (const [key, value] of oldBrowserSession) cookies.set(key, value);
+  const reconnect = new URL(auth);
+  reconnect.searchParams.set("state", randomBytes(16).toString("base64url"));
+  const result = await call(reconnect.href);
+  const interaction = address(result.headers.get("location") ?? "/");
+  assert.ok(interaction.pathname.startsWith(prefix + "/interaction/"));
+  assert.match(await (await call(interaction.href)).text(), /name="password"/);
+
   await store.close();
   store = await NativeAuthStore.open(dir);
   app = createNativeIdentity(cfg, store, readIdentityKeys(dir)).app;

@@ -252,6 +252,40 @@ test("self-registered account automatically gets a VS Code pairing token and can
       [["self-service-device", "ready"]],
     );
     assert.deepEqual(hub.listDevices("another-user"), []);
+    assert.equal(
+      (await call(prefix + "/console/login", { email: user.email, password }))
+        .status,
+      303,
+    );
+    assert.equal((await call(prefix + "/console/logout", {})).status, 303);
+    const freshDevice = await call(prefix + "/device/authorize", {
+      client_id: "hooshix-device",
+      scope: "device:pair",
+    });
+    assert.equal(freshDevice.status, 200);
+    const { verification_uri_complete: freshUrl, user_code: freshCode } =
+      (await freshDevice.json()) as {
+        verification_uri_complete: string;
+        user_code: string;
+      };
+    const freshPage = await call(freshUrl);
+    const freshProof = field(await freshPage.text(), "device_tab");
+    assert.ok(freshProof);
+    let next = await call(prefix + "/device", {
+      user_code: freshCode,
+      device_tab: freshProof,
+      confirm: "yes",
+    });
+    for (let i = 0; i < 10 && next.headers.get("location"); i++) {
+      next = await call(next.headers.get("location")!);
+    }
+    assert.match(await next.text(), /name="password"/);
+    const stillConnected = await fetch(hubUrl + "/poll", {
+      method: "POST",
+      headers: { authorization: "Bearer " + key },
+    });
+    assert.equal(stillConnected.status, 200);
+
     assert.deepEqual(
       policy.filter(user.id, ["mcp:status:read", "mcp:terminal:shell"]),
       ["mcp:status:read"],
