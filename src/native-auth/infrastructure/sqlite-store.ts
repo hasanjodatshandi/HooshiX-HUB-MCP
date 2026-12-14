@@ -44,7 +44,10 @@ export class NativeAuthStore {
     const time = now();
     await this.database.transaction(async (db) => {
       await db.deleteFrom("oauth").where("expires", "<=", time).execute();
-      await db.deleteFrom("email_actions").where("expires", "<=", time).execute();
+      await db
+        .deleteFrom("email_actions")
+        .where("expires", "<=", time)
+        .execute();
       await db
         .deleteFrom("panel_sessions")
         .where("expires", "<=", time)
@@ -129,93 +132,182 @@ export class NativeAuthStore {
     return normalize(row);
   }
   async emailVerified(id: string) {
-    return !!(await this.db.selectFrom("verified_emails").select("account_id")
-      .where("account_id", "=", id).executeTakeFirst());
+    return !!(await this.db
+      .selectFrom("verified_emails")
+      .select("account_id")
+      .where("account_id", "=", id)
+      .executeTakeFirst());
   }
-  async issueEmailAction(kind: EmailAction, email: string, name: string, id?: string) {
+  async issueEmailAction(
+    kind: EmailAction,
+    email: string,
+    name: string,
+    id?: string,
+  ) {
     const time = now();
     const token = randomBytes(32).toString("base64url");
     return this.database.transaction(async (db) => {
-      const current = await db.selectFrom("accounts").select(["id", "active"])
-        .where("email", "=", email).executeTakeFirst();
-      const verified = current && await db.selectFrom("verified_emails").select("account_id")
-        .where("account_id", "=", current.id).executeTakeFirst();
+      const current = await db
+        .selectFrom("accounts")
+        .select(["id", "active"])
+        .where("email", "=", email)
+        .executeTakeFirst();
+      const verified =
+        current &&
+        (await db
+          .selectFrom("verified_emails")
+          .select("account_id")
+          .where("account_id", "=", current.id)
+          .executeTakeFirst());
       if (kind === "signup") {
         if (current || name.length < 1 || name.length > 100) return undefined;
       } else {
         if (current?.active !== 1) return undefined;
-        if (kind === "verify" && (!id || id !== current.id || verified)) return undefined;
+        if (kind === "verify" && (!id || id !== current.id || verified))
+          return undefined;
         if (kind === "reset" && !verified) return undefined;
       }
-      await db.insertInto("email_actions").values({
-        hash: digest(token), kind, email, name: kind === "signup" ? name : "",
-        account_id: current?.id ?? null,
-        expires: time + (kind === "reset" ? 30 * 60 : 60 * 60),
-      }).execute();
+      await db
+        .insertInto("email_actions")
+        .values({
+          hash: digest(token),
+          kind,
+          email,
+          name: kind === "signup" ? name : "",
+          account_id: current?.id ?? null,
+          expires: time + (kind === "reset" ? 30 * 60 : 60 * 60),
+        })
+        .execute();
       return token;
     });
   }
-  async completeEmailAction(kind: EmailAction, token: string, password: string) {
+  async completeEmailAction(
+    kind: EmailAction,
+    token: string,
+    password: string,
+  ) {
     if (!validEmailTicket(token)) return false;
     const hash = digest(token);
-    const ticket = await this.db.selectFrom("email_actions").selectAll()
-      .where("hash", "=", hash).where("kind", "=", kind)
-      .where("expires", ">", now()).executeTakeFirst();
+    const ticket = await this.db
+      .selectFrom("email_actions")
+      .selectAll()
+      .where("hash", "=", hash)
+      .where("kind", "=", kind)
+      .where("expires", ">", now())
+      .executeTakeFirst();
     if (!ticket) return false;
     let encoded: { salt: string; hash: string } | undefined;
     if (kind !== "verify") {
-      try { accountInput(ticket.email, ticket.name || "Account", password); }
-      catch { return false; }
+      try {
+        accountInput(ticket.email, ticket.name || "Account", password);
+      } catch {
+        return false;
+      }
       encoded = await this.passwords.encode(password);
     }
     return this.database.transaction(async (db) => {
-      const used = await db.deleteFrom("email_actions").where("hash", "=", hash)
-        .where("kind", "=", kind).where("expires", ">", now()).returningAll().executeTakeFirst();
+      const used = await db
+        .deleteFrom("email_actions")
+        .where("hash", "=", hash)
+        .where("kind", "=", kind)
+        .where("expires", ">", now())
+        .returningAll()
+        .executeTakeFirst();
       if (!used) return false;
-      const current = await db.selectFrom("accounts").select(["id", "active"])
-        .where("email", "=", used.email).executeTakeFirst();
+      const current = await db
+        .selectFrom("accounts")
+        .select(["id", "active"])
+        .where("email", "=", used.email)
+        .executeTakeFirst();
       if (kind === "signup") {
         if (current || !encoded || used.account_id) return false;
         const id = randomUUID();
-        await db.insertInto("accounts").values({
-          id, email: used.email, name: used.name, ...encoded,
-          active: 1, admin: 0, permissions: JSON.stringify([...defaultPermissions, DEVICE_PAIR]),
-        }).execute();
-        await db.insertInto("verified_emails").values({ account_id: id, verified_at: now() }).execute();
-        await db.deleteFrom("email_actions").where("email", "=", used.email)
-          .where("kind", "=", kind).execute();
+        await db
+          .insertInto("accounts")
+          .values({
+            id,
+            email: used.email,
+            name: used.name,
+            ...encoded,
+            active: 1,
+            admin: 0,
+            permissions: JSON.stringify([...defaultPermissions, DEVICE_PAIR]),
+          })
+          .execute();
+        await db
+          .insertInto("verified_emails")
+          .values({ account_id: id, verified_at: now() })
+          .execute();
+        await db
+          .deleteFrom("email_actions")
+          .where("email", "=", used.email)
+          .where("kind", "=", kind)
+          .execute();
         return true;
       }
-      if (!current || current.active !== 1 || current.id !== used.account_id) return false;
+      if (!current || current.active !== 1 || current.id !== used.account_id)
+        return false;
       if (kind === "verify") {
-        await db.insertInto("verified_emails").values({
-          account_id: current.id, verified_at: now(),
-        }).onConflict((conflict) => conflict.column("account_id").doNothing()).execute();
+        await db
+          .insertInto("verified_emails")
+          .values({
+            account_id: current.id,
+            verified_at: now(),
+          })
+          .onConflict((conflict) => conflict.column("account_id").doNothing())
+          .execute();
       } else {
-        const verified = await db.selectFrom("verified_emails").select("account_id")
-          .where("account_id", "=", current.id).executeTakeFirst();
+        const verified = await db
+          .selectFrom("verified_emails")
+          .select("account_id")
+          .where("account_id", "=", current.id)
+          .executeTakeFirst();
         if (!verified || !encoded) return false;
-        await db.updateTable("accounts").set(encoded).where("id", "=", current.id).execute();
+        await db
+          .updateTable("accounts")
+          .set(encoded)
+          .where("id", "=", current.id)
+          .execute();
         await this.revoke(db, current.id);
       }
-      await db.deleteFrom("email_actions").where("email", "=", used.email)
-        .where("kind", "=", kind).execute();
+      await db
+        .deleteFrom("email_actions")
+        .where("email", "=", used.email)
+        .where("kind", "=", kind)
+        .execute();
       return true;
     });
   }
   async changeOwnPassword(id: string, previous: string, password: string) {
-    const row = await this.db.selectFrom("accounts").selectAll()
-      .where("id", "=", id).where("active", "=", 1).executeTakeFirst();
-    if (!row || Buffer.byteLength(previous) > 256 || previous === password) return false;
-    try { accountInput(row.email, row.name, password); } catch { return false; }
-    if (!await this.passwords.verify(previous, row)) return false;
+    const row = await this.db
+      .selectFrom("accounts")
+      .selectAll()
+      .where("id", "=", id)
+      .where("active", "=", 1)
+      .executeTakeFirst();
+    if (!row || Buffer.byteLength(previous) > 256 || previous === password)
+      return false;
+    try {
+      accountInput(row.email, row.name, password);
+    } catch {
+      return false;
+    }
+    if (!(await this.passwords.verify(previous, row))) return false;
     const encoded = await this.passwords.encode(password);
     return this.database.transaction(async (db) => {
-      const updated = await db.updateTable("accounts").set(encoded)
-        .where("id", "=", id).where("active", "=", 1).where("hash", "=", row.hash).executeTakeFirst();
+      const updated = await db
+        .updateTable("accounts")
+        .set(encoded)
+        .where("id", "=", id)
+        .where("active", "=", 1)
+        .where("hash", "=", row.hash)
+        .executeTakeFirst();
       if (updated.numUpdatedRows !== 1n) return false;
-      await db.deleteFrom("email_actions").where("account_id", "=", id)
-        .where("kind", "=", "reset").execute();
+      await db
+        .deleteFrom("email_actions")
+        .where("account_id", "=", id)
+        .where("kind", "=", "reset")
+        .execute();
       await this.revoke(db, id);
       return true;
     });

@@ -89,8 +89,16 @@ export function LoginView({
         </label>
         <button>ورود</button>
       </form>
-      {registration && <p><a href={registration}>ساخت حساب</a></p>}
-      {forgotten && <p><a href={forgotten}>رمز عبورم را فراموش کرده‌ام</a></p>}
+      {registration && (
+        <p>
+          <a href={registration}>ساخت حساب</a>
+        </p>
+      )}
+      {forgotten && (
+        <p>
+          <a href={forgotten}>رمز عبورم را فراموش کرده‌ام</a>
+        </p>
+      )}
     </section>
   );
 }
@@ -128,8 +136,18 @@ export function CreateAccountForm({ action }: { action: string }) {
     </form>
   );
 }
-export function AccountView({ base, user, devices, emailVerified, verifyAllowed }: {
-  base: string; user: Account; devices?: ReactNode; emailVerified?: boolean; verifyAllowed?: boolean;
+export function AccountView({
+  base,
+  user,
+  devices,
+  emailVerified,
+  verifyAllowed,
+}: {
+  base: string;
+  user: Account;
+  devices?: ReactNode;
+  emailVerified?: boolean;
+  verifyAllowed?: boolean;
 }) {
   return (
     <>
@@ -139,11 +157,19 @@ export function AccountView({ base, user, devices, emailVerified, verifyAllowed 
       {devices}
       <section>
         <h2>امنیت حساب</h2>
-        <p>{emailVerified ? "ایمیل تأیید شده است." : "ایمیل هنوز تأیید نشده است."}</p>
-        {!emailVerified && verifyAllowed && <form method="post" action={base + "/verify-email/request"}>
-          <button className="secondary">ارسال ایمیل تأیید</button>
-        </form>}
-        <p><a href={base + "/change-password"}>تغییر رمز عبور</a></p>
+        <p>
+          {emailVerified
+            ? "ایمیل تأیید شده است."
+            : "ایمیل هنوز تأیید نشده است."}
+        </p>
+        {!emailVerified && verifyAllowed && (
+          <form method="post" action={base + "/verify-email/request"}>
+            <button className="secondary">ارسال ایمیل تأیید</button>
+          </form>
+        )}
+        <p>
+          <a href={base + "/change-password"}>تغییر رمز عبور</a>
+        </p>
       </section>
       <section>
         <h2>مجوز ابزارها</h2>

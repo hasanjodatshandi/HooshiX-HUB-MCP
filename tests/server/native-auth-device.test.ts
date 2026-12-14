@@ -48,7 +48,9 @@ test("self-registered account automatically gets a VS Code pairing token and can
   generateIdentityKeys(dir);
   const messages: EmailActionMessage[] = [];
   const { app } = createNativeIdentity(cfg, store, readIdentityKeys(dir), {
-    emailSender: async (message) => { messages.push(message); },
+    emailSender: async (message) => {
+      messages.push(message);
+    },
   });
   server.on("request", app);
   t.after(async () => {
@@ -83,7 +85,14 @@ test("self-registered account automatically gets a VS Code pairing token and can
     }
     return r;
   }
-  const user = await selfSignupFixture(store, call, prefix, messages, "self-device@example.invalid", password);
+  const user = await selfSignupFixture(
+    store,
+    call,
+    prefix,
+    messages,
+    "self-device@example.invalid",
+    password,
+  );
   const startDevice = await call(prefix + "/device/authorize", {
     client_id: "hooshix-device",
     scope: "device:pair",
@@ -206,28 +215,49 @@ test("self-registered account automatically gets a VS Code pairing token and can
     }),
   );
   const policy = openNativeAccountPolicy(dir);
-  const hub = createHub({}, {
-    isAccountActive: policy.active,
-    verifyPairToken: createPairTokenVerifier({
-      issuer: cfg.issuer, audience: origin + "/pair/oauth",
-      clientId: "hooshix-device", resolveKey: jwks,
-    }),
-  });
+  const hub = createHub(
+    {},
+    {
+      isAccountActive: policy.active,
+      verifyPairToken: createPairTokenVerifier({
+        issuer: cfg.issuer,
+        audience: origin + "/pair/oauth",
+        clientId: "hooshix-device",
+        resolveKey: jwks,
+      }),
+    },
+  );
   const hubUrl = await hub.listen();
   try {
     const key = randomBytes(32).toString("base64url");
     const connected = await fetch(hubUrl + "/pair/oauth", {
       method: "POST",
-      headers: { authorization: "Bearer " + pair.access_token, "content-type": "application/json" },
-      body: JSON.stringify({ deviceKey: key, deviceName: "self-service-device" }),
+      headers: {
+        authorization: "Bearer " + pair.access_token,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        deviceKey: key,
+        deviceName: "self-service-device",
+      }),
     });
     assert.equal(connected.status, 200);
     const heartbeat = await fetch(hubUrl + "/poll", {
-      method: "POST", headers: { authorization: "Bearer " + key },
+      method: "POST",
+      headers: { authorization: "Bearer " + key },
     });
     assert.equal(heartbeat.status, 200);
-    assert.deepEqual(hub.listDevices(user.id).map((dev)=>[dev.name,dev.state]), [["self-service-device","ready"]]);
+    assert.deepEqual(
+      hub.listDevices(user.id).map((dev) => [dev.name, dev.state]),
+      [["self-service-device", "ready"]],
+    );
     assert.deepEqual(hub.listDevices("another-user"), []);
-    assert.deepEqual(policy.filter(user.id, ["mcp:status:read", "mcp:terminal:shell"]), ["mcp:status:read"]);
-  } finally { await hub.close(); policy.close(); }
+    assert.deepEqual(
+      policy.filter(user.id, ["mcp:status:read", "mcp:terminal:shell"]),
+      ["mcp:status:read"],
+    );
+  } finally {
+    await hub.close();
+    policy.close();
+  }
 });

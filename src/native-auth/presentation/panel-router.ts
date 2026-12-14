@@ -47,14 +47,24 @@ export function panelRouter(
       ?.slice(name.length + 1);
   const user = (req: Request) => store.sessionAccount(token(req));
   const emailService = extras.emailSender
-    ? new EmailAccountService(store, extras.emailSender, opts.origin, opts.prefix)
+    ? new EmailAccountService(
+        store,
+        extras.emailSender,
+        opts.origin,
+        opts.prefix,
+      )
     : undefined;
   route.use(emailAccountRouter(opts, user, emailService));
   const links = {
-    ...(opts.allowRegistration && emailService ? { registration: base + "/register" } : {}),
+    ...(opts.allowRegistration && emailService
+      ? { registration: base + "/register" }
+      : {}),
     ...(emailService ? { forgotten: base + "/forgot-password" } : {}),
   };
-  const stylesheet = readFileSync(new URL("./panel.css", import.meta.url), "utf8");
+  const stylesheet = readFileSync(
+    new URL("./panel.css", import.meta.url),
+    "utf8",
+  );
   route.get("/console.css", (_req, res) =>
     res
       .set("Cache-Control", "public, max-age=3600")
@@ -132,31 +142,64 @@ export function panelRouter(
     try {
       devices = readOwnedDashboardDevices(extras.deviceStatePath, a);
     } catch {
-      page(res, opts, "داشبورد هوشیکس", NoticeView("فهرست دستگاه‌ها فعلاً در دسترس نیست."), 503);
+      page(
+        res,
+        opts,
+        "داشبورد هوشیکس",
+        NoticeView("فهرست دستگاه‌ها فعلاً در دسترس نیست."),
+        503,
+      );
       return;
     }
-    page(res, opts, "داشبورد هوشیکس", AccountView({
-      base, user: a, devices: createElement(DashboardDevices, { devices }),
-      emailVerified: await store.emailVerified(a.id), verifyAllowed: !!emailService,
-    }));
+    page(
+      res,
+      opts,
+      "داشبورد هوشیکس",
+      AccountView({
+        base,
+        user: a,
+        devices: createElement(DashboardDevices, { devices }),
+        emailVerified: await store.emailVerified(a.id),
+        verifyAllowed: !!emailService,
+      }),
+    );
   });
   route.get("/console/change-password", async (req, res) => {
     if (!(await user(req))) {
       res.redirect(303, base + "/login");
       return;
     }
-    page(res, opts, "تغییر رمز عبور", PasswordActionForm({ action: base + "/change-password", change: true }));
+    page(
+      res,
+      opts,
+      "تغییر رمز عبور",
+      PasswordActionForm({ action: base + "/change-password", change: true }),
+    );
   });
   route.post("/console/change-password", check, formBody, async (req, res) => {
     const a = await user(req);
-    if (!a) { res.redirect(303, base + "/login"); return; }
+    if (!a) {
+      res.redirect(303, base + "/login");
+      return;
+    }
     const password = textField(req.body?.password);
-    const valid = password === textField(req.body?.confirmation) &&
-      await store.limit("self-password-global", "all", 28, 60) &&
-      await store.limit("self-password", a.id, 5, 300) &&
-      await store.changeOwnPassword(a.id, textField(req.body?.current), password);
+    const valid =
+      password === textField(req.body?.confirmation) &&
+      (await store.limit("self-password-global", "all", 28, 60)) &&
+      (await store.limit("self-password", a.id, 5, 300)) &&
+      (await store.changeOwnPassword(
+        a.id,
+        textField(req.body?.current),
+        password,
+      ));
     if (!valid) {
-      page(res, opts, "تغییر رمز عبور", NoticeView("رمز فعلی یا رمز تازه درست وارد نشده، یا باید کمی صبر کنی."), 400);
+      page(
+        res,
+        opts,
+        "تغییر رمز عبور",
+        NoticeView("رمز فعلی یا رمز تازه درست وارد نشده، یا باید کمی صبر کنی."),
+        400,
+      );
       return;
     }
     res.clearCookie(name, cookie).redirect(303, base + "/login");

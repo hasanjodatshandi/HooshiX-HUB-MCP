@@ -38,14 +38,21 @@ if (process.argv[2] === "bootstrap") {
   const emailSender = configuredOutboundSender(process.env);
   if (cfg.allowRegistration && !emailSender) {
     await store.close();
-    throw new Error("Public registration requires a configured native email sender");
+    throw new Error(
+      "Public registration requires a configured native email sender",
+    );
   }
-  const deviceStatePath = process.env.HOOSHIX_NATIVE_AUTH_DEVICE_STATE ?? process.env.HOOSHIX_PILOT_DEVICE_STATE;
+  const deviceStatePath =
+    process.env.HOOSHIX_NATIVE_AUTH_DEVICE_STATE ??
+    process.env.HOOSHIX_PILOT_DEVICE_STATE;
   const { app } = createNativeIdentity(
     cfg,
     store,
     readIdentityKeys(cfg.dataDir),
-    { ...(emailSender ? { emailSender } : {}), ...(deviceStatePath ? { deviceStatePath } : {}) },
+    {
+      ...(emailSender ? { emailSender } : {}),
+      ...(deviceStatePath ? { deviceStatePath } : {}),
+    },
   );
   const server = app.listen(cfg.port, "127.0.0.1", () =>
     console.log("Native HooshiX identity listening on loopback"),
