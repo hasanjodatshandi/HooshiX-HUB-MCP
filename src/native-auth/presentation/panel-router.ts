@@ -27,7 +27,11 @@ export function panelRouter(
   store: NativeAuthStore,
   service: AccountService,
   opts: WebOptions,
-  extras: { emailSender?: EmailActionSender; deviceStatePath?: string } = {},
+  extras: {
+    emailSender?: EmailActionSender;
+    deviceStatePath?: string;
+    closeBrowserSession: (req: Request, res: Response) => Promise<void>;
+  },
 ) {
   const route = Router();
   const base = opts.prefix + "/console";
@@ -206,6 +210,7 @@ export function panelRouter(
   });
   route.post("/console/logout", check, async (req, res) => {
     await store.closeSession(token(req));
+    await extras.closeBrowserSession(req, res);
     res.clearCookie(name, cookie).redirect(303, base + "/login");
   });
   route.post("/console/revoke", check, async (req, res) => {
