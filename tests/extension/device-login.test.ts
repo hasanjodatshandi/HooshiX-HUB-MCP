@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { generateKeyPair, SignJWT } from "jose";
 import { createPairTokenVerifier } from "../../out/server/pair-token.js";
 import { createHub } from "../../out/server/hub.js";
+import { openDeviceStore } from "../../out/server/device-store.js";
+import { deviceInstallationId } from "../../out/extension/infrastructure/device-installation.cjs";
 import loginModule from "../../out/extension/device-login.cjs";
 
 const issuer = "https://login.invalid/realms/test";
@@ -176,6 +181,74 @@ test("ثبت با کلید دستگاه بدون نیاز به بازپخش تو
   } finally {
     await hub.close();
   }
+});
+
+test("registrations from the same VS Code installation replace each other, including after revocation", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "hooshix-installation-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const [first, second] = await Promise.all([
+    deviceInstallationId(dir),
+    deviceInstallationId(dir),
+  ]);
+  assert.equal(first, second);
+  const otherInstallation = randomBytes(32).toString("base64url");
+  const owner = randomUUID();
+  const path = join(dir, "devices.json");
+  const store = openDeviceStore(path, [owner], { initialize: true });
+  let generation = 0;
+  const hub = createHub(
+    { [owner]: "status" },
+    {
+      deviceStore: store,
+      sessionGeneration: () => generation,
+      verifyPairToken: async (proof) => ({
+        account: owner,
+        generation: Number(proof),
+      }),
+    },
+  );
+  const origin = await hub.listen();
+  t.after(() => hub.close());
+  const post = (route: string, key: string, body?: object) =>
+    fetch(origin + route, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + key,
+        ...(body ? { "content-type": "application/json" } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  async function enroll(
+    installationId: string,
+    authorizedGeneration = generation,
+  ) {
+    const key = randomBytes(32).toString("base64url");
+    const response = await post("/pair/oauth", String(authorizedGeneration), {
+      deviceKey: key,
+      deviceName: "Shared hostname",
+      installationId,
+    });
+    return { key, response };
+  }
+  const [a, b] = await Promise.all([enroll(first), enroll(second)]);
+  assert.equal(a.response.status, 200);
+  assert.equal(b.response.status, 200);
+  const accepted = await Promise.all(
+    [a, b].map(({ key }) => post("/poll", key)),
+  );
+  assert.deepEqual(accepted.map((r) => r.status).sort(), [200, 401]);
+  assert.equal(hub.listDevices(owner).length, 1);
+  assert.equal((await enroll(otherInstallation)).response.status, 200);
+  assert.equal(hub.listDevices(owner).length, 2);
+  assert.equal(openDeviceStore(path, [owner]).entries().length, 2);
+
+  generation++;
+  assert.equal(hub.listDevices(owner).length, 0);
+  assert.equal((await enroll(first, 0)).response.status, 401);
+  const fresh = await enroll(first);
+  assert.equal(fresh.response.status, 200);
+  assert.equal((await post("/poll", fresh.key)).status, 200);
+  assert.equal(openDeviceStore(path, [owner]).entries().length, 1);
 });
 
 test("افزونه پس از گم شدن پاسخ، ثبت را بدون ارسال دوبارهٔ توکن تأیید می‌کند", async () => {

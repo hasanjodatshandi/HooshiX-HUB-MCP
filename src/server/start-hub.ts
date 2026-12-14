@@ -116,12 +116,16 @@ const verifyPair = createPairTokenVerifier({
   clientId,
   resolveKey: keys,
   claimPairToken: deviceStore.claim,
+  ...(nativePolicy ? { isTokenCurrent: nativePolicy.isTokenCurrent } : {}),
 });
 const hub = createHub(
   {},
   {
     deviceStore,
     isAccountActive,
+    ...(nativePolicy
+      ? { sessionGeneration: nativePolicy.sessionGeneration }
+      : {}),
     ...(process.env.HOOSHIX_ENABLE_PROJECT_WORKSPACES === "1"
       ? {
           sidebarProjects: projectStore,
@@ -157,14 +161,19 @@ const hub = createHub(
     heartbeatTtl: 100_000,
     freshStatusMs: 50_000,
     verifyPairToken: async (token) => {
-      const subject = await verifyPair(token);
+      const authorization = await verifyPair(token);
       if (
-        subject &&
+        authorization &&
         nativePolicy &&
-        !nativePolicy.permits(subject, "device:pair")
+        !nativePolicy.permits(
+          typeof authorization === "string"
+            ? authorization
+            : authorization.account,
+          "device:pair",
+        )
       )
         return null;
-      return subject;
+      return authorization;
     },
   },
 );
@@ -173,7 +182,12 @@ const mcp = createMcpServer({
   issuer,
   resource,
   isAccountActive,
-  ...(nativePolicy ? { filterAccountScopes: nativePolicy.filter } : {}),
+  ...(nativePolicy
+    ? {
+        filterAccountScopes: nativePolicy.filter,
+        isTokenCurrent: nativePolicy.isTokenCurrent,
+      }
+    : {}),
   resolveKey: keys,
   ...(projectWorkflowMode === undefined ? {} : { projectWorkflowMode }),
   services: { hub, projects: projectStore },

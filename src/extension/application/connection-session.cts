@@ -82,8 +82,10 @@ export function createConnectionSession({
    * Removes the current device key from VS Code SecretStorage so it cannot be reused on restart.
    * Returns whether the deletion succeeded; does not send a disconnect request to the hub.
    */
-  async function clearSavedConnection() {
+  async function clearSavedConnection(expected?: string) {
     try {
+      if (expected !== undefined && (await secrets.get(secretKey)) !== expected)
+        return true;
       await secrets.delete(secretKey);
       return true;
     } catch {
@@ -129,7 +131,7 @@ export function createConnectionSession({
         );
         try {
           await folders.forget(token).catch(() => undefined);
-          await clearSavedConnection();
+          await clearSavedConnection(token);
         } finally {
           disconnecting = false;
         }
@@ -187,6 +189,37 @@ export function createConnectionSession({
     const controller = new AbortController();
     browserLogin = controller;
     try {
+      const saved = await Promise.resolve(secrets.get(secretKey)).catch(
+        () => undefined,
+      );
+      if (step !== generation) return;
+      if (saved) {
+        const restoreEpoch = folders.epoch();
+        let valid = true;
+        try {
+          await device.poll(saved);
+        } catch (error) {
+          // A temporary network error shouldn't create a second registration.
+          valid = !(
+            error instanceof DeviceRequestError && error.status === 401
+          );
+        }
+        if (step !== generation) return;
+        if (valid) {
+          const localFolders = await folders.load(saved).catch(() => undefined);
+          if (step !== generation || !localWorkspaceAllowed()) return;
+          if (restoreEpoch === folders.epoch())
+            folders.restore(saved, localFolders);
+          deviceToken = saved;
+          jobs.start(saved);
+          updateState(
+            "checking",
+            "HooshiX: checking the saved device connection.",
+          );
+          void pollDevice(saved, step);
+          return;
+        }
+      }
       updateState("connecting", "HooshiX: requesting browser authorization.");
       const token = await pairInBrowser(controller.signal);
       if (!token) return;
@@ -202,7 +235,7 @@ export function createConnectionSession({
         );
       }
       if (step !== generation) {
-        await clearSavedConnection();
+        await clearSavedConnection(token);
         await device.disconnect(token).catch(() => undefined);
         return;
       }
@@ -269,9 +302,9 @@ export function createConnectionSession({
           )
         : true;
       const savedCleared = await clearSavedConnection();
-      if (token) {
+      if (storedToken) {
         try {
-          await device.disconnect(token);
+          await device.disconnect(storedToken);
           log("HooshiX: disconnect confirmed by the hub.");
           info("Disconnected from HooshiX.");
         } catch {

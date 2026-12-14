@@ -4,7 +4,11 @@ type PairOptions = {
   clientId: string;
   resolveKey: JWTVerifyGetKey;
   claimPairToken?: (id: string, expires: number, now: number) => boolean;
+  isTokenCurrent?: (id: string, generation: unknown) => boolean;
 };
+export type PairAuthorization =
+  | string
+  | { account: string; generation: number };
 
 import { jwtVerify, type JWTVerifyGetKey } from "jose";
 
@@ -20,6 +24,7 @@ export function createPairTokenVerifier({
   clientId,
   resolveKey,
   claimPairToken,
+  isTokenCurrent,
 }: PairOptions) {
   const claimed = new Map<string, number>();
   return async function verify(token: string) {
@@ -43,16 +48,31 @@ export function createPairTokenVerifier({
         !payload.scope.split(" ").includes("device:pair")
       )
         return null;
+      const generation = payload.session_generation ?? 0;
+      if (
+        isTokenCurrent &&
+        (typeof generation !== "number" ||
+          !Number.isSafeInteger(generation) ||
+          generation < 0 ||
+          !isTokenCurrent(payload.sub, generation))
+      )
+        return null;
+      const authorization: PairAuthorization =
+        isTokenCurrent && typeof generation === "number"
+          ? { account: payload.sub, generation }
+          : payload.sub;
       const now = Math.floor(Date.now() / 1000);
       // Replay protection only needs to cover the time we can accept the token.
       const expiresAt = Math.min(payload.exp, payload.iat + 300);
       if (claimPairToken)
-        return claimPairToken(payload.jti, expiresAt, now) ? payload.sub : null;
+        return claimPairToken(payload.jti, expiresAt, now)
+          ? authorization
+          : null;
       for (const [id, expires] of claimed)
         if (expires <= now) claimed.delete(id);
       if (claimed.has(payload.jti)) return null;
       claimed.set(payload.jti, expiresAt);
-      return payload.sub;
+      return authorization;
     } catch {
       return null;
     }

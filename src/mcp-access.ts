@@ -4,6 +4,7 @@ export interface McpAccessOptions {
   issuer: string; // Expected URL of the token issuer.
   resource: string; // MCP service URL expected in the token's audience.
   isAccountActive?: (id: string) => boolean; // Checks whether the account can access MCP.
+  isTokenCurrent?: (id: string, generation: unknown) => boolean;
   filterAccountScopes?: (
     id: string,
     scopes: readonly string[],
@@ -120,6 +121,12 @@ export function createMcpAccess(options: McpAccessOptions) {
         maxTokenAge: "5m",
         clockTolerance: 5,
       });
+      if (
+        options.isTokenCurrent &&
+        (typeof payload.sub !== "string" ||
+          !options.isTokenCurrent(payload.sub, payload.session_generation))
+      )
+        return { status: 401 as const, challenge: challenge("invalid_token") };
       if (
         typeof payload.sub !== "string" ||
         !(options.isAccountActive ?? ((id: string) => subjects.has(id)))(

@@ -18,7 +18,12 @@ import {
 } from "node:fs";
 import type { Stats } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { digest, type DeviceRecord, type DeviceStore } from "../domain.js";
+import {
+  digest,
+  type DeviceRecord,
+  type DeviceRegistration,
+  type DeviceStore,
+} from "../domain.js";
 import { isAccountId } from "../../account-access.js";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -62,7 +67,7 @@ export function openDeviceStore(
     }>;
     if (
       !state ||
-      (state.version !== 1 && state.version !== 2) ||
+      (state.version !== 1 && state.version !== 2 && state.version !== 3) ||
       !Array.isArray(state.devices) ||
       !Array.isArray(state.claims) ||
       state.claims.length > 512
@@ -73,15 +78,22 @@ export function openDeviceStore(
         (record) =>
           !Array.isArray(record) ||
           record.length < 2 ||
-          record.length > 3 ||
+          record.length > (state.version === 3 ? 4 : 3) ||
           (!isAccountActive
             ? !allowed.has(record[0])
             : !isAccountId(record[0])) ||
           !isDigest(record[1]) ||
-          (record.length === 3 &&
+          (record.length >= 3 &&
+            !(record.length === 4 && record[2] === null) &&
             (typeof record[2] !== "string" ||
               !record[2].trim() ||
-              record[2].length > 120)),
+              record[2].length > 120)) ||
+          (record.length === 4 &&
+            (!record[3] ||
+              !Number.isSafeInteger(record[3].generation) ||
+              record[3].generation < 0 ||
+              (record[3].installationId !== undefined &&
+                !isDigest(record[3].installationId)))),
       )
     )
       throw new Error("Invalid device records");
@@ -108,9 +120,10 @@ export function openDeviceStore(
     claims: DeviceState["claims"],
   ) {
     const state = {
-      version: [...devices.values()].some((record) => record.length === 3)
-        ? 2
-        : 1,
+      version: Math.max(
+        1,
+        ...[...devices.values()].map((record) => record.length - 1),
+      ),
       devices: [...devices.values()],
       claims: [...claims],
     };
@@ -181,7 +194,8 @@ export function openDeviceStore(
       account: string,
       hash: string | null,
       name?: string,
-      removeHash?: string,
+      removeHashes?: readonly string[],
+      registration?: DeviceRegistration,
     ) {
       if (!(isAccountActive ?? ((id: string) => allowed.has(id)))(account))
         throw new Error("Unknown device owner");
@@ -189,12 +203,22 @@ export function openDeviceStore(
       for (const [key, record] of devices) {
         if (
           record[0] === account &&
-          (removeHash ? key === removeHash : !name && !record[2])
+          (removeHashes
+            ? removeHashes.includes(key)
+            : !name && !record[2] && !record[3]?.installationId)
         )
           devices.delete(key);
       }
-      if (hash !== null)
-        devices.set(hash, name ? [account, hash, name] : [account, hash]);
+      if (hash !== null) {
+        devices.set(
+          hash,
+          registration
+            ? [account, hash, name ?? null, registration]
+            : name
+              ? [account, hash, name]
+              : [account, hash],
+        );
+      }
       write(devices, state.claims);
       state.devices = devices;
     },
