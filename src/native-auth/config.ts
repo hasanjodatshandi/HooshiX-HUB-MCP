@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { resolve } from "node:path";
 import { homedir } from "node:os";
 export type IdentityConfig = {
@@ -14,9 +15,27 @@ export type IdentityConfig = {
 export function readIdentityConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): IdentityConfig {
+  const mode =
+    env.HOOSHIX_NATIVE_AUTH_MODE ??
+    (env.NODE_ENV === "production" ? "production" : "development");
+  if (mode !== "production" && mode !== "development")
+    throw new Error("Unsupported identity mode");
+  if (env.NODE_ENV === "production" && mode !== "production")
+    throw new Error("Explicit production identity mode cannot be overridden");
   const origin = env.HOOSHIX_NATIVE_AUTH_ORIGIN ?? "http://127.0.0.1:46931";
   const u = new URL(origin);
   const secure = u.protocol === "https:";
+  if (
+    mode === "production" &&
+    (!env.HOOSHIX_NATIVE_AUTH_ORIGIN ||
+      !secure ||
+      isIP(u.hostname.replace(/^\[|\]$/g, "")) !== 0 ||
+      !u.hostname.includes(".") ||
+      /\.(localhost|local|test|invalid)$/i.test(u.hostname))
+  )
+    throw new Error(
+      "Native identity production requires an explicit public HTTPS origin",
+    );
   if (
     u.origin !== origin ||
     (!secure && (u.protocol !== "http:" || u.hostname !== "127.0.0.1"))

@@ -122,7 +122,14 @@ export type IdentityOAuthRow = {
 export type IdentityTables = {
   accounts: IdentityAccountRow;
   verified_emails: { account_id: string; verified_at: number };
-  email_actions: { hash: string; kind: string; email: string; name: string; account_id: string | null; expires: number };
+  email_actions: {
+    hash: string;
+    kind: string;
+    email: string;
+    name: string;
+    account_id: string | null;
+    expires: number;
+  };
   panel_sessions: { hash: string; account_id: string; expires: number };
   oauth: IdentityOAuthRow;
   attempts: { key: string; count: number; expires: number };

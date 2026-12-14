@@ -1,6 +1,8 @@
 import { normalizeEmail } from "../domain/accounts.js";
 import {
-  type EmailAction, type EmailActionSender, validEmail,
+  type EmailAction,
+  type EmailActionSender,
+  validEmail,
 } from "../domain/email-actions.js";
 import type { NativeAuthStore } from "../infrastructure/sqlite-store.js";
 
@@ -12,7 +14,13 @@ export class EmailAccountService {
     private readonly origin: string,
     private readonly prefix: string,
   ) {}
-  async request(kind: EmailAction, ip: string, rawEmail: string, name = "", id?: string) {
+  async request(
+    kind: EmailAction,
+    ip: string,
+    rawEmail: string,
+    name = "",
+    id?: string,
+  ) {
     const email = normalizeEmail(rawEmail);
     if (!validEmail(email)) return;
     if (
@@ -20,10 +28,16 @@ export class EmailAccountService {
       !(await this.store.limit("email-request-ip", ip, 10, 300)) ||
       !(await this.store.limit("email-request-" + kind, email, 3, 900)) ||
       this.deliveries >= 5
-    ) return;
+    )
+      return;
     this.deliveries++;
     try {
-      const token = await this.store.issueEmailAction(kind, email, name.trim(), id);
+      const token = await this.store.issueEmailAction(
+        kind,
+        email,
+        name.trim(),
+        id,
+      );
       if (!token) return;
       const path = {
         signup: "/console/complete-registration",
@@ -38,13 +52,16 @@ export class EmailAccountService {
         // Do not log addresses, provider errors or bearer links.
         console.error("Native account email delivery failed");
       }
-    } finally { this.deliveries--; }
+    } finally {
+      this.deliveries--;
+    }
   }
   async complete(kind: EmailAction, ip: string, ticket: string, password = "") {
     if (
       !(await this.store.limit("email-complete-global", "all", 70, 60)) ||
       !(await this.store.limit("email-complete-ip", ip, 18, 60))
-    ) return false;
+    )
+      return false;
     return this.store.completeEmailAction(kind, ticket, password);
   }
 }

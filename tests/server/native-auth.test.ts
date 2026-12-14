@@ -41,7 +41,9 @@ test("self-registered account gets ChatGPT OAuth, status scope and durable refre
   generateIdentityKeys(dir);
   const messages: EmailActionMessage[] = [];
   let { app } = createNativeIdentity(cfg, store, readIdentityKeys(dir), {
-    emailSender: async (message) => { messages.push(message); },
+    emailSender: async (message) => {
+      messages.push(message);
+    },
   });
   server.on("request", (req, res) => app(req, res));
   t.after(async () => {
@@ -90,7 +92,14 @@ test("self-registered account gets ChatGPT OAuth, status scope and durable refre
     }
     return r;
   }
-  const user = await selfSignupFixture(store, call, prefix, messages, "self-mcp@example.invalid", password);
+  const user = await selfSignupFixture(
+    store,
+    call,
+    prefix,
+    messages,
+    "self-mcp@example.invalid",
+    password,
+  );
   const login = prefix + "/console/login";
   assert.equal((await call(prefix + "/console.css")).status, 200);
   assert.equal((await call(prefix + "/console/register")).status, 200);
