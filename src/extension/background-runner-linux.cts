@@ -11,7 +11,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { basename, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -67,7 +67,7 @@ export function previewUnit(
 export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
   const name = options.unitName ?? "hooshix-background-preview.service";
   if (
-    !/^hooshix-background-(?:runner|preview(?:-test-[a-zA-Z0-9]+)?)\.service$/.test(
+    !/^hooshix-background-(?:runner(?:-[a-f0-9]{24})?|preview(?:-test-[a-zA-Z0-9]+)?)\.service$/.test(
       name,
     )
   )
@@ -134,14 +134,31 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
       const { stdout } = await run(
         "show",
         "--property=ActiveState",
-        "--value",
+        "--property=MainPID",
         name,
       );
-      if (stdout.trim() === "active")
-        return (await control(configuredNode(current), "state"))
-          ? "running"
-          : "draining";
-      if (stdout.trim() === "inactive") return "stopped";
+      const state = stdout.match(/^ActiveState=(\S+)$/m)?.[1];
+      if (state === "active") {
+        if (!(await control(configuredNode(current), "state")))
+          return "draining";
+        const pid = Number(stdout.match(/^MainPID=(\d+)$/m)?.[1]);
+        const entry = await lstat(heartbeat).catch(() => undefined);
+        if (!entry?.isFile() || entry.size > 4096) return "unconfirmed";
+        const observed = JSON.parse(await readFile(heartbeat, "utf8"));
+        if (
+          pid > 0 &&
+          observed.pid === pid &&
+          typeof observed.observedAt === "number" &&
+          Date.now() >= observed.observedAt &&
+          Date.now() - observed.observedAt < 4000 &&
+          observed.accepting === true
+        )
+          return observed.hubAuthorized === false
+            ? "hub_auth_rejected"
+            : "running";
+        return "unconfirmed";
+      }
+      if (state === "inactive") return "stopped";
       return "unconfirmed";
     } catch {
       return "unconfirmed";
@@ -245,6 +262,11 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
         await run("disable", name).catch(() => undefined);
       throw error;
     }
+    for (let i = 0; i < 20; i++) {
+      const state = await status();
+      if (state !== "unconfirmed") return state;
+      await sleep(250);
+    }
     return status();
   }
 
@@ -263,8 +285,14 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
   }
 
   async function inspect() {
-    if (!(await readOwnedUnit()))
-      return { enabled: false, state: "stopped" } as const;
+    try {
+      if (!(await installedNode()))
+        return { enabled: false, state: "stopped" } as const;
+    } catch (error) {
+      if (error instanceof Error && error.message === "unexpected_service")
+        return { enabled: false, state: "conflict" } as const;
+      throw error;
+    }
     const { stdout } = await run(
       "show",
       "--property=UnitFileState",
@@ -283,4 +311,40 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
     return current === undefined ? undefined : configuredNode(current);
   }
   return { enable, disable, status, inspect, installedNode };
+}
+
+export function createProfileBackgroundRunner(options: LocalRunnerOptions) {
+  const suffix = createHash("sha256")
+    .update(options.storage)
+    .digest("hex")
+    .slice(0, 24);
+  const scoped = createLocalBackgroundRunner({
+    ...options,
+    unitName: "hooshix-background-runner-" + suffix + ".service",
+  });
+  const legacy = createLocalBackgroundRunner({
+    ...options,
+    unitName: "hooshix-background-runner.service",
+  });
+  async function hasUnit(runner: typeof scoped) {
+    try {
+      return !!(await runner.installedNode());
+    } catch (error) {
+      if (error instanceof Error && error.message === "unexpected_service")
+        return false;
+      throw error;
+    }
+  }
+  async function manager() {
+    // Keep an existing profile service. Reuse the old global name only for its owner.
+    if (await hasUnit(scoped)) return scoped;
+    if (await hasUnit(legacy)) return legacy;
+    return scoped;
+  }
+  return {
+    enable: async (node: string) => (await manager()).enable(node),
+    disable: async () => (await manager()).disable(),
+    inspect: async () => (await manager()).inspect(),
+    installedNode: async () => (await manager()).installedNode(),
+  };
 }

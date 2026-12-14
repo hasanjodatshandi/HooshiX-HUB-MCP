@@ -4,6 +4,7 @@ export function secureRunnerTransport(
   origin: string,
   credential: string,
   withProjectProfile = false,
+  onAuthorization?: (accepted: boolean) => void,
 ): Transport {
   const url = new URL(origin);
   if (
@@ -31,6 +32,8 @@ export function secureRunnerTransport(
       },
       ...(json ? { body: JSON.stringify(json) } : {}),
     });
+    if (reply.status === 401) onAuthorization?.(false);
+    if (reply.ok) onAuthorization?.(true);
     if (!reply.ok && !(route === "report" && reply.status === 409))
       throw new Error("runner_transport_unavailable");
     const length = Number(reply.headers.get("content-length"));

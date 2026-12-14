@@ -34,6 +34,7 @@ async function main() {
     let request: ReturnType<typeof secureRunnerTransport> | undefined;
     let pairedCredential: string | undefined;
     let pairedOrigin: string | undefined;
+    let hubAuthorized: boolean | undefined;
     const connection = () =>
       pairedOrigin && pairedCredential
         ? { origin: pairedOrigin, credential: pairedCredential }
@@ -62,10 +63,14 @@ async function main() {
         const { origin, credential } = await loadRunnerCredential(file);
         pairedCredential = credential;
         pairedOrigin = origin;
+        hubAuthorized = undefined;
         request = secureRunnerTransport(
           origin,
           credential,
           Boolean(project || windows),
+          (accepted) => {
+            hubAuthorized = accepted;
+          },
         );
         last = revision;
       }
@@ -191,6 +196,7 @@ async function main() {
             observedAt: Date.now(),
             accepting,
             active,
+            hubAuthorized,
           }),
           { mode: 0o600 },
         );

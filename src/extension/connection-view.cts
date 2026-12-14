@@ -134,17 +134,12 @@ export function createConnectionView(
     status.id = "hooshix:runner:status";
     const toggle = treeItem(
       "Background Runner",
-      state.action === "disable"
-        ? "pass-filled"
-        : state.action === "enable"
-          ? "circle-outline"
-          : state.icon,
+      state.icon,
       state.action ? toggleRunnerCommand : undefined,
     );
     toggle.id = "hooshix:runner:toggle";
     if (state.action)
-      toggle.description =
-        state.action === "disable" ? "On · Disable" : "Off · Enable";
+      toggle.description = state.action === "disable" ? "Disable" : "Enable";
     toggle.tooltip =
       "Start or stop the local background service. It starts after login and only accepts built-in operations from your paired hub.";
     return [status, toggle];
