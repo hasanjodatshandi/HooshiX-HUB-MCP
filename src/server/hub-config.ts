@@ -21,7 +21,8 @@ export const defaultUploadDownloadHosts = Object.freeze(
 const shape = z
   .object({
     origin: z.string().url(),
-    realm: identifier,
+    realm: identifier.optional(),
+    identityProvider: z.enum(["keycloak", "native"]).default("keycloak"),
     deviceClientId: identifier,
     browserApprovalClientId: identifier,
     devicePort: port,
@@ -55,10 +56,16 @@ export function parseHubConfig(input: unknown) {
     throw new Error(
       "Hub origin must be canonical HTTPS and loopback ports must be distinct.",
     );
-  const realmPath = "/realms/" + config.realm;
+  const native = config.identityProvider === "native";
+  if (native === (config.realm !== undefined))
+    throw new Error("Specify a realm only for Keycloak.");
+  const realmPath = native ? "/oauth" : "/realms/" + config.realm;
+  const jwksPath =
+    realmPath + (native ? "/jwks" : "/protocol/openid-connect/certs");
   return {
     ...config,
     realmPath,
+    jwksPath,
     issuer: config.origin + realmPath,
     resource: config.origin + "/mcp",
   };

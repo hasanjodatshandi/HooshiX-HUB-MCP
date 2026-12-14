@@ -48,11 +48,7 @@ def install_assets(stage, target, seeds, native):
         expected = (stage / runtime / "node.sha256").read_text().strip()
         if digest(stage / runtime / node) != expected:
             raise ValueError("Bundled Node checksum mismatch")
-        for name in ("connection-config.json", "device-job-config.json"):
-            extract_file(src, "extension/out/" + name, stage, "out/" + name)
-        config = json.loads((stage / "out/connection-config.json").read_text())
-        if config["origin"] != "https://hub.hooshix.com":
-            raise ValueError("The VSIX must connect to the live hub")
+        extract_file(src, "extension/out/device-job-config.json", stage, "out/device-job-config.json")
     with zipfile.ZipFile(seeds["linux-x64"]) as src:
         root = "extension/dev-tools/"
         npm = root + "lib/node_modules/npm/"
@@ -97,12 +93,23 @@ def build(root, output, target, version, commit, seeds, native, vsce):
         shutil.copytree(root / orm_dependencies, stage / orm_dependencies)
         shutil.copyfile(root / "out/extension.cjs", stage / "out/extension.cjs")
         install_assets(stage, target, seeds, native)
+        config_path = root / "out/connection-config.json"
+        config = json.loads(config_path.read_text())
+        if config != {
+            "origin": "https://hub.hooshix.com",
+            "issuer": "https://hub.hooshix.com/oauth",
+            "clientId": "hooshix-device",
+        }:
+            raise ValueError("Release requires the production HooshiX native OAuth settings")
+        shutil.copyfile(config_path, stage / "out/connection-config.json")
         staged = stage / filename
         subprocess.run(["node", str(vsce), "package", "--target", target, "--no-dependencies",
                         "--allow-missing-repository", "--skip-license", "--out", str(staged)], cwd=stage, check=True)
         with zipfile.ZipFile(staged) as archive:
             if archive.testzip() is not None:
                 raise ValueError("Corrupt VSIX")
+            if archive.read("extension/out/connection-config.json") != config_path.read_bytes():
+                raise ValueError("Mismatch in packaged HooshiX connection settings")
             metadata = json.loads(archive.read("extension/release-source.json"))
             identity = next(x for x in ET.fromstring(archive.read("extension.vsixmanifest")).iter()
                             if x.tag.split("}")[-1] == "Identity")

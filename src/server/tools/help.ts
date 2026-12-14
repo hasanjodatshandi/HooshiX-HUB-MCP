@@ -39,7 +39,7 @@ const guides: Record<string, Guide> = {
   },
   project_create: {
     notes:
-      "Creates project metadata on the Hub. It does not create or link a local folder.",
+      "Creates project metadata on the Hub. Pass device_id from device_status when the user requests a specific device. The project then appears on that device, but no local folder is created or linked.",
     examples: [
       {
         name: "Example project",

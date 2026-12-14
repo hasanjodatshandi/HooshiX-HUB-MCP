@@ -1,4 +1,5 @@
 import { z } from "zod/v4";
+import { deviceIdSchema } from "../device-id.js";
 import type { McpTool } from "../register-tools.js";
 
 export const PROJECTS_WRITE_SCOPE = "mcp:projects:write";
@@ -13,8 +14,13 @@ export const projectCreateTool: McpTool = {
       "project_create",
       {
         description:
-          "Use when asked to create a new HooshiX project. Do not use to resume an existing project. For a retry of the same request, reuse its requestId and all inputs.",
+          "Use when asked to create a new HooshiX project. If the user names a device, supply its paired device ID from device_status. That project appears on that device without linking a folder. Do not use to resume an existing project. For a retry of the same request, reuse its requestId and all inputs.",
         inputSchema: z.strictObject({
+          device_id: deviceIdSchema
+            .optional()
+            .describe(
+              "Paired device ID from device_status. Set this when creating a project for a particular computer; a local folder is not linked.",
+            ),
           name: z.string().min(1).max(240).describe("Short project title."),
           goal: z
             .string()
@@ -35,9 +41,24 @@ export const projectCreateTool: McpTool = {
           idempotentHint: true,
         },
       },
-      async (input) => {
+      async ({ device_id, ...input }) => {
         try {
-          const result = await store.create(subject, input);
+          const bindingId = device_id
+            ? services.hub?.resolveDeviceBindingId?.(subject, device_id)
+            : undefined;
+          if (device_id && !bindingId) {
+            return {
+              isError: true,
+              content: [
+                {
+                  type: "text",
+                  text: "Device not found on this account. Choose a paired device from device_status.",
+                },
+              ],
+              structuredContent: { error: "device_not_found" },
+            };
+          }
+          const result = await store.create(subject, input, bindingId);
           if (result.kind === "ok") {
             return {
               content: [{ type: "text", text: "Project saved." }],

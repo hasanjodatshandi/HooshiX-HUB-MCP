@@ -1,7 +1,7 @@
 import { terminalJobName } from "../../../shared/terminal.cjs";
 import { finishedJobStatus } from "../jobs.js";
 import { projectPathJobName } from "../../../shared/project-path-rules.cjs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import deviceJobConfig from "../../../device-job-config.json" with { type: "json" };
 import { deviceJobCapacity } from "../../device-job-capacity.js";
 import type {
@@ -14,6 +14,13 @@ type Job = { id: string; operation: Pick<DeviceOperation, "name" | "input"> };
 type DeviceUnavailable = { error: "device_unavailable" };
 const unavailable: DeviceUnavailable = { error: "device_unavailable" };
 const patchOperation = "project_apply_patch";
+const recoverableMutationResults = new Set([
+  patchOperation,
+  projectPathJobName,
+  "project_write_file",
+  "project_edit_file",
+  "project_delete_file",
+]);
 type DeviceJobLane = false | "patch" | "path";
 const jobLane = (name: string): DeviceJobLane =>
   name === projectPathJobName
@@ -23,6 +30,14 @@ const jobLane = (name: string): DeviceJobLane =>
       : false;
 const hour = 60 * 60 * 1_000;
 const backgroundJobTimeout = 24 * hour;
+const receiptTtl = 2 * 60_000;
+const receiptCapacity = 2048;
+type Receipt = {
+  key: string;
+  executor: string;
+  hash: string;
+  expiresAt: number;
+};
 type BackgroundState =
   | { status: "queued" | "running" }
   | { status: "complete" | "failed"; result: DeviceJobResult };
@@ -46,6 +61,7 @@ export function createDeviceJobs(
   capacity = deviceJobCapacity(),
 ) {
   const background = new Map<string, BackgroundJob>();
+  const receipts = new Map<string, Receipt>();
   const laneSeen = new Map<string, number>();
   const laneKey = (key: string, lane: DeviceJobLane) =>
     lane === "path"
@@ -65,6 +81,8 @@ export function createDeviceJobs(
   }
 
   async function prune() {
+    for (const [id, receipt] of receipts)
+      if (receipt.expiresAt <= now()) receipts.delete(id);
     for (const [key, expires] of laneSeen)
       if (expires <= now()) laneSeen.delete(key);
     for (const [id, entry] of background)
@@ -418,9 +436,38 @@ export function createDeviceJobs(
     complete(key: string, id: string, result: unknown, executor = "extension") {
       return exclusive(async () => {
         const pending = jobs.get(key)?.get(id);
-        return pending?.executor === executor
-          ? pending.complete(result)
-          : false;
+        const previous =
+          executor === "extension" ? receipts.get(id) : undefined;
+        if (
+          !pending &&
+          (!previous ||
+            previous.expiresAt <= now() ||
+            previous.key !== key ||
+            previous.executor !== executor)
+        )
+          return false;
+        if (pending && pending.executor !== executor) return false;
+        const encoded = JSON.stringify(result);
+        if (encoded === undefined) return false;
+        const hash = createHash("sha256").update(encoded).digest("base64url");
+        if (!pending) return previous?.hash === hash;
+        if (!(await pending.complete(result))) return false;
+        if (
+          executor !== "extension" ||
+          !recoverableMutationResults.has(pending.job.operation.name)
+        )
+          return true;
+        // An ACK can disappear after the hub has accepted the result. Remember
+        // only its digest and owner, never the full payload, for bounded replay.
+        if (receipts.size >= receiptCapacity)
+          receipts.delete(receipts.keys().next().value!);
+        receipts.set(id, {
+          key,
+          executor,
+          hash,
+          expiresAt: now() + receiptTtl,
+        });
+        return true;
       });
     },
     /**
@@ -435,6 +482,7 @@ export function createDeviceJobs(
         for (const waiting of waiters.values()) waiting();
         for (const perDevice of jobs.values())
           for (const pending of perDevice.values()) await pending.cancel();
+        receipts.clear();
         background.clear();
         laneSeen.clear();
         await store?.close();

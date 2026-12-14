@@ -56,7 +56,9 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
           ? 12_000
           : path === "/project-folders/bind"
             ? 10_000
-            : 4_000,
+            : path === "/jobs/result"
+              ? 15_000
+              : 4_000,
     );
     try {
       const response = await fetch(origin + path, {

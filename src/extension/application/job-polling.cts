@@ -11,35 +11,8 @@ import {
 } from "../device-job-handlers.cjs";
 import { setTimeout as sleep } from "node:timers/promises";
 
-// Retry only the result upload, never the command or file operation.
-export async function uploadDeviceJobResult(
-  upload: () => Promise<unknown>,
-  signal: AbortSignal,
-  isCurrent: () => boolean,
-): Promise<"sent" | "not_sent" | "unconfirmed"> {
-  if (!isCurrent() || signal.aborted) return "not_sent";
-  try {
-    await upload();
-    return "sent";
-  } catch (error) {
-    if (
-      signal.aborted ||
-      !isCurrent() ||
-      (error instanceof DeviceRequestError &&
-        error.status !== 408 &&
-        error.status < 500)
-    )
-      return "unconfirmed";
-    try {
-      await sleep(250, undefined, { signal });
-      if (!isCurrent()) return "unconfirmed";
-      await upload();
-      return "sent";
-    } catch {
-      return "unconfirmed";
-    }
-  }
-}
+import { uploadDeviceJobResult } from "./result-delivery.cjs";
+export { uploadDeviceJobResult } from "./result-delivery.cjs";
 
 export function createDeviceJobPolling(
   device: Pick<
@@ -50,6 +23,7 @@ export function createDeviceJobPolling(
   createContext: (token: string, isCurrent: () => boolean) => DeviceJobContext,
 ) {
   let deviceJobs: AbortController | undefined;
+  let receipts: { token: string; stop: AbortController } | undefined;
   let wakeDeviceJobRetry: (() => void) | undefined;
   const activeDeviceJobs = new Set<Promise<void>>();
 
@@ -61,6 +35,11 @@ export function createDeviceJobPolling(
       !hasEnabledDeviceJobHandler(context)
     )
       return;
+    if (receipts?.token !== token) {
+      receipts?.stop.abort();
+      receipts = { token, stop: new AbortController() };
+    }
+    const receiptSignal = receipts.stop.signal;
     const controller = new AbortController();
     deviceJobs = controller;
     const { signal } = controller;
@@ -74,10 +53,15 @@ export function createDeviceJobPolling(
         if (!execution) return;
         execution.delivery(
           await uploadDeviceJobResult(
-            () =>
-              device.finishDeviceJob(token, job.id, execution.result, signal),
-            signal,
-            isCurrent,
+            (deliverySignal) =>
+              device.finishDeviceJob(
+                token,
+                job.id,
+                execution.result,
+                deliverySignal,
+              ),
+            receiptSignal,
+            () => canUseDevice(token),
           ),
         );
       })().catch(() => undefined);
@@ -172,12 +156,14 @@ export function createDeviceJobPolling(
 
   /**
    * Stops the local job loop by aborting pending network waits and retries.
-   * Clears the controller so a new loop can start. It does not clear the hub queue
-   * or interrupt a file read already in progress; the stopped loop won't send its result.
+   * A deliberate stop (disconnect, disable, deactivation) also stops receipt uploads.
+   * A network-loop restart alone leaves completed receipts eligible for delivery.
    */
   function stopDeviceJobs() {
     deviceJobs?.abort();
     deviceJobs = undefined;
+    receipts?.stop.abort();
+    receipts = undefined;
   }
 
   return {

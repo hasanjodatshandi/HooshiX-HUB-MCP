@@ -19,7 +19,11 @@ type IssuerRequest = (path: string) => Promise<Response>;
 // Creates a request function that reaches Keycloak through a local relay.
 // The hub uses it to fetch sign-in settings and public keys for checking token signatures.
 // The connection stays on this machine; the Host header identifies the Keycloak site.
-export function createIssuerRelay(origin: string, port: number): IssuerRequest {
+export function createIssuerRelay(
+  origin: string,
+  port: number,
+  nativeTlsOrigin = false,
+): IssuerRequest {
   const host = new URL(origin).host;
   return (path) => {
     return new Promise((resolve, reject) => {
@@ -28,7 +32,10 @@ export function createIssuerRelay(origin: string, port: number): IssuerRequest {
           hostname: "127.0.0.1",
           port,
           path,
-          headers: { Host: host },
+          headers: {
+            Host: host,
+            ...(nativeTlsOrigin ? { "X-Forwarded-Proto": "https" } : {}),
+          },
         },
         (response) => {
           const chunks: Buffer[] = [];

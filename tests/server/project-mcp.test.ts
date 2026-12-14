@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { generateKeyPair, SignJWT } from "jose";
+import type { ToolServices } from "../../src/server/tools/register-tools.js";
+import { publicDeviceId } from "../../out/server/devices/domain.js";
 import { createMcpServer } from "../../out/mcp-server.js";
 import { openProjectStore } from "../../out/server/project-store.js";
 
@@ -25,14 +27,14 @@ async function token(subject: string, ...scopes: string[]) {
     .sign(privateKey);
 }
 
-async function start(path: string) {
+async function start(path: string, hub?: ToolServices["hub"]) {
   const store = await openProjectStore(path);
   const app = createMcpServer({
     issuer,
     resource,
     allowedSubjects: ["a", "b"],
     resolveKey: async () => publicKey,
-    services: { projects: store },
+    services: { projects: store, ...(hub ? { hub } : {}) },
   });
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve, reject) => {
@@ -1192,6 +1194,98 @@ test("project overview and search work through read-scoped MCP without a device"
     assert.deepEqual(await result("project_search", query, other), {
       error: "not_found",
     });
+  } finally {
+    await hub.close();
+  }
+});
+
+test("ChatGPT creates a project on one owned device without granting a local folder", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "hooshix-mcp-device-create-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const linux = "11111111-1111-4111-8111-111111111111";
+  const windows = "22222222-2222-4222-8222-222222222222";
+  const otherDevice = "33333333-3333-4333-8333-333333333333";
+  const owned = { a: [linux, windows], b: [otherDevice] } as Record<
+    string,
+    string[]
+  >;
+  const hub = await start(join(dir, "projects.sqlite"), {
+    localOrigin: () => undefined,
+    statusCredential: () => undefined,
+    projectScopedFiles: false,
+    listDevices: (owner) =>
+      (owned[owner] ?? []).map((id) => ({
+        name: id === linux ? "Quantum" : "Other",
+        state: "offline",
+        device_id: publicDeviceId(id),
+      })),
+    resolveDeviceBindingId: (owner, selector) =>
+      (owned[owner] ?? []).find((id) => publicDeviceId(id) === selector),
+  });
+  const a = await token("a", read, write);
+  const b = await token("b", read, write);
+  const call = async (name: string, args: object, bearer = a) =>
+    (await hub.request(bearer, "tools/call", { name, arguments: args })).result
+      .structuredContent;
+  try {
+    const input = {
+      name: "Targeted project",
+      goal: "Fixture only",
+      requestId: "target-device",
+      device_id: publicDeviceId(linux),
+    };
+    const { project } = await call("project_create", input);
+    assert.ok(project.id);
+    assert.equal((await call("project_create", input)).project.id, project.id);
+    assert.deepEqual(
+      await call("project_create", {
+        ...input,
+        device_id: publicDeviceId(windows),
+      }),
+      { error: "conflict" },
+    );
+    assert.deepEqual(
+      await call("project_create", {
+        ...input,
+        requestId: "unknown",
+        device_id: publicDeviceId(otherDevice),
+      }),
+      { error: "device_not_found" },
+    );
+    assert.deepEqual(
+      await call("project_create", { ...input, requestId: "other" }, b),
+      { error: "device_not_found" },
+    );
+    const target = await call("project_list", {
+      device_id: publicDeviceId(linux),
+    });
+    assert.equal(target.projects.length, 1);
+    assert.deepEqual(target.projects[0].devices, [
+      {
+        device_id: publicDeviceId(linux),
+        name: "Quantum",
+        state: "offline",
+        createdHere: true,
+        linked: false,
+      },
+    ]);
+    assert.deepEqual(
+      (await call("project_list", { device_id: publicDeviceId(windows) }))
+        .projects,
+      [],
+    );
+    const extList = await hub.store.list(
+      "a",
+      undefined,
+      undefined,
+      "active",
+      linux,
+    );
+    assert.ok(
+      extList.kind === "ok" &&
+        extList.projects.some((x) => x.id === project.id),
+    );
+    assert.deepEqual(await hub.store.workspaces.list("a", project.id), []);
   } finally {
     await hub.close();
   }

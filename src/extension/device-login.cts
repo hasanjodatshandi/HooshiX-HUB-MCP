@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 type Session = {
   deviceCode: string;
+  tokenUrl: string;
   userCode: string;
   verificationUrl: string;
   intervalMs: number;
@@ -10,6 +11,7 @@ type Session = {
 type LoginOptions = {
   issuer: string;
   clientId: string;
+  discoverEndpoints?: boolean;
   fetcher?: typeof fetch;
   wait?: typeof sleep;
   now?: () => number;
@@ -19,6 +21,7 @@ type LoginOptions = {
 export function createDeviceLogin({
   issuer,
   clientId,
+  discoverEndpoints = false,
   fetcher = fetch,
   wait = sleep,
   now = Date.now,
@@ -68,8 +71,35 @@ export function createDeviceLogin({
   const short = (value: unknown): value is string =>
     typeof value === "string" && value.length > 0 && value.length <= 8192;
   async function start(signal?: AbortSignal): Promise<Session> {
+    let deviceUrl = issuer + "/protocol/openid-connect/auth/device";
+    let tokenUrl = issuer + "/protocol/openid-connect/token";
+    if (discoverEndpoints) {
+      const deadline = timeoutSignal(8000);
+      const response = await fetcher(
+        issuer + "/.well-known/openid-configuration",
+        {
+          redirect: "error",
+          signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+        },
+      );
+      if (!response.ok) throw new Error("Identity discovery failed");
+      const data: unknown = await response.json();
+      if (
+        !data ||
+        typeof data !== "object" ||
+        !("issuer" in data) ||
+        data.issuer !== issuer ||
+        !("device_authorization_endpoint" in data) ||
+        typeof data.device_authorization_endpoint !== "string" ||
+        !("token_endpoint" in data) ||
+        typeof data.token_endpoint !== "string"
+      )
+        throw new Error("Invalid identity discovery");
+      deviceUrl = validatedUrl(data.device_authorization_endpoint);
+      tokenUrl = validatedUrl(data.token_endpoint);
+    }
     const { ok, data } = await send(
-      issuer + "/protocol/openid-connect/auth/device",
+      deviceUrl,
       { client_id: clientId, scope: "device:pair" },
       signal,
     );
@@ -98,6 +128,7 @@ export function createDeviceLogin({
       throw new Error("Invalid verification URL");
     return {
       deviceCode: device_code,
+      tokenUrl,
       userCode: user_code,
       verificationUrl: validatedUrl(browser),
       intervalMs: period * 1000,
@@ -112,7 +143,7 @@ export function createDeviceLogin({
       let result;
       try {
         result = await send(
-          issuer + "/protocol/openid-connect/token",
+          session.tokenUrl,
           {
             client_id: clientId,
             grant_type: "urn:ietf:params:oauth:grant-type:device_code",
