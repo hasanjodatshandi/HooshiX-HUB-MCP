@@ -99,6 +99,7 @@ def build(root, output, target, version, commit, seeds, native, vsce):
             "origin": "https://hub.hooshix.com",
             "issuer": "https://hub.hooshix.com/oauth",
             "clientId": "hooshix-device",
+            "discoverEndpoints": True,
         }:
             raise ValueError("Release requires the production HooshiX native OAuth settings")
         shutil.copyfile(config_path, stage / "out/connection-config.json")

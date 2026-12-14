@@ -73,7 +73,8 @@ export function createDeviceLogin({
   async function start(signal?: AbortSignal): Promise<Session> {
     let deviceUrl = issuer + "/protocol/openid-connect/auth/device";
     let tokenUrl = issuer + "/protocol/openid-connect/token";
-    if (discoverEndpoints) {
+    // Native issuers do not provide the legacy Keycloak endpoint paths.
+    if (discoverEndpoints || base.pathname.endsWith("/oauth")) {
       const deadline = timeoutSignal(8000);
       const response = await fetcher(
         issuer + "/.well-known/openid-configuration",

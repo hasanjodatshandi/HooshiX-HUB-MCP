@@ -1,5 +1,6 @@
 {
   "origin": "https://hub.hooshix.com",
   "issuer": "https://hub.hooshix.com/oauth",
-  "clientId": "hooshix-device"
+  "clientId": "hooshix-device",
+  "discoverEndpoints": true
 }
