@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createHub } from "../../out/server/hub.js";
 import { openNativeAccountPolicy } from "../../out/native-auth/infrastructure/account-policy.js";
 import { createPairTokenVerifier } from "../../out/server/pair-token.js";
+import { openDeviceStore } from "../../out/server/device-store.js";
 import type { EmailActionMessage } from "../../out/native-auth/domain/email-actions.js";
 import { selfSignupFixture } from "./native-self-signup.ts";
 import assert from "node:assert/strict";
@@ -47,7 +48,13 @@ test("self-registered account automatically gets a VS Code pairing token and can
   const store = await NativeAuthStore.open(dir);
   generateIdentityKeys(dir);
   const messages: EmailActionMessage[] = [];
+  const deviceStatePath = join(dir, "devices.json");
+  const deviceStore = openDeviceStore(deviceStatePath, [], {
+    initialize: true,
+    isAccountActive: () => true,
+  });
   const { app } = createNativeIdentity(cfg, store, readIdentityKeys(dir), {
+    deviceStatePath,
     emailSender: async (message) => {
       messages.push(message);
     },
@@ -207,6 +214,7 @@ test("self-registered account automatically gets a VS Code pairing token and can
   });
   assert.equal(verified.payload.azp, "hooshix-device");
   assert.equal(verified.payload.scope, "device:pair");
+  assert.equal(verified.payload.session_generation, 0);
   assert.ok(verified.payload.jti);
   await assert.rejects(
     jwtVerify(pair.access_token, jwks, {
@@ -219,11 +227,16 @@ test("self-registered account automatically gets a VS Code pairing token and can
     {},
     {
       isAccountActive: policy.active,
+      sessionGeneration: policy.sessionGeneration,
+      deviceStore,
+      backgroundRunnerDb: join(dir, "runner.sqlite"),
+      enableTerminal: true,
       verifyPairToken: createPairTokenVerifier({
         issuer: cfg.issuer,
         audience: origin + "/pair/oauth",
         clientId: "hooshix-device",
         resolveKey: jwks,
+        isTokenCurrent: policy.isTokenCurrent,
       }),
     },
   );
@@ -285,6 +298,49 @@ test("self-registered account automatically gets a VS Code pairing token and can
       headers: { authorization: "Bearer " + key },
     });
     assert.equal(stillConnected.status, 200);
+
+    const runner = await fetch(hubUrl + "/runner/enroll", {
+      method: "POST",
+      headers: { authorization: "Bearer " + key },
+    });
+    assert.equal(runner.status, 200);
+    const { token: runnerToken } = (await runner.json()) as { token: string };
+    const runnerPoll = () =>
+      fetch(hubUrl + "/runner/poll", {
+        method: "POST",
+        headers: { authorization: "Bearer " + runnerToken },
+      });
+    assert.equal((await runnerPoll()).status, 200);
+    assert.equal(
+      (await call(prefix + "/console/login", { email: user.email, password }))
+        .status,
+      303,
+    );
+    assert.match(
+      await (await call(prefix + "/console")).text(),
+      /self-service-device/,
+    );
+    assert.equal((await call(prefix + "/console/revoke", {})).status, 303);
+    assert.deepEqual(hub.listDevices(user.id), []);
+    assert.equal(
+      (
+        await fetch(hubUrl + "/poll", {
+          method: "POST",
+          headers: { authorization: "Bearer " + key },
+        })
+      ).status,
+      401,
+    );
+    assert.equal((await runnerPoll()).status, 401);
+    assert.equal(
+      (await call(prefix + "/console/login", { email: user.email, password }))
+        .status,
+      303,
+    );
+    assert.doesNotMatch(
+      await (await call(prefix + "/console")).text(),
+      /self-service-device/,
+    );
 
     assert.deepEqual(
       policy.filter(user.id, ["mcp:status:read", "mcp:terminal:shell"]),

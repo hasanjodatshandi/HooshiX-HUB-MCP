@@ -44,7 +44,7 @@ test("dashboard reads a fresh private snapshot and returns only names owned by t
   );
   assert.match(escaped, /&lt;script&gt;/);
   assert.doesNotMatch(escaped, /<script>/);
-  hub.set(owner, null, undefined, "a".repeat(64));
+  hub.set(owner, null, undefined, ["a".repeat(64)]);
   assert.deepEqual(readOwnedDashboardDevices(path, { id: owner }), [
     { name: null },
   ]);

@@ -50,6 +50,24 @@ test("missing token is denied", async () =>
   assert.equal((await access.check(undefined)).status, 401));
 test("approved identity can access status", async () =>
   assert.equal((await access.check("Bearer " + (await mint()))).status, 200));
+test("a revoked session gets an OAuth reauthentication challenge", async () => {
+  let generation = 0;
+  const gate = createMcpAccess({
+    issuer,
+    resource,
+    allowedSubject: approved,
+    resolveKey: async () => publicKey,
+    isTokenCurrent: (_id, signedGeneration) =>
+      (signedGeneration ?? 0) === generation,
+  });
+  const authorization = "Bearer " + (await mint());
+  assert.equal((await gate.check(authorization)).status, 200);
+  generation++;
+  const revoked = await gate.check(authorization);
+  assert.equal(revoked.status, 401);
+  if (revoked.status === 401)
+    assert.match(revoked.challenge, /error="invalid_token"/);
+});
 test("offline access permits renewal only and never grants MCP access", async () => {
   const enabled = createMcpAccess({
     issuer,

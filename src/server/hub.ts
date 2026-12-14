@@ -22,6 +22,8 @@ import {
   type TransferredWriteSource,
 } from "./tools/files/write-file-operation.js";
 import { backgroundOperations } from "./job-operations.js";
+import type { PairAuthorization } from "./pair-token.js";
+
 type HubOptions = {
   now?: () => number;
   enableFileReads?: boolean;
@@ -43,9 +45,10 @@ type HubOptions = {
   deviceProjectMemories?: import("./project-device-binding.js").DeviceProjectMemories;
   heartbeatTtl?: number;
   freshStatusMs?: number;
-  verifyPairToken?: (token: string) => Promise<string | null>;
+  verifyPairToken?: (token: string) => Promise<PairAuthorization | null>;
   deviceStore?: DeviceStore;
   isAccountActive?: (id: string) => boolean;
+  sessionGeneration?: (id: string) => number;
 };
 
 import { createProjectFileOperations } from "./projects/application/file-operations.js";
@@ -91,6 +94,7 @@ export function createHub(
     verifyPairToken,
     deviceStore,
     isAccountActive,
+    sessionGeneration,
   }: HubOptions = {},
 ) {
   const registry = createDeviceRegistry(accounts, {
@@ -99,6 +103,7 @@ export function createHub(
     freshStatusMs,
     isAccountActive,
     deviceStore,
+    ...(sessionGeneration ? { sessionGeneration } : {}),
     cancelJobs: (keyHash) => jobs?.cancel(keyHash),
   });
   const { activeDevice, canAccess } = registry;

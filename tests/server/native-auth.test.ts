@@ -15,6 +15,7 @@ import {
   readIdentityKeys,
 } from "../../out/native-auth/infrastructure/keys.js";
 import { createNativeIdentity } from "../../out/native-auth/server.js";
+import { openNativeAccountPolicy } from "../../out/native-auth/infrastructure/account-policy.js";
 import type { IdentityConfig } from "../../out/native-auth/config.js";
 
 test("self-registered account gets ChatGPT OAuth, status scope and durable refresh without admin grant", async (t) => {
@@ -154,41 +155,48 @@ test("self-registered account gets ChatGPT OAuth, status scope and durable refre
     code_challenge: challenge,
     code_challenge_method: "S256",
   }).toString();
-  let r = await call(auth.href);
-  let code = "";
-  for (let i = 0; i < 16; i++) {
-    const location = r.headers.get("location");
-    if (location) {
-      const url = address(location);
-      if (url.pathname === "/test-callback") {
-        assert.equal(url.searchParams.get("state"), state);
-        code = url.searchParams.get("code") ?? "";
-        break;
+  async function authorize(request: URL) {
+    let r = await call(request.href);
+    let code = "";
+    for (let i = 0; i < 16; i++) {
+      const location = r.headers.get("location");
+      if (location) {
+        const url = address(location);
+        if (url.pathname === "/test-callback") {
+          assert.equal(
+            url.searchParams.get("state"),
+            request.searchParams.get("state"),
+          );
+          code = url.searchParams.get("code") ?? "";
+          break;
+        }
+        r = await call(url.href);
+        continue;
       }
-      r = await call(url.href);
-      continue;
+      const doc = await r.text();
+      if (r.status === 200 && doc.includes('name="password"')) {
+        r = await call(r.url, { email: user.email, password });
+        continue;
+      }
+      if (r.status === 200 && doc.includes('name="choice"')) {
+        assert.ok(!doc.includes("اجرای ترمینال"));
+        assert.ok(doc.includes("تمدید اتصال بدون ورود مجدد"));
+        r = await call(r.url, { choice: "allow" });
+        continue;
+      }
+      assert.fail(
+        "Unexpected OAuth interaction HTTP " +
+          r.status +
+          " at " +
+          new URL(r.url).pathname +
+          " " +
+          doc.slice(0, 200),
+      );
     }
-    const doc = await r.text();
-    if (r.status === 200 && doc.includes('name="password"')) {
-      r = await call(r.url, { email: user.email, password });
-      continue;
-    }
-    if (r.status === 200 && doc.includes('name="choice"')) {
-      assert.ok(!doc.includes("اجرای ترمینال"));
-      assert.ok(doc.includes("تمدید اتصال بدون ورود مجدد"));
-      r = await call(r.url, { choice: "allow" });
-      continue;
-    }
-    assert.fail(
-      "Unexpected OAuth interaction HTTP " +
-        r.status +
-        " at " +
-        new URL(r.url).pathname +
-        " " +
-        doc.slice(0, 200),
-    );
+    assert.ok(code, "authorization code delivered");
+    return code;
   }
-  assert.ok(code, "authorization code delivered");
+  const code = await authorize(auth);
   const wrong = await call(discoveryBody.token_endpoint, {
     grant_type: "authorization_code",
     code,
@@ -234,6 +242,8 @@ test("self-registered account gets ChatGPT OAuth, status scope and durable refre
     ),
   );
   assert.equal(oldBrowserSession.size, 2, "OAuth browser session exists");
+  // The panel may be open in a separate browser from the OAuth client.
+  for (const key of oldBrowserSession.keys()) cookies.delete(key);
   assert.equal((await call(prefix + "/console/logout", {})).status, 303);
   assert.equal((await call(prefix + "/console")).status, 303);
   // A stale browser must not resume a session invalidated by panel logout.
@@ -255,11 +265,33 @@ test("self-registered account gets ChatGPT OAuth, status scope and durable refre
     resource,
   });
   assert.equal(refreshed.status, 200);
-  const grant = (await refreshed.json()) as { refresh_token: string };
+  const grant = (await refreshed.json()) as {
+    refresh_token: string;
+    access_token: string;
+  };
   assert.ok(
     grant.refresh_token && grant.refresh_token !== issued.refresh_token,
   );
-  await store.changePermissions(admin, user.id, [], false);
+  const access = (
+    await jwtVerify(grant.access_token, jwks, {
+      issuer: cfg.issuer,
+      audience: resource,
+    })
+  ).payload;
+  const policy = openNativeAccountPolicy(dir);
+  t.after(() => policy.close());
+  assert.equal(policy.isTokenCurrent(user.id, access.session_generation), true);
+  assert.equal(
+    (await call(login, { email: user.email, password })).status,
+    303,
+  );
+  assert.equal((await call(prefix + "/console/revoke", {}, false)).status, 403);
+  assert.equal((await call(prefix + "/console/revoke", {})).status, 303);
+  assert.equal(
+    policy.isTokenCurrent(user.id, access.session_generation),
+    false,
+  );
+  assert.equal(policy.active(user.id), true);
   const revoked = await call(discoveryBody.token_endpoint, {
     grant_type: "refresh_token",
     client_id: "hooshix-chatgpt",
@@ -267,4 +299,35 @@ test("self-registered account gets ChatGPT OAuth, status scope and durable refre
     resource,
   });
   assert.equal(revoked.status, 400);
+  const freshVerifier = randomBytes(38).toString("base64url");
+  const freshAuth = new URL(auth);
+  freshAuth.searchParams.set("state", randomBytes(16).toString("base64url"));
+  freshAuth.searchParams.set(
+    "code_challenge",
+    createHash("sha256").update(freshVerifier).digest("base64url"),
+  );
+  const freshCode = await authorize(freshAuth);
+  const fresh = await call(discoveryBody.token_endpoint, {
+    grant_type: "authorization_code",
+    code: freshCode,
+    client_id: "hooshix-chatgpt",
+    redirect_uri: callback,
+    code_verifier: freshVerifier,
+    resource,
+  });
+  assert.equal(fresh.status, 200);
+  const freshToken = ((await fresh.json()) as { access_token: string })
+    .access_token;
+  const freshClaims = (
+    await jwtVerify(freshToken, jwks, {
+      issuer: cfg.issuer,
+      audience: resource,
+    })
+  ).payload;
+  assert.equal(freshClaims.session_generation, 1);
+  assert.equal(
+    policy.isTokenCurrent(user.id, freshClaims.session_generation),
+    true,
+  );
+  await store.changePermissions(admin, user.id, [], false);
 });

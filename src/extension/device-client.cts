@@ -30,7 +30,11 @@ function parseMemoryHeader(value: unknown): { id: string; title: string } {
   return { id: value.id, title: value.title };
 }
 
-export function createDeviceClient(origin: string, identityIssuer: string) {
+export function createDeviceClient(
+  origin: string,
+  identityIssuer: string,
+  getInstallationId?: () => Promise<string>,
+) {
   const url = new URL(origin);
   if (
     url.protocol !== "https:" ||
@@ -124,10 +128,12 @@ export function createDeviceClient(origin: string, identityIssuer: string) {
     },
     async pairOAuth(token: string) {
       const deviceKey = randomBytes(32).toString("base64url");
+      const installationId = await getInstallationId?.();
       try {
         const { deviceToken } = await send("/pair/oauth", token, {
           deviceKey,
           deviceName: hostname().slice(0, 120) || "VS Code",
+          ...(installationId ? { installationId } : {}),
         });
         if (deviceToken !== deviceKey)
           throw new Error("Device registration response did not match.");

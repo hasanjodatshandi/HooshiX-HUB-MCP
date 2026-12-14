@@ -185,10 +185,12 @@ export function AccountView({
         </p>
       )}
       <form method="post" action={base + "/revoke"}>
-        <button className="secondary">قطع نشست‌های این حساب</button>
+        <button className="secondary">
+          قطع همهٔ نشست‌ها و اتصال دستگاه‌ها
+        </button>
       </form>
       <form method="post" action={base + "/logout"}>
-        <button className="secondary">خروج از پنل</button>
+        <button className="secondary">خروج از حساب در مرورگر</button>
       </form>
     </>
   );

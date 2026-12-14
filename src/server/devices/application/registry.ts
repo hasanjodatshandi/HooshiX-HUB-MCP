@@ -28,6 +28,7 @@ export function createDeviceRegistry(
     heartbeatTtl,
     freshStatusMs,
     isAccountActive,
+    sessionGeneration = () => 0,
     deviceStore,
     cancelJobs,
   }: {
@@ -35,6 +36,7 @@ export function createDeviceRegistry(
     heartbeatTtl: number;
     freshStatusMs: number;
     isAccountActive: ((id: string) => boolean) | undefined;
+    sessionGeneration?: (account: string) => number;
     deviceStore: DeviceStore | undefined;
     cancelJobs: (keyHash: string) => void;
   },
@@ -54,10 +56,17 @@ export function createDeviceRegistry(
   }
   const byToken = new Map<string, Device>();
   // Restore registered devices, but wait for a fresh heartbeat after restart.
-  for (const [account, keyHash, name] of deviceStore?.entries() ?? []) {
+  for (const [account, keyHash, name, registration] of deviceStore?.entries() ??
+    []) {
     if ((!isAccountActive && !ownerIds.has(account)) || byToken.has(keyHash))
       throw new Error("Invalid saved device");
-    register({ account, keyHash, name, lastSeen: undefined });
+    register({
+      account,
+      keyHash,
+      name: name ?? undefined,
+      registration,
+      lastSeen: undefined,
+    });
   }
   const counts = { ...initialCounters };
   const runnerLastSeen = new WeakMap<Device, number>();
@@ -69,8 +78,26 @@ export function createDeviceRegistry(
       device.lastSeen ?? -Infinity,
       runnerLastSeen.get(device) ?? -Infinity,
     );
-  const ownedDevices = (account: string) =>
-    canAccess(account) ? [...(devices.get(account)?.values() ?? [])] : [];
+  const savedDevices = (account: string) => [
+    ...(devices.get(account)?.values() ?? []),
+  ];
+  const hasGeneration = (device: Device, generation: number) =>
+    (device.registration?.generation ?? 0) === generation;
+  const ownedDevices = (account: string) => {
+    if (!canAccess(account)) return [];
+    const generation = sessionGeneration(account);
+    return savedDevices(account).filter((device) =>
+      hasGeneration(device, generation),
+    );
+  };
+  const isCurrent = (device: Device) =>
+    byToken.get(device.keyHash) === device &&
+    canAccess(device.account) &&
+    hasGeneration(device, sessionGeneration(device.account));
+  function getByKeyHash(keyHash: string) {
+    const device = byToken.get(keyHash);
+    return device && isCurrent(device) ? device : undefined;
+  }
   function resolveBindingId(account: string, selector: string) {
     const matches = ownedDevices(account)
       .map((device) => projectDeviceId(device.keyHash))
@@ -107,16 +134,42 @@ export function createDeviceRegistry(
     byToken.delete(device.keyHash);
   }
 
-  function enroll(account: string, requestedKey?: string, name?: string) {
+  function enroll(
+    account: string,
+    requestedKey?: string,
+    name?: string,
+    installationId?: string,
+    authorizedGeneration = 0,
+  ) {
+    const generation = sessionGeneration(account);
+    if (!canAccess(account) || generation !== authorizedGeneration)
+      return { error: "unauthorized" } as const;
     const token = requestedKey ?? newToken();
     const keyHash = digest(token);
-    const owned = ownedDevices(account);
-    const old = !name && owned.find((device) => !device.name);
-    if (!old && owned.length >= 16)
+    if (byToken.has(keyHash)) return { error: "invalid_enrollment" } as const;
+    const owned = savedDevices(account);
+    const removeDevices = owned.filter(
+      (device) =>
+        !hasGeneration(device, generation) ||
+        (installationId
+          ? device.registration?.installationId === installationId
+          : !name && !device.name && !device.registration?.installationId),
+    );
+    if (owned.length - removeDevices.length >= 16)
       return { error: "device_limit_reached" } as const;
-    deviceStore?.set(account, keyHash, name);
-    if (old) remove(old);
-    register({ account, keyHash, name, lastSeen: undefined });
+    const registration =
+      generation || installationId
+        ? { generation, ...(installationId ? { installationId } : {}) }
+        : undefined;
+    deviceStore?.set(
+      account,
+      keyHash,
+      name,
+      removeDevices.map((device) => device.keyHash),
+      registration,
+    );
+    for (const old of removeDevices) remove(old);
+    register({ account, keyHash, name, registration, lastSeen: undefined });
     counts.enrolled++;
     return { deviceToken: token };
   }
@@ -131,7 +184,7 @@ export function createDeviceRegistry(
     canAccess,
     enroll,
     ownsKey(account: string, keyHash: string) {
-      return canAccess(account) && byToken.get(keyHash)?.account === account;
+      return getByKeyHash(keyHash)?.account === account;
     },
     listDevices(account: string) {
       return ownedDevices(account).map((device) => ({
@@ -140,14 +193,10 @@ export function createDeviceRegistry(
         state: stateOf(device),
       }));
     },
-    getByKeyHash: (keyHash: string) => byToken.get(keyHash),
-    isCurrent(device: Device) {
-      return (
-        byToken.get(device.keyHash) === device && canAccess(device.account)
-      );
-    },
+    getByKeyHash,
+    isCurrent,
     disconnect(device: Device) {
-      deviceStore?.set(device.account, null, undefined, device.keyHash);
+      deviceStore?.set(device.account, null, undefined, [device.keyHash]);
       remove(device);
     },
     heartbeat(device: Device) {
@@ -188,7 +237,9 @@ export function createDeviceRegistry(
     },
     diagnostics: () => ({
       ...counts,
-      connected: [...byToken.values()].filter((d) => fresh(lastSeen(d))).length,
+      connected: [...byToken.values()].filter(
+        (d) => isCurrent(d) && fresh(lastSeen(d)),
+      ).length,
     }),
   };
 }

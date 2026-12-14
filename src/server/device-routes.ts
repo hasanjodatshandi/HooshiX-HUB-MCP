@@ -6,6 +6,7 @@ import type {
 } from "node:http";
 import { digest, projectDeviceId, type Device } from "./devices/domain.js";
 import type { DeviceRegistry } from "./devices/application/registry.js";
+import type { PairAuthorization } from "./pair-token.js";
 import {
   bindDeviceProjectFolder,
   type BindDeviceProject,
@@ -22,7 +23,9 @@ import {
 type Reply = (code: number, body: object) => void;
 
 type DeviceRoutes = {
-  verifyPairToken: ((token: string) => Promise<string | null>) | undefined;
+  verifyPairToken:
+    | ((token: string) => Promise<PairAuthorization | null>)
+    | undefined;
   registry: DeviceRegistry;
   jobs: DeviceJobs | undefined;
   identifyRunner?: (
@@ -50,9 +53,11 @@ async function requestedDeviceKey(
     if (size > 1024) throw new Error("Invalid enrollment input");
     chunks.push(chunk);
   }
-  const { deviceKey: value, deviceName } = JSON.parse(
-    Buffer.concat(chunks).toString("utf8"),
-  );
+  const {
+    deviceKey: value,
+    deviceName,
+    installationId,
+  } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   if (
     typeof value !== "string" ||
     !/^[A-Za-z0-9_-]{43}$/.test(value) ||
@@ -68,7 +73,17 @@ async function requestedDeviceKey(
       /[\x00-\x1f\x7f]/.test(deviceName))
   )
     throw new Error("Invalid device name");
-  return { key: value, name: deviceName?.trim() as string | undefined };
+  if (
+    installationId !== undefined &&
+    (typeof installationId !== "string" ||
+      !/^[A-Za-z0-9_-]{43}$/.test(installationId))
+  )
+    throw new Error("Invalid installation ID");
+  return {
+    key: value,
+    name: deviceName?.trim() as string | undefined,
+    installationId: installationId ? digest(installationId) : undefined,
+  };
 }
 
 /**
@@ -87,24 +102,37 @@ async function pairDevice(
     header.length <= 8200
       ? /^Bearer ([A-Za-z0-9._-]+)$/.exec(header)?.[1]
       : undefined;
-  let account, enrollment;
+  let authorization, enrollment;
   try {
-    account = jwt && verifyPairToken ? await verifyPairToken(jwt) : null;
+    authorization = jwt && verifyPairToken ? await verifyPairToken(jwt) : null;
+    const account =
+      typeof authorization === "string"
+        ? authorization
+        : authorization?.account;
     if (!account || !registry.canAccess(account))
       return reply(401, { error: "unauthorized" });
     enrollment = await requestedDeviceKey(req, registry.getByKeyHash);
   } catch {
     return reply(400, { error: "invalid_enrollment" });
   }
-  if (!registry.canAccess(account))
-    return reply(401, { error: "unauthorized" });
-  // Check again after reading the body: another request may have registered the same key in the meantime.
-  const key = enrollment?.key;
-  if (key && registry.getByKeyHash(digest(key)))
-    return reply(400, { error: "invalid_enrollment" });
   try {
-    const result = registry.enroll(account, key, enrollment?.name);
-    return reply("error" in result ? 409 : 200, result);
+    if (!authorization) return reply(401, { error: "unauthorized" });
+    const result = registry.enroll(
+      typeof authorization === "string" ? authorization : authorization.account,
+      enrollment?.key,
+      enrollment?.name,
+      enrollment?.installationId,
+      typeof authorization === "string" ? 0 : authorization.generation,
+    );
+    if (!("error" in result)) return reply(200, result);
+    return reply(
+      result.error === "unauthorized"
+        ? 401
+        : result.error === "invalid_enrollment"
+          ? 400
+          : 409,
+      result,
+    );
   } catch {
     return reply(503, { error: "device_store_unavailable" });
   }

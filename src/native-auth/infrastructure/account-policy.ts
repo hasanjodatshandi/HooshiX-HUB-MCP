@@ -18,6 +18,15 @@ export function openNativeAccountPolicy(dir: string) {
     .where("id", "=", "")
     .compile();
   const query = db.prepare(compiled.sql);
+  const version = db.prepare(
+    builder
+      .selectFrom("account_session_generations")
+      .select("generation")
+      .where("account_id", "=", "")
+      .compile().sql,
+  );
+  const sessionGeneration = (id: string) =>
+    Number(version.get(id)?.generation ?? 0);
   const permitted = (id: string): readonly string[] => {
     const r = query.get(id);
     if (!r || Number(r.active) !== 1 || typeof r.permissions !== "string")
@@ -28,6 +37,9 @@ export function openNativeAccountPolicy(dir: string) {
       : [];
   };
   return {
+    sessionGeneration,
+    isTokenCurrent: (id: string, generation: unknown) =>
+      (generation === undefined ? 0 : generation) === sessionGeneration(id),
     active: (id: string) => Number(query.get(id)?.active) === 1,
     permits: (id: string, scope: string) => permitted(id).includes(scope),
     filter: (id: string, scopes: readonly string[]) => {

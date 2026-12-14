@@ -1,20 +1,31 @@
 import { createHash } from "node:crypto";
 
 export type DeviceState = "offline" | "ready" | "unreachable";
+export type DeviceRegistration = {
+  generation: number;
+  installationId?: string;
+};
 export type Device = {
   account: string;
   keyHash: string;
   name?: string | undefined;
+  registration?: DeviceRegistration | undefined;
   lastSeen: number | undefined;
 };
-export type DeviceRecord = [account: string, keyHash: string, name?: string];
+export type DeviceRecord = [
+  account: string,
+  keyHash: string,
+  name?: string | null,
+  registration?: DeviceRegistration,
+];
 export type DeviceStore = {
   entries(): DeviceRecord[];
   set(
     account: string,
     keyHash: string | null,
     name?: string,
-    removeHash?: string,
+    removeHashes?: readonly string[],
+    registration?: DeviceRegistration,
   ): void;
   claim(jti: string, expires: number, now: number): boolean;
 };

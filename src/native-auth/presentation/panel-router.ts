@@ -144,7 +144,11 @@ export function panelRouter(
     }
     let devices;
     try {
-      devices = readOwnedDashboardDevices(extras.deviceStatePath, a);
+      devices = readOwnedDashboardDevices(
+        extras.deviceStatePath,
+        a,
+        await store.sessionGeneration(a.id),
+      );
     } catch {
       page(
         res,
@@ -209,6 +213,8 @@ export function panelRouter(
     res.clearCookie(name, cookie).redirect(303, base + "/login");
   });
   route.post("/console/logout", check, async (req, res) => {
+    const a = await user(req);
+    if (a) await store.closeBrowserSessions(a.id);
     await store.closeSession(token(req));
     await extras.closeBrowserSession(req, res);
     res.clearCookie(name, cookie).redirect(303, base + "/login");
@@ -220,6 +226,7 @@ export function panelRouter(
       return;
     }
     await store.revokeAccount(a.id);
+    await extras.closeBrowserSession?.(req, res);
     res.clearCookie(name, cookie).redirect(303, base + "/login");
   });
   route.get("/console/users", async (req, res) => {

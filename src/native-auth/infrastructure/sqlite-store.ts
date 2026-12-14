@@ -355,7 +355,47 @@ export class NativeAuthStore {
         .where("hash", "=", digest(token))
         .execute();
   }
+  async closeBrowserSessions(id: string) {
+    await this.db
+      .deleteFrom("oauth")
+      .where("model", "=", "Session")
+      .where("account_id", "=", id)
+      .execute();
+  }
+  async sessionGeneration(id: string) {
+    const row = await this.db
+      .selectFrom("account_session_generations")
+      .select("generation")
+      .where("account_id", "=", id)
+      .executeTakeFirst();
+    return row?.generation ?? 0;
+  }
+  async oauthGrantGeneration(account: string, grantId: string) {
+    const row = await this.db
+      .selectFrom("oauth")
+      .leftJoin(
+        "account_session_generations",
+        "oauth.account_id",
+        "account_session_generations.account_id",
+      )
+      .select("account_session_generations.generation")
+      .where("oauth.model", "=", "Grant")
+      .where("oauth.id", "=", grantId)
+      .where("oauth.account_id", "=", account)
+      .where("oauth.expires", ">", now())
+      .executeTakeFirst();
+    return row ? (row.generation ?? 0) : undefined;
+  }
   private async revoke(db: Kysely<IdentityTables>, id: string) {
+    await db
+      .insertInto("account_session_generations")
+      .values({ account_id: id, generation: 1 })
+      .onConflict((conflict) =>
+        conflict.column("account_id").doUpdateSet((q) => ({
+          generation: q("account_session_generations.generation", "+", 1),
+        })),
+      )
+      .execute();
     const grantIds = db
       .selectFrom("oauth")
       .select("id")

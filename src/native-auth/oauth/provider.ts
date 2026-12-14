@@ -176,7 +176,14 @@ export function buildProvider(
         .filter((x) => (ACCOUNT_SCOPES as readonly string[]).includes(x));
       if (restricted.some((s) => !a.permissions.includes(s)))
         throw new errors.InvalidGrant("Account permission changed");
-      return { azp: token.clientId };
+      const grantId = "grantId" in token ? token.grantId : undefined;
+      const generation =
+        typeof grantId === "string"
+          ? await store.oauthGrantGeneration(a.id, grantId)
+          : undefined;
+      if (generation === undefined)
+        throw new errors.InvalidGrant("Account session ended");
+      return { azp: token.clientId, session_generation: generation };
     },
     issueRefreshToken: (ctx, client, source) =>
       client.clientId === CHATGPT_CLIENT &&

@@ -9,6 +9,7 @@ import { createBackgroundRunnerControls } from "./background-runner-controls.cjs
 import { createConnectionView } from "./connection-view.cjs";
 import { createDeviceClient } from "./device-client.cjs";
 import { createProjectFolderStorage } from "./infrastructure/project-folder-storage.cjs";
+import { deviceInstallationId } from "./infrastructure/device-installation.cjs";
 import { createLocalProjectFolders } from "./project-folders.cjs";
 import { createDeviceJobContext } from "./ui/device-job-context.cjs";
 import { registerProjectFolderCommand } from "./ui/select-project-folder.cjs";
@@ -23,7 +24,12 @@ export function createExtensionSession(
   context: vscode.ExtensionContext,
   config: ConnectionConfig,
 ) {
-  const device = createDeviceClient(config.origin, config.issuer);
+  const storage = context.globalStorageUri?.fsPath;
+  const device = createDeviceClient(
+    config.origin,
+    config.issuer,
+    storage ? () => deviceInstallationId(storage) : undefined,
+  );
   const output = vscode.window.createOutputChannel("HooshiX");
   const log = (line: string) => output.appendLine(line);
   const projectFolders = createLocalProjectFolders();

@@ -54,6 +54,14 @@ export const IdentityAttempt = defineEntity({
     expires: p.integer(),
   },
 });
+export const IdentitySessionGeneration = defineEntity({
+  name: "NativeIdentitySessionGeneration",
+  tableName: "account_session_generations",
+  properties: {
+    accountId: p.text().fieldName("account_id").primary(),
+    generation: p.integer(),
+  },
+});
 export const IdentityAudit = defineEntity({
   name: "NativeIdentityAudit",
   tableName: "audit",
@@ -93,6 +101,7 @@ export const identityEntities = [
   IdentityAccount,
   PanelSession,
   IdentityOAuth,
+  IdentitySessionGeneration,
   IdentityAttempt,
   IdentityAudit,
   IdentityEmailVerification,
@@ -132,6 +141,7 @@ export type IdentityTables = {
   };
   panel_sessions: { hash: string; account_id: string; expires: number };
   oauth: IdentityOAuthRow;
+  account_session_generations: { account_id: string; generation: number };
   attempts: { key: string; count: number; expires: number };
   audit: { at: number; actor: string; action: string; target: string };
 };
