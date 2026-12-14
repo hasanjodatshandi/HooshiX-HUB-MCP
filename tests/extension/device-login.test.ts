@@ -275,3 +275,33 @@ test("folder binding verifies an ambiguous response without replaying the write"
   );
   assert.deepEqual(bodies, [request]);
 });
+
+test("native OAuth infers discovery even without the release config flag", async () => {
+  const nativeIssuer = "https://hub.invalid/oauth";
+  const urls: string[] = [];
+  const login = loginModule.createDeviceLogin({
+    issuer: nativeIssuer,
+    clientId,
+    fetcher: async (target) => {
+      assert.equal(typeof target, "string");
+      const url = String(target);
+      urls.push(url);
+      if (url.endsWith("/.well-known/openid-configuration"))
+        return response({
+          issuer: nativeIssuer,
+          device_authorization_endpoint: nativeIssuer + "/device/authorize",
+          token_endpoint: nativeIssuer + "/token",
+        });
+      assert.equal(url, nativeIssuer + "/device/authorize");
+      return response({
+        ...deviceResponse,
+        verification_uri: nativeIssuer + "/device",
+      });
+    },
+  });
+  assert.equal((await login.start()).verificationUrl, nativeIssuer + "/device");
+  assert.deepEqual(urls, [
+    nativeIssuer + "/.well-known/openid-configuration",
+    nativeIssuer + "/device/authorize",
+  ]);
+});

@@ -6,7 +6,11 @@ import test from "node:test";
 import { createHub } from "../../out/server/hub.js";
 
 test("فرمان‌های افزونهٔ کامپایل‌شده با ورود مرورگری وصل و جدا می‌شوند", async () => {
-  const { origin, issuer } = requireConfig();
+  const config = requireConfig();
+  const { origin, issuer } = config;
+  assert.equal(config.discoverEndpoints, true);
+  let browserUrl: string | undefined;
+  const oauthRequests: string[] = [];
   const credential = randomBytes(32).toString("base64url");
   const loginToken = randomBytes(32).toString("base64url");
   let verifiedLogins = 0;
@@ -95,7 +99,8 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
       }
     },
     env: {
-      async openExternal() {
+      async openExternal(uri: string) {
+        browserUrl = uri;
         return true;
       },
     },
@@ -143,7 +148,11 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
   const require = createRequire(import.meta.url);
   const Module = require("node:module");
   const load = Module._load;
-  function requireConfig(): { origin: string; issuer: string } {
+  function requireConfig(): {
+    origin: string;
+    issuer: string;
+    discoverEndpoints?: boolean;
+  } {
     return createRequire(import.meta.url)("../../out/connection-config.json");
   }
   let extension:
@@ -156,6 +165,33 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
     }).then((r) => r.json());
   try {
     globalThis.fetch = async (target, options) => {
+      if (typeof target === "string" && target.startsWith(issuer + "/")) {
+        oauthRequests.push(target);
+        if (target === issuer + "/.well-known/openid-configuration")
+          return Response.json({
+            issuer,
+            device_authorization_endpoint: issuer + "/device/authorize",
+            token_endpoint: issuer + "/token",
+          });
+        assert.ok(options?.body instanceof URLSearchParams);
+        assert.equal(options.body.get("client_id"), "hooshix-device");
+        if (target === issuer + "/device/authorize") {
+          assert.equal(options.body.get("scope"), "device:pair");
+          return Response.json({
+            device_code: "fixture-code",
+            user_code: "TEST-CODE",
+            verification_uri_complete: issuer + "/device?user_code=TEST-CODE",
+            interval: 1,
+            expires_in: 60,
+          });
+        }
+        assert.equal(target, issuer + "/token");
+        assert.equal(options.body.get("device_code"), "fixture-code");
+        return Response.json({
+          access_token: loginToken,
+          token_type: "Bearer",
+        });
+      }
       if (typeof target === "string" && target.startsWith(origin + "/")) {
         assert.notEqual(new URL(target).pathname, "/pair");
         if (target === origin + "/poll") {
@@ -183,20 +219,6 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
               return setTimeout(callback, 80);
             },
           };
-        if (id === "../device-login.cjs")
-          return {
-            createDeviceLogin: (config: { issuer: string }) => {
-              assert.equal(config.issuer, issuer);
-              return {
-                async start() {
-                  return { userCode: "TEST-CODE", verificationUrl: issuer };
-                },
-                async finish() {
-                  return loginToken;
-                },
-              };
-            },
-          };
         return load.call(this, id, ...args);
       };
       extension = require("../../out/extension.cjs");
@@ -218,6 +240,12 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
     );
     assert.deepEqual(await status(), { state: "offline" });
     await runCommand("hooshixHub.connect");
+    assert.deepEqual(oauthRequests, [
+      issuer + "/.well-known/openid-configuration",
+      issuer + "/device/authorize",
+      issuer + "/token",
+    ]);
+    assert.equal(browserUrl, issuer + "/device?user_code=TEST-CODE");
     assert.equal(verifiedLogins, 1);
     const savedKey = saved.get(secretKey);
     assert.ok(savedKey);
