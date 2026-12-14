@@ -42,3 +42,39 @@ test("a rejected result or disconnected editor never retries its upload", async 
   );
   assert.equal(uploads, 1);
 });
+
+test("a longer outage and a lost ACK reuse the completed result, including when rate limited", async () => {
+  const receipt = { id: "same-receipt", applied: true };
+  const uploads: (typeof receipt)[] = [];
+  const result = await uploadDeviceJobResult(
+    async () => {
+      uploads.push(receipt);
+      if (uploads.length <= 2) throw new TypeError("network interruption");
+      if (uploads.length === 3) throw new DeviceRequestError(429, 1);
+      if (uploads.length === 4) throw new DeviceRequestError(503, 0);
+    },
+    new AbortController().signal,
+    () => true,
+    { budgetMs: 2000, delays: [1] },
+  );
+  assert.equal(result, "sent");
+  assert.equal(uploads.length, 5);
+  assert.ok(uploads.every((value) => value === receipt));
+});
+
+test("losing the device association stops retries even after a transport error", async () => {
+  let current = true;
+  let uploads = 0;
+  const result = await uploadDeviceJobResult(
+    async () => {
+      uploads++;
+      current = false;
+      throw new TypeError("transport error");
+    },
+    new AbortController().signal,
+    () => current,
+    { budgetMs: 2000, delays: [1] },
+  );
+  assert.equal(result, "unconfirmed");
+  assert.equal(uploads, 1);
+});

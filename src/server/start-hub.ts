@@ -33,14 +33,30 @@ const clientId = config.deviceClientId;
 const publicAccounts = process.env.HOOSHIX_PUBLIC_ACCOUNTS === "1";
 const subjectFile = process.env.HOOSHIX_PILOT_SUBJECTS_FILE ?? "";
 const subjects = publicAccounts ? [] : [...readAllowedAccounts(subjectFile)];
-const baseAccess = publicAccounts ? isAccountId : accountAccess(subjectFile);
+const nativeIdentityDirectory = process.env.HOOSHIX_NATIVE_AUTH_STATE_DIR;
+if ((config.identityProvider === "native") !== Boolean(nativeIdentityDirectory))
+  throw new Error(
+    "Native identity requires the native provider and a dedicated state directory",
+  );
+const nativePolicy = nativeIdentityDirectory
+  ? (
+      await import("../native-auth/infrastructure/account-policy.js")
+    ).openNativeAccountPolicy(nativeIdentityDirectory)
+  : undefined;
+const baseAccess =
+  nativePolicy?.active ??
+  (publicAccounts ? isAccountId : accountAccess(subjectFile));
 const revokedFile = process.env.HOOSHIX_REVOKED_ACCOUNTS_FILE;
 if (revokedFile) readAllowedAccounts(revokedFile);
 const isAccountActive = revokedFile
   ? withRevokedAccounts(baseAccess, revokedFile)
   : baseAccess;
-const issuerRequest = createIssuerRelay(origin, config.relayPort);
-const keyPath = config.realmPath + "/protocol/openid-connect/certs";
+const issuerRequest = createIssuerRelay(
+  origin,
+  config.relayPort,
+  nativePolicy !== undefined,
+);
+const keyPath = config.jwksPath;
 const keys = createRemoteJWKSet(
   new URL("http://127.0.0.1:" + config.relayPort + keyPath),
   {
@@ -94,6 +110,13 @@ const jobStore =
           join(dirname(deviceStatePath), "jobs.sqlite"),
       )
     : undefined;
+const verifyPair = createPairTokenVerifier({
+  issuer,
+  audience: origin + "/pair/oauth",
+  clientId,
+  resolveKey: keys,
+  claimPairToken: deviceStore.claim,
+});
 const hub = createHub(
   {},
   {
@@ -133,13 +156,16 @@ const hub = createHub(
     // Normal extension heartbeats are 27–33 seconds apart.
     heartbeatTtl: 100_000,
     freshStatusMs: 50_000,
-    verifyPairToken: createPairTokenVerifier({
-      issuer,
-      audience: origin + "/pair/oauth",
-      clientId,
-      resolveKey: keys,
-      claimPairToken: deviceStore.claim,
-    }),
+    verifyPairToken: async (token) => {
+      const subject = await verifyPair(token);
+      if (
+        subject &&
+        nativePolicy &&
+        !nativePolicy.permits(subject, "device:pair")
+      )
+        return null;
+      return subject;
+    },
   },
 );
 await hub.listen(config.devicePort);
@@ -147,6 +173,7 @@ const mcp = createMcpServer({
   issuer,
   resource,
   isAccountActive,
+  ...(nativePolicy ? { filterAccountScopes: nativePolicy.filter } : {}),
   resolveKey: keys,
   ...(projectWorkflowMode === undefined ? {} : { projectWorkflowMode }),
   services: { hub, projects: projectStore },

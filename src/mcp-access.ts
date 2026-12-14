@@ -4,6 +4,10 @@ export interface McpAccessOptions {
   issuer: string; // Expected URL of the token issuer.
   resource: string; // MCP service URL expected in the token's audience.
   isAccountActive?: (id: string) => boolean; // Checks whether the account can access MCP.
+  filterAccountScopes?: (
+    id: string,
+    scopes: readonly string[],
+  ) => readonly string[];
   allowedSubject?: string; // Single allowed account ID if no callback or list is set.
   allowedSubjects?: readonly string[]; // Allowed account IDs if no callback is set.
   resolveKey: JWTVerifyGetKey;
@@ -129,11 +133,17 @@ export function createMcpAccess(options: McpAccessOptions) {
           challenge: challenge("insufficient_scope"),
         };
       }
-      return {
-        status: 200 as const,
-        subject: payload.sub,
-        scopes: payload.scope.split(" "),
-      };
+      const tokenScopes = payload.scope.split(" ");
+      const scopes = [
+        ...(options.filterAccountScopes?.(payload.sub, tokenScopes) ??
+          tokenScopes),
+      ].filter((scope) => tokenScopes.includes(scope));
+      if (!scopes.includes(MCP_STATUS_SCOPE))
+        return {
+          status: 403 as const,
+          challenge: challenge("insufficient_scope"),
+        };
+      return { status: 200 as const, subject: payload.sub, scopes };
     } catch {
       return { status: 401 as const, challenge: challenge("invalid_token") };
     }

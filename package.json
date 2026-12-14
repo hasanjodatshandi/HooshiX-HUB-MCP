@@ -2,7 +2,7 @@
   "name": "hooshix-mcp-hub-preview",
   "displayName": "HooshiX",
   "description": "Invite-only HooshiX: read device connection status from ChatGPT.",
-  "version": "0.6.22",
+  "version": "0.6.23",
   "publisher": "hooshix",
   "private": true,
   "type": "module",
@@ -16,7 +16,8 @@
     "typecheck:tests": "npm run build && tsc -p tests/tsconfig.json --pretty false",
     "test:hub": "node --test tests/server/*.test.ts tests/extension/*.test.ts",
     "build:native-writer": "node scripts/build-native-file-writer.ts",
-    "pretty": "prettier --write \"**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,json,jsonc}\""
+    "pretty": "prettier --write \"**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,json,jsonc}\"",
+    "postbuild": "node scripts/stage-native-auth-assets.ts"
   },
   "dependencies": {
     "@mikro-orm/core": "7.2.13",
@@ -25,18 +26,20 @@
     "express": "^5.3.0",
     "jose": "6.2.19",
     "kysely": "0.29.9",
+    "oidc-provider": "9.16.1",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "22.19.11",
+    "@types/oidc-provider": "9.16.1",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.4",
     "@types/vscode": "1.96.0",
     "esbuild": "0.28.2",
     "prettier": "3.6.2",
-    "react": "19.2.7",
-    "react-dom": "19.2.7",
     "typescript": "5.9.3"
   },
   "capabilities": {

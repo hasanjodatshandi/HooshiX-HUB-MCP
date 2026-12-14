@@ -8,7 +8,10 @@ export type ProjectRepository = {
   findByRequest(
     owner: string,
     requestId: string,
-  ): Promise<{ project: Project; creationName: string } | undefined>;
+  ): Promise<
+    | { project: Project; creationName: string; createdOnDevice?: string }
+    | undefined
+  >;
   get(owner: string, projectId: string): Promise<Project | undefined>;
   insert(
     owner: string,
@@ -47,7 +50,9 @@ export function createProjects(
           return { kind: "conflict" };
         const prior = await repository.findByRequest(owner, requestId);
         if (prior)
-          return prior.creationName === name && prior.project.goal === goal
+          return prior.creationName === name &&
+            prior.project.goal === goal &&
+            prior.createdOnDevice === deviceBindingId
             ? { kind: "ok", project: prior.project }
             : { kind: "conflict" };
         const created = {

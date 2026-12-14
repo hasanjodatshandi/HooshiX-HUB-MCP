@@ -1,0 +1,142 @@
+:root {
+  color-scheme: dark;
+  font:
+    16px/1.7 system-ui,
+    sans-serif;
+  background: #0a101a;
+  color: #ecf4ff;
+}
+* {
+  box-sizing: border-box;
+}
+main {
+  width: min(920px, 92%);
+  margin: 7vh auto 12vh;
+}
+header {
+  font-weight: 750;
+  color: #a6d2ff;
+  letter-spacing: 0.03em;
+  margin-bottom: 1.75rem;
+}
+h1,
+h2,
+p {
+  margin: 0 0 0.65rem;
+}
+h1 {
+  font-size: clamp(1.7rem, 5vw, 2.65rem);
+}
+p,
+small {
+  color: #c0ccda;
+}
+a {
+  color: #a6d2ff;
+}
+a:focus-visible,
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid #9ed0ff;
+  outline-offset: 3px;
+}
+section,
+article,
+.card {
+  border: 1px solid #31425a;
+  background: #111b2b;
+  border-radius: 14px;
+  padding: 1.2rem;
+  margin: 1rem 0;
+}
+label.field {
+  display: block;
+  margin: 0.7rem 0;
+}
+input:not([type="checkbox"]) {
+  width: 100%;
+  display: block;
+  padding: 0.65rem;
+  background: #0b1524;
+  color: inherit;
+  border: 1px solid #506581;
+  border-radius: 9px;
+  font: inherit;
+}
+button {
+  color: #0a1a2e;
+  background: #a6d2ff;
+  border: 0;
+  border-radius: 9px;
+  padding: 0.55rem 0.95rem;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  margin: 0.35rem 0;
+}
+.secondary {
+  background: #243955;
+  color: #f0f7ff;
+}
+.bar,
+.grid {
+  display: flex;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.grid label {
+  width: min(100%, 230px);
+}
+.notice {
+  border-inline-start: 3px solid #ffc184;
+  padding: 0.55rem 1rem;
+  margin: 1rem 0;
+}
+.card form {
+  margin-top: 0.7rem;
+}
+code {
+  font-size: 0.87rem;
+  overflow-wrap: anywhere;
+}
+input[type="checkbox"] {
+  accent-color: #a6d2ff;
+}
+ol,
+ul {
+  padding-inline-start: 1.3rem;
+}
+.muted {
+  color: #b4c5dc;
+}
+.narrow {
+  max-width: 530px;
+}
+
+/* Keep sign-in and consent visually tied to the HooshiX site. */
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: radial-gradient(ellipse at 50% 0%, #142844, #0a101a 60%);
+}
+main:has(> .narrow) {
+  width: min(460px, calc(100% - 2rem));
+}
+.narrow section,
+.narrow article,
+.narrow .card {
+  padding: clamp(1.15rem, 5vw, 2rem);
+  border-radius: 20px;
+  box-shadow: 0 16px 44px #05091370;
+}
+.narrow input:not([type="checkbox"]) {
+  min-height: 46px;
+}
+.narrow form > button:not(.secondary) {
+  min-height: 44px;
+}
+@media (max-width: 420px) {
+  main { margin-top: 4vh; }
+  header { margin-bottom: 1.15rem; }
+}

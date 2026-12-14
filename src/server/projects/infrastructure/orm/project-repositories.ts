@@ -71,6 +71,9 @@ export function projectRepository(manager: Manager): ProjectRepository {
       return {
         project: await toProject(em, row),
         creationName: original?.payload ?? row.name,
+        ...(row.createdOnDevice
+          ? { createdOnDevice: row.createdOnDevice }
+          : {}),
       };
     },
     async get(owner, id) {
