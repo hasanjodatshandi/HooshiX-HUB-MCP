@@ -93,6 +93,8 @@ def build(root, output, target, version, commit, seeds, native, vsce):
         shutil.copytree(root / orm_dependencies, stage / orm_dependencies)
         shutil.copyfile(root / "out/extension.cjs", stage / "out/extension.cjs")
         install_assets(stage, target, seeds, native)
+        subprocess.run(["node", str(root / "scripts/verify-runner-worker.ts"),
+                        str(stage), target.split("-", 1)[0]], check=True)
         config_path = root / "out/connection-config.json"
         config = json.loads(config_path.read_text())
         if config != {

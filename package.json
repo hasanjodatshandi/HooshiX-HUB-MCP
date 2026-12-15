@@ -2,7 +2,7 @@
   "name": "hooshix-mcp-hub-preview",
   "displayName": "HooshiX",
   "description": "Invite-only HooshiX: read device connection status from ChatGPT.",
-  "version": "0.6.28",
+  "version": "0.6.29",
   "publisher": "hooshix",
   "private": true,
   "type": "module",
@@ -12,12 +12,13 @@
   "main": "./out/extension.cjs",
   "scripts": {
     "build": "tsc",
-    "build:extension": "tsc -p tsconfig.extension.json && node -e \"for (const f of ['connection-config.json']) require('node:fs').copyFileSync(f, 'out/'+f)\" && node scripts/stage-runner-orm.ts && esbuild src/extension/runner-file-executor.cts --bundle --platform=node --format=cjs --outfile=out/extension/runner-file-executor.cjs",
+    "build:extension": "tsc -p tsconfig.extension.json && node -e \"for (const f of ['connection-config.json']) require('node:fs').copyFileSync(f, 'out/'+f)\" && node scripts/stage-runner-orm.ts && npm run build:runner-worker",
+    "build:runner-worker": "esbuild src/extension/runner-file-executor.cts --bundle --platform=node --format=cjs --outfile=out/extension/runner-file-executor.cjs",
     "typecheck:tests": "npm run build && tsc -p tests/tsconfig.json --pretty false",
     "test:hub": "node --test tests/server/*.test.ts tests/extension/*.test.ts",
     "build:native-writer": "node scripts/build-native-file-writer.ts",
     "pretty": "prettier --write \"**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx,json,jsonc}\"",
-    "postbuild": "node scripts/stage-native-auth-assets.ts"
+    "postbuild": "node scripts/stage-native-auth-assets.ts && npm run build:runner-worker"
   },
   "dependencies": {
     "@mikro-orm/core": "7.2.13",
