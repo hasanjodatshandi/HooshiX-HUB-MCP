@@ -6,7 +6,10 @@ import { saveRunnerCredential } from "./background-runner-credential.cjs";
 import { createWindowsBackgroundRunner } from "./background-runner-windows.cjs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { createLocalBackgroundRunner } from "./background-runner-linux.cjs";
+import {
+  createLocalBackgroundRunner,
+  createProfileBackgroundRunner,
+} from "./background-runner-linux.cjs";
 import { installBundledRunnerNode } from "./background-runner-node.cjs";
 
 export const toggleRunnerCommand = "hooshixHub.toggleBackgroundRunner";
@@ -16,7 +19,13 @@ type PairingSource = {
 };
 type Observation = {
   enabled: boolean;
-  state: "running" | "stopped" | "draining" | "unconfirmed";
+  state:
+    | "running"
+    | "stopped"
+    | "draining"
+    | "unconfirmed"
+    | "conflict"
+    | "hub_auth_rejected";
 };
 export type RunnerViewState = {
   label: string;
@@ -28,6 +37,14 @@ export function describeRunner(observed: Observation): RunnerViewState {
     return { label: "Running", icon: "pass", action: "disable" };
   if (observed.state === "draining")
     return { label: "Finishing current jobs…", icon: "sync~spin" };
+  if (observed.state === "conflict")
+    return { label: "Service configuration mismatch", icon: "warning" };
+  if (observed.state === "hub_auth_rejected")
+    return {
+      label: "Hub rejected Runner credentials",
+      icon: "warning",
+      action: "disable",
+    };
   if (observed.state === "unconfirmed")
     return {
       label: "Status unavailable",
@@ -70,13 +87,12 @@ export function createBackgroundRunnerControls(
   );
   const manager =
     supported && process.platform === "linux"
-      ? createLocalBackgroundRunner({
+      ? (source ? createProfileBackgroundRunner : createLocalBackgroundRunner)({
           unitDir: join(homedir(), ".config", "systemd", "user"),
           storage,
           bundledWorker,
           ...(source
             ? {
-                unitName: "hooshix-background-runner.service",
                 withHubSync: true,
               }
             : {}),

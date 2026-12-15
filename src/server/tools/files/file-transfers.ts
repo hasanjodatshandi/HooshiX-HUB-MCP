@@ -177,6 +177,10 @@ export function createFileTransfers(
     return transfer;
   }
   return {
+    purgeAccount(account: string) {
+      const transfer = active.get(account);
+      if (transfer) drop(account, transfer);
+    },
     begin(account: string, path: string, length: number, digest?: string) {
       if (
         !parseWriteFileInput({ path, text: "" }) ||

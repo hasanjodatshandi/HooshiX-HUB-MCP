@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -17,7 +24,7 @@ import { createLocalBackgroundRunner } from "../../out/extension/background-runn
 import { openBackgroundRunnerPreview } from "../../out/extension/background-runner-preview-store.cjs";
 
 test(
-  "Linux service runs two authenticated MCP preview jobs, drains, and keeps the remaining work queued",
+  "Linux service recovers a partial install, runs MCP jobs, and drains without losing queued work",
   { timeout: 25000 },
   async (t) => {
     assert.equal(process.platform, "linux");
@@ -61,7 +68,20 @@ test(
       }
       rmSync(dir, { recursive: true, force: true });
     });
+    mkdirSync(storage, { mode: 0o700 });
+    const worker = join(storage, "background-runner-agent.cjs");
+    const retained = join(storage, "retained-local-data");
+    writeFileSync(retained, "preserve", { mode: 0o600 });
+    symlinkSync(retained, worker);
+    await assert.rejects(
+      manager.enable(process.execPath),
+      /unsafe_runner_worker/,
+    );
+    rmSync(worker);
+    writeFileSync(worker, "// old interrupted install", { mode: 0o600 });
     assert.equal(await manager.enable(process.execPath), "running");
+    assert.deepEqual(readFileSync(worker), readFileSync(bundledWorker));
+    assert.equal(readFileSync(retained, "utf8"), "preserve");
     const store = await openBackgroundRunnerPreview(
       join(storage, "preview-jobs.sqlite"),
     );

@@ -27,6 +27,8 @@ test("Runner switch is based on actual service state, including in-progress and 
     [true, "stopped", "Enabled, not running", "disable"],
     [false, "draining", "Finishing current jobs…", undefined],
     [true, "unconfirmed", "Status unavailable", "disable"],
+    [true, "conflict", "Service configuration mismatch", undefined],
+    [true, "hub_auth_rejected", "Hub rejected Runner credentials", "disable"],
   ] as const) {
     const view = describe({ enabled, state });
     assert.equal(view.label, label);

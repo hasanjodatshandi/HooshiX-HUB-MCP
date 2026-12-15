@@ -63,7 +63,13 @@ export function createRunnerHttp(
         // Device credentials provision the runner, but cannot fetch its queue.
         const device = verifyDeviceForEnrollment(bearer);
         if (!device) return reply(401, { error: "unauthorized" });
-        const token = await ledger.issue(device.account, device.device);
+        const token = await ledger.issue(device.account, device.device, () => {
+          const current = verifyDeviceForEnrollment(bearer);
+          return (
+            current?.account === device.account &&
+            current.device === device.device
+          );
+        });
         return token
           ? reply(200, { token })
           : reply(403, { error: "runner_unavailable" });

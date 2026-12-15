@@ -162,5 +162,8 @@ export function createJobJournal(
         .fork()
         .nativeDelete(DeviceJobEntity, { expiresAt: { $lte: now() } });
     },
+    async purgeAccount(account) {
+      await em.fork().nativeDelete(DeviceJobEntity, { account });
+    },
   };
 }

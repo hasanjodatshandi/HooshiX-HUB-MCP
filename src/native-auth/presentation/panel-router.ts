@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import type { NativeAuthStore } from "../infrastructure/sqlite-store.js";
 import type { AccountService } from "../application/account-service.js";
 import {
+  AccountDeletionView,
   AccountView,
   CreateAccountForm,
   LoginView,
@@ -109,6 +110,10 @@ export function panelRouter(
     }
     await store.closeSession(token(req));
     const s = await store.session(a.id);
+    if (!s) {
+      res.sendStatus(401);
+      return;
+    }
     res
       .cookie(name, s.token, { ...cookie, maxAge: s.maxAge })
       .redirect(303, base);
@@ -238,7 +243,13 @@ export function panelRouter(
       res,
       opts,
       "کاربران هوشیکس",
-      UsersView({ base, users: await store.listAccounts() }),
+      UsersView({
+        base,
+        users: await store.listAccounts(),
+        deletionAvailable: !!extras.deviceStatePath,
+        deletionRequested: req.query.deletion === "requested",
+        pendingDeletions: (await store.pendingDeletions()).length,
+      }),
     );
   });
   route.post("/console/users", check, formBody, async (req, res) => {
@@ -273,6 +284,55 @@ export function panelRouter(
       return;
     }
     res.redirect(303, base + "/users");
+  });
+  const showDeletion = async (id: string, res: Response, retry = false) => {
+    const account = await store.account(id);
+    if (!account || account.admin) {
+      res.sendStatus(404);
+      return;
+    }
+    page(
+      res,
+      opts,
+      "حذف کاربر",
+      AccountDeletionView({ base, account, retry }),
+      retry ? 400 : 200,
+    );
+  };
+  route.get("/console/users/:id/delete", async (req, res) => {
+    if (!(await user(req))?.admin) {
+      res.sendStatus(403);
+      return;
+    }
+    if (!extras.deviceStatePath) {
+      res.sendStatus(503);
+      return;
+    }
+    await showDeletion(textField(req.params.id, 64), res);
+  });
+  route.post("/console/users/:id/delete", check, formBody, async (req, res) => {
+    const admin = await user(req);
+    if (!admin?.admin) {
+      res.sendStatus(403);
+      return;
+    }
+    if (!extras.deviceStatePath) {
+      res.sendStatus(503);
+      return;
+    }
+    const id = textField(req.params.id, 64);
+    const result = await store.deleteAccount(
+      admin,
+      id,
+      textField(req.body?.confirmation, 254),
+    );
+    if (result === "queued") {
+      res.redirect(303, base + "/users?deletion=requested");
+    } else if (result === "confirmation") {
+      await showDeletion(id, res, true);
+    } else {
+      res.sendStatus(result === "forbidden" ? 403 : 404);
+    }
   });
   return route;
 }

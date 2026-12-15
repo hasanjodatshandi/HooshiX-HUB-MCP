@@ -10,6 +10,7 @@ import {
   createIssuerRelay,
 } from "./issuer-discovery.js";
 import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createRemoteJWKSet, customFetch } from "jose";
 import { createHub } from "./hub.js";
@@ -20,6 +21,11 @@ import { openProjectStore } from "./project-store.js";
 import { createPairTokenVerifier } from "./pair-token.js";
 import { createMcpServer } from "../mcp-server.js";
 import { parseHubConfig, defaultHubConfig } from "./hub-config.js";
+import {
+  pollAccountDeletions,
+  sweepAccountDeletions,
+} from "./account-deletions.js";
+import { openSqliteRunnerLedger } from "./runner/infrastructure/sqlite-ledger.js";
 
 const configFile = process.env.HOOSHIX_HUB_CONFIG_FILE;
 const config = parseHubConfig(
@@ -65,6 +71,7 @@ const keys = createRemoteJWKSet(
 );
 // Stop startup if the prepared device state file is missing.
 const deviceStatePath = process.env.HOOSHIX_PILOT_DEVICE_STATE ?? "";
+const runnerDatabase = join(dirname(deviceStatePath), "runner.sqlite");
 const deviceStore = openDeviceStore(deviceStatePath, subjects, {
   isAccountActive,
 });
@@ -151,10 +158,7 @@ const hub = createHub(
     ...(process.env.HOOSHIX_ENABLE_BACKGROUND_RUNNER === "1"
       ? {
           createBackgroundRunner: (activeDevice) =>
-            openRunnerLedger(
-              join(dirname(deviceStatePath), "runner.sqlite"),
-              activeDevice,
-            ),
+            openRunnerLedger(runnerDatabase, activeDevice),
         }
       : {}),
     // Normal extension heartbeats are 27–33 seconds apart.
@@ -224,8 +228,32 @@ const server = mcp.listen(config.mcpPort, "127.0.0.1", () =>
 );
 server.headersTimeout = 10_000;
 server.requestTimeout = 15_000;
+const stopDeletionPoll =
+  nativePolicy &&
+  pollAccountDeletions(
+    () =>
+      sweepAccountDeletions(
+        deviceStatePath,
+        nativePolicy.pendingDeletions,
+        async (account) => {
+          await hub.purgeAccount(account, () => mcp.drainAccount(account));
+          await projectStore.purgeAccount(account);
+          if (!hub.runnerJobs && existsSync(runnerDatabase)) {
+            const runner = await openSqliteRunnerLedger(runnerDatabase, false);
+            try {
+              await runner.write((repo) => repo.purgeAccount(account));
+            } finally {
+              await runner.close();
+            }
+          }
+        },
+      ),
+    "Hub",
+  );
 server.once("error", () => {
-  void projectStore.close();
-  void hub.close();
+  void (async () => {
+    await stopDeletionPoll?.();
+    await Promise.all([projectStore.close(), hub.close()]);
+  })();
   process.exitCode = 1;
 });

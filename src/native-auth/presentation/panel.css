@@ -93,6 +93,10 @@ button {
   padding: 0.55rem 1rem;
   margin: 1rem 0;
 }
+button.danger {
+  background: #ad2d43;
+  color: #fff;
+}
 .card form {
   margin-top: 0.7rem;
 }

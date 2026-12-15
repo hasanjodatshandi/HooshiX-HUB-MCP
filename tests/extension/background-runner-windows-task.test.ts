@@ -188,3 +188,108 @@ test("an existing console action never matches a newly scheduled GUI action", as
     "executable",
   );
 });
+
+test("a partial Windows Runner installation restores evidence only after verifying the stopped owned task", async () => {
+  const { reconcileMissingWindowsRunnerState } = (
+    await import("../../out/extension/background-runner-windows.cjs")
+  ).default;
+  const calls: string[] = [];
+  const result = await reconcileMissingWindowsRunnerState({
+    status: async () => {
+      calls.push("status");
+      return { enabled: false, state: 1 };
+    },
+    verifyTask: async () => {
+      calls.push("owned");
+    },
+    hasHeartbeat: async () => {
+      calls.push("heartbeat");
+      return false;
+    },
+    verifyLauncher: async () => {
+      calls.push("launcher");
+    },
+    saveState: async () => {
+      calls.push("save");
+    },
+  });
+  assert.equal(result, true);
+  assert.deepEqual(calls, [
+    "status",
+    "owned",
+    "heartbeat",
+    "launcher",
+    "owned",
+    "status",
+    "heartbeat",
+    "save",
+  ]);
+});
+
+test("a clean installation leaves missing evidence untouched", async () => {
+  const { reconcileMissingWindowsRunnerState } = (
+    await import("../../out/extension/background-runner-windows.cjs")
+  ).default;
+  const unexpected = async () => {
+    assert.fail("no task to reconcile");
+  };
+  assert.equal(
+    await reconcileMissingWindowsRunnerState({
+      status: async () => undefined,
+      verifyTask: unexpected,
+      hasHeartbeat: unexpected,
+      verifyLauncher: unexpected,
+      saveState: unexpected,
+    }),
+    false,
+  );
+});
+
+test("partial recovery refuses foreign, active, changing or invalid Runner tasks", async () => {
+  const { reconcileMissingWindowsRunnerState } = (
+    await import("../../out/extension/background-runner-windows.cjs")
+  ).default;
+  const stopped = { enabled: false, state: 1 };
+  const enabled = { enabled: true, state: 3 };
+  const fail = async () => {
+    throw new Error("validation_failed");
+  };
+  const defaults = {
+    status: async () => stopped,
+    verifyTask: async () => {},
+    hasHeartbeat: async () => false,
+    verifyLauncher: async () => {},
+    saveState: async () => {
+      assert.fail("must not save evidence");
+    },
+  };
+  let reads = 0;
+  for (const overrides of [
+    { status: fail },
+    { verifyTask: fail },
+    { verifyLauncher: fail },
+    { status: async () => enabled },
+    { status: async () => ({ enabled: false, state: 2 }) },
+    { hasHeartbeat: async () => true },
+    { status: async () => (reads++ === 0 ? stopped : enabled) },
+  ])
+    await assert.rejects(
+      reconcileMissingWindowsRunnerState({ ...defaults, ...overrides }),
+      /validation_failed|windows_runner_still_draining/,
+    );
+});
+
+test("the PowerShell status query opens the root scheduler folder with one backslash", async () => {
+  const { windowsRunnerTaskStatusScript } = (
+    await import("../../out/extension/background-runner-windows.cjs")
+  ).default;
+  const name = "HooshiX.BackgroundRunner.S-1-5-21-1846-1931-1630-1000";
+  const script = windowsRunnerTaskStatusScript(name);
+  assert.ok(script.includes("GetFolder('\\');"));
+  assert.ok(!script.includes("GetFolder('\\\\');"));
+  assert.ok(script.includes("GetTask('" + name + "')"));
+  assert.throws(
+    () => windowsRunnerTaskStatusScript("task'"),
+    /invalid_windows_task_name/,
+  );
+});
