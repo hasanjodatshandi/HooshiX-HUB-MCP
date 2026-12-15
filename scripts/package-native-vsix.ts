@@ -131,6 +131,16 @@ try {
     const launcher = "hooshix-runner-launcher.exe";
     copyFileSync(join(dirname(binary), launcher), join(nativeDir, launcher));
   }
+  if (platform === "linux" || platform === "win32") {
+    const smoke = spawnSync(
+      process.execPath,
+      [join(root, "scripts", "verify-runner-worker.ts"), stage, platform],
+      { stdio: "inherit" },
+    );
+    if (smoke.error) throw smoke.error;
+    if (smoke.status !== 0)
+      throw new Error("Packaged Runner startup check failed");
+  }
   const packaged = spawnSync(
     process.execPath,
     [
