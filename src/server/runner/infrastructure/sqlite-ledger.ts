@@ -19,6 +19,8 @@ import {
 type LedgerDatabase = {
   runner_jobs: RunnerJob & { rowid: number; account: string; device: string };
   runner_project_jobs: { id: string; project: string; grant_id: string };
+  runner_job_reports: { id: string };
+  runner_cancellations: { id: string };
 };
 const jobData = ({
   id,
@@ -36,6 +38,7 @@ const jobData = ({
 
 export async function openSqliteRunnerLedger(
   path: string,
+  recover = true,
 ): Promise<RunnerStore> {
   const orm = new MikroORM<SqliteDriver>({
     driver: SqliteDriver,
@@ -56,6 +59,7 @@ export async function openSqliteRunnerLedger(
   try {
     await orm.em.fork().transactional(async (em) => {
       await createMissingTables(em);
+      if (!recover) return;
       const db = em.getKysely<LedgerDatabase>();
       await db
         .updateTable("runner_jobs")
@@ -93,8 +97,8 @@ function repository(em: EntityManager): RunnerRepository {
       );
       return row ? { account: row.account, device: row.device } : undefined;
     },
-    saveCredential(account, device, hash) {
-      return manager().transactional(async (transaction) => {
+    async saveCredential(account, device, hash) {
+      const save = async (transaction: EntityManager) => {
         const prior = await transaction.findOne(RunnerCredentialEntity, {
           device,
         });
@@ -113,7 +117,8 @@ function repository(em: EntityManager): RunnerRepository {
           });
         }
         return true;
-      });
+      };
+      return em.isInTransaction() ? save(em) : manager().transactional(save);
     },
     async revokeCredential(account, device) {
       return (
@@ -248,6 +253,22 @@ function repository(em: EntityManager): RunnerRepository {
       await em.nativeDelete(RunnerProjectEntity, { id });
       await em.nativeDelete(RunnerCancellationEntity, { id });
       return true;
+    },
+    async purgeAccount(account) {
+      const em = manager();
+      const db = em.getKysely<LedgerDatabase>();
+      const owned = db
+        .selectFrom("runner_jobs")
+        .select("id")
+        .where("account", "=", account);
+      for (const table of [
+        "runner_job_reports",
+        "runner_cancellations",
+        "runner_project_jobs",
+      ] as const)
+        await db.deleteFrom(table).where("id", "in", owned).execute();
+      await em.nativeDelete(RunnerJobEntity, { account });
+      await em.nativeDelete(RunnerCredentialEntity, { account });
     },
     async cancelQueued(account, id) {
       await manager().nativeUpdate(

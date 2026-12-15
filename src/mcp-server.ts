@@ -55,22 +55,23 @@ export function createMcpServer(
   // Share one transfer manager across requests so chunks can belong to the same transfer.
   const writeTransferredFile =
     options.services?.hub?.writeTransferredDeviceFile;
-  const services =
+  const fileTransfers =
     capabilities.enableFileWrites && writeTransferredFile
-      ? {
-          ...options.services,
-          fileTransfers: createFileTransfers(
-            writeTransferredFile,
-            undefined,
-            undefined,
-            options.uploadDownloadHosts,
-          ),
-        }
-      : (options.services ?? {});
+      ? createFileTransfers(
+          writeTransferredFile,
+          undefined,
+          undefined,
+          options.uploadDownloadHosts,
+        )
+      : undefined;
+  const services = fileTransfers
+    ? { ...options.services, fileTransfers }
+    : (options.services ?? {});
   const allRequests = createRateLimiter(3000, 60_000, 1);
   const perClient = createRateLimiter(240);
   const perAccount = createRateLimiter(180);
   const app = express();
+  const activeRequests = new Map<string, Set<Promise<unknown>>>();
   const resourcePath = new URL(options.resource).pathname;
   app.disable("x-powered-by");
   app.get(
@@ -100,6 +101,10 @@ export function createMcpServer(
     async (req, res) => {
       const subject =
         typeof res.locals.subject === "string" ? res.locals.subject : "";
+      if (options.isAccountActive && !options.isAccountActive(subject)) {
+        res.sendStatus(403);
+        return;
+      }
       // Apply the server read and write switches independently of the token grants.
       const scopes = (res.locals.scopes as string[]).filter(
         (scope) =>
@@ -119,14 +124,35 @@ export function createMcpServer(
         { name: "hooshix-hub-mcp", version: "0.0.1" },
         projectInstructions ? { instructions: projectInstructions } : undefined,
       );
-      registerMcpTools(server, {
-        subject,
-        scopes,
-        ...(options.projectWorkflowMode === undefined
-          ? {}
-          : { projectWorkflowMode: options.projectWorkflowMode }),
-        services,
-      });
+      registerMcpTools(
+        server,
+        {
+          subject,
+          scopes,
+          ...(options.projectWorkflowMode === undefined
+            ? {}
+            : { projectWorkflowMode: options.projectWorkflowMode }),
+          services,
+        },
+        async (action) => {
+          if (options.isAccountActive && !options.isAccountActive(subject))
+            return {
+              isError: true,
+              content: [{ type: "text", text: "Account access has ended." }],
+            };
+          const active =
+            activeRequests.get(subject) ?? new Set<Promise<unknown>>();
+          const running = Promise.resolve().then(action);
+          active.add(running);
+          activeRequests.set(subject, active);
+          try {
+            return await running;
+          } finally {
+            active.delete(running);
+            if (active.size === 0) activeRequests.delete(subject);
+          }
+        },
+      );
       const transport = new StreamableHTTPServerTransport({
         enableJsonResponse: true,
       });
@@ -137,5 +163,10 @@ export function createMcpServer(
       await transport.handleRequest(req, res, req.body);
     },
   );
-  return app;
+  return Object.assign(app, {
+    async drainAccount(account: string) {
+      await Promise.allSettled(activeRequests.get(account) ?? []);
+      fileTransfers?.purgeAccount(account);
+    },
+  });
 }

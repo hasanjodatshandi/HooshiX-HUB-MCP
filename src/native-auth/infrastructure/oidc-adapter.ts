@@ -31,19 +31,58 @@ export function oauthAdapter(
   };
   return {
     upsert: async (id, payload, expiresIn) => {
+      const account =
+        stringValue(payload.accountId) ??
+        stringValue(payload.sub) ??
+        stringValue(payload.result?.login?.accountId) ??
+        stringValue(payload.lastSubmission?.login?.accountId) ??
+        stringValue(payload.session?.accountId);
       const data = {
         payload: JSON.stringify(payload),
         expires: expiresIn === undefined ? null : now() + expiresIn,
         grant_id: stringValue(payload.grantId),
-        account_id: stringValue(payload.accountId) ?? stringValue(payload.sub),
+        account_id: account,
         uid: stringValue(payload.uid),
         user_code: stringValue(payload.userCode),
       };
-      await db
-        .insertInto("oauth")
-        .values({ model, id, consumed: null, ...data })
+      const insert = db.insertInto("oauth");
+      const row =
+        account === null
+          ? insert.values({ model, id, consumed: null, ...data })
+          : insert
+              .columns([
+                "model",
+                "id",
+                "consumed",
+                "payload",
+                "expires",
+                "grant_id",
+                "account_id",
+                "uid",
+                "user_code",
+              ])
+              .expression((q) =>
+                q
+                  .selectFrom("accounts")
+                  .where("id", "=", account)
+                  .where("active", "=", 1)
+                  .select((eb) => [
+                    eb.val(model).as("model"),
+                    eb.val(id).as("id"),
+                    eb.val(null).as("consumed"),
+                    eb.val(data.payload).as("payload"),
+                    eb.val(data.expires).as("expires"),
+                    eb.val(data.grant_id).as("grant_id"),
+                    eb.ref("id").as("account_id"),
+                    eb.val(data.uid).as("uid"),
+                    eb.val(data.user_code).as("user_code"),
+                  ]),
+              );
+      const saved = await row
         .onConflict((q) => q.columns(["model", "id"]).doUpdateSet(data))
-        .execute();
+        .executeTakeFirst();
+      if (saved.numInsertedOrUpdatedRows !== 1n)
+        throw new errors.InvalidGrant("OAuth account is unavailable");
     },
     find: (id) => findBy("id", id),
     findByUid: (id) => findBy("uid", id),

@@ -406,6 +406,16 @@ export function createHub(
         }
       : {}),
     diagnostics: registry.diagnostics,
+    async purgeAccount(account: string, drain: () => Promise<void>) {
+      // The identity service removes admission before the Hub sees a deletion.
+      if (canAccess(account)) throw new Error("Cannot purge an active account");
+      registry.purgeAccount(account);
+      // Cancel pending device work before waiting for already-authorized MCP calls.
+      await jobs?.purgeAccount(account);
+      await drain();
+      await jobs?.purgeAccount(account);
+      if (openRunner) await (await getRunnerLedger()).purgeAccount(account);
+    },
     listen: async (port = 0) => {
       if (openRunner) await getRunnerLedger();
       return new Promise<string>((resolve) => {

@@ -28,6 +28,7 @@ export type DeviceStore = {
     registration?: DeviceRegistration,
   ): void;
   claim(jti: string, expires: number, now: number): boolean;
+  purgeAccount(account: string): void;
 };
 
 export const digest = (value: string) =>

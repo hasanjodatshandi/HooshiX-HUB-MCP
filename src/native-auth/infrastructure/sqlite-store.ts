@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import type { Kysely } from "kysely";
+import { isAccountId } from "../../server/account-access.js";
 import {
   ACCOUNT_SCOPES,
   DEVICE_PAIR,
@@ -19,6 +20,7 @@ import type {
 const now = () => Math.floor(Date.now() / 1000);
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 const PANEL_TTL = 8 * 3600;
+const attemptKey = (kind: string, key: string) => kind + ":" + digest(key);
 const normalize = (r: IdentityAccountRow): Account => ({
   id: r.id,
   email: r.email,
@@ -78,7 +80,7 @@ export class NativeAuthStore {
     ).map(normalize);
   }
   limit(kind: string, key: string, maximum: number, windowSeconds: number) {
-    const id = kind + ":" + digest(key),
+    const id = attemptKey(kind, key),
       time = now();
     return this.database.transaction(async (db) => {
       const existing = await db
@@ -326,14 +328,22 @@ export class NativeAuthStore {
   }
   async session(accountId: string) {
     const token = randomBytes(32).toString("base64url");
-    await this.db
+    const inserted = await this.db
       .insertInto("panel_sessions")
-      .values({
-        hash: digest(token),
-        account_id: accountId,
-        expires: now() + PANEL_TTL,
-      })
-      .execute();
+      .columns(["hash", "account_id", "expires"])
+      .expression((q) =>
+        q
+          .selectFrom("accounts")
+          .where("id", "=", accountId)
+          .where("active", "=", 1)
+          .select((eb) => [
+            eb.val(digest(token)).as("hash"),
+            eb.ref("id").as("account_id"),
+            eb.val(now() + PANEL_TTL).as("expires"),
+          ]),
+      )
+      .executeTakeFirst();
+    if (inserted.numInsertedOrUpdatedRows !== 1n) return undefined;
     return { token, maxAge: PANEL_TTL * 1000 };
   }
   async sessionAccount(token?: string) {
@@ -396,6 +406,9 @@ export class NativeAuthStore {
         })),
       )
       .execute();
+    await this.removeSessions(db, id);
+  }
+  private async removeSessions(db: Kysely<IdentityTables>, id: string) {
     const grantIds = db
       .selectFrom("oauth")
       .select("id")
@@ -409,7 +422,105 @@ export class NativeAuthStore {
       .execute();
   }
   revokeAccount(id: string) {
-    return this.database.transaction((db) => this.revoke(db, id));
+    return this.database.transaction(async (db) => {
+      if (
+        await db
+          .selectFrom("accounts")
+          .select("id")
+          .where("id", "=", id)
+          .executeTakeFirst()
+      )
+        await this.revoke(db, id);
+    });
+  }
+  async pendingDeletions() {
+    const rows = await this.db
+      .selectFrom("account_deletions")
+      .select("account_id")
+      .orderBy("account_id")
+      .execute();
+    return rows.map(({ account_id }) => account_id);
+  }
+  async finishDeletion(id: string) {
+    await this.db
+      .deleteFrom("account_deletions")
+      .where("account_id", "=", id)
+      .execute();
+  }
+  deleteAccount(admin: Account, id: string, confirmation: string) {
+    if (!isAccountId(id)) return Promise.resolve("not_found" as const);
+    return this.database.transaction(async (db) => {
+      const actor = await db
+        .selectFrom("accounts")
+        .select(["admin", "active"])
+        .where("id", "=", admin.id)
+        .executeTakeFirst();
+      if (actor?.admin !== 1 || actor.active !== 1) return "forbidden" as const;
+      const account = await db
+        .selectFrom("accounts")
+        .select("email")
+        .where("id", "=", id)
+        .where("admin", "=", 0)
+        .executeTakeFirst();
+      if (!account) return "not_found" as const;
+      if (normalizeEmail(confirmation) !== account.email)
+        return "confirmation" as const;
+      await this.removeSessions(db, id);
+      // Older OIDC interactions may only identify the account in their payload.
+      await db
+        .deleteFrom("oauth")
+        .where("model", "=", "Interaction")
+        .where((q) =>
+          q.or(
+            [
+              "session.accountId",
+              "result.login.accountId",
+              "lastSubmission.login.accountId",
+            ].map((field) =>
+              q(
+                q.fn<string>("json_extract", ["payload", q.val("$." + field)]),
+                "=",
+                id,
+              ),
+            ),
+          ),
+        )
+        .execute();
+      await db
+        .deleteFrom("account_session_generations")
+        .where("account_id", "=", id)
+        .execute();
+      await db
+        .deleteFrom("verified_emails")
+        .where("account_id", "=", id)
+        .execute();
+      await db
+        .deleteFrom("email_actions")
+        .where((q) =>
+          q.or([q("account_id", "=", id), q("email", "=", account.email)]),
+        )
+        .execute();
+      await db
+        .deleteFrom("attempts")
+        .where("key", "in", [
+          attemptKey("login-account", account.email),
+          attemptKey("email-request-signup", account.email),
+          attemptKey("email-request-verify", account.email),
+          attemptKey("email-request-reset", account.email),
+          attemptKey("self-password", id),
+        ])
+        .execute();
+      await db
+        .deleteFrom("audit")
+        .where((q) => q.or([q("actor", "=", id), q("target", "=", id)]))
+        .execute();
+      await db.deleteFrom("accounts").where("id", "=", id).execute();
+      await db
+        .insertInto("account_deletions")
+        .values({ account_id: id })
+        .execute();
+      return "queued" as const;
+    });
   }
   changePermissions(
     admin: Account,

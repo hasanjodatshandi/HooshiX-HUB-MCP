@@ -33,6 +33,7 @@ const backgroundJobTimeout = 24 * hour;
 const receiptTtl = 2 * 60_000;
 const receiptCapacity = 2048;
 type Receipt = {
+  account: string;
   key: string;
   executor: string;
   hash: string;
@@ -96,6 +97,7 @@ export function createDeviceJobs(
   const cleanup = setInterval(() => void exclusive(prune), 60_000);
   cleanup.unref();
   type Pending = {
+    account: string;
     job: Job;
     executor: string | undefined;
     complete: (result: unknown) => Promise<boolean>;
@@ -173,6 +175,7 @@ export function createDeviceJobs(
     timer.unref();
     const waiting = waiters.get(laneKey(key, jobLane(operation.name)));
     perDevice.set(id, {
+      account,
       job,
       executor: waiting ? "extension" : undefined,
       cancel,
@@ -462,6 +465,7 @@ export function createDeviceJobs(
         if (receipts.size >= receiptCapacity)
           receipts.delete(receipts.keys().next().value!);
         receipts.set(id, {
+          account: pending.account,
           key,
           executor,
           hash,
@@ -503,6 +507,18 @@ export function createDeviceJobs(
         }
         for (const pending of jobs.get(key)?.values() ?? [])
           await pending.cancel();
+      });
+    },
+    purgeAccount(account: string) {
+      return exclusive(async () => {
+        for (const perDevice of jobs.values())
+          for (const pending of perDevice.values())
+            if (pending.account === account) await pending.cancel();
+        for (const [id, entry] of background)
+          if (entry.account === account) background.delete(id);
+        for (const [id, receipt] of receipts)
+          if (receipt.account === account) receipts.delete(id);
+        await store?.purgeAccount(account);
       });
     },
   };

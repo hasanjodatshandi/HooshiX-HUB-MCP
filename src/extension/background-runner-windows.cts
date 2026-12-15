@@ -129,6 +129,55 @@ export function windowsRunnerTaskMismatch(
   return undefined;
 }
 
+export function windowsRunnerTaskStatusScript(name: string) {
+  if (!/^[A-Za-z0-9.-]{1,140}$/.test(name))
+    throw new Error("invalid_windows_task_name");
+  return (
+    "$ErrorActionPreference='Stop';" +
+    "$s=New-Object -ComObject 'Schedule.Service';$s.Connect();" +
+    "$f=$s.GetFolder('\\');" +
+    "try{$t=$f.GetTask('" +
+    name +
+    "')}catch{" +
+    "$e=$_.Exception;while($e){" +
+    "if($e.HResult -eq -2147024894){[Console]::Write('missing');exit 0};" +
+    "$e=$e.InnerException};throw};" +
+    "[Console]::Write([int]$t.Enabled);" +
+    "[Console]::Write(':');[Console]::Write([int]$t.State)"
+  );
+}
+
+type ScheduledTaskStatus = { enabled: boolean; state: number };
+
+export async function reconcileMissingWindowsRunnerState(steps: {
+  status: () => Promise<ScheduledTaskStatus | undefined>;
+  verifyTask: () => Promise<unknown>;
+  hasHeartbeat: () => Promise<unknown>;
+  verifyLauncher: () => Promise<unknown>;
+  saveState: () => Promise<unknown>;
+}) {
+  const before = await steps.status();
+  if (!before) return false;
+
+  await steps.verifyTask();
+  // TASK_STATE_DISABLED; never adopt an enabled, queued or running task.
+  if (before.enabled || before.state !== 1 || (await steps.hasHeartbeat()))
+    throw new Error("windows_runner_still_draining");
+  await steps.verifyLauncher();
+  await steps.verifyTask();
+  const after = await steps.status();
+  if (
+    !after ||
+    after.enabled ||
+    after.state !== 1 ||
+    (await steps.hasHeartbeat())
+  )
+    throw new Error("windows_runner_still_draining");
+
+  await steps.saveState();
+  return true;
+}
+
 export function createWindowsBackgroundRunner(options: Options) {
   const { storage, bundledWorker, windowsDir } = options;
   const worker = join(storage, "background-runner-agent.cjs");
@@ -407,8 +456,21 @@ export function createWindowsBackgroundRunner(options: Options) {
     )
       throw new Error("unsafe_storage");
     const previous = await stateFile();
-    if (previous) {
-      if (previous.sid !== sid || previous.node !== realNode)
+    const saveState = () =>
+      writeFile(evidence, JSON.stringify({ sid, node: realNode }), {
+        flag: "wx",
+      });
+    const recovered =
+      !previous &&
+      (await reconcileMissingWindowsRunnerState({
+        status: () => taskStatus(task.name, true),
+        verifyTask: () => ownTask(sid, realNode),
+        hasHeartbeat: () => heartbeatState(0),
+        verifyLauncher: prepareLauncher,
+        saveState,
+      }));
+    if (previous || recovered) {
+      if (previous && (previous.sid !== sid || previous.node !== realNode))
         throw new Error("unexpected_windows_task");
       const current = await ownTask(sid, realNode);
       await prepareLauncher();
@@ -464,9 +526,7 @@ export function createWindowsBackgroundRunner(options: Options) {
         await tool("/Create", "/TN", task.name, "/XML", config);
         registered = true;
         await ownTask(sid, realNode);
-        await writeFile(evidence, JSON.stringify({ sid, node: realNode }), {
-          flag: "wx",
-        });
+        await saveState();
       } catch (e) {
         try {
           if (registered) await tool("/Delete", "/TN", task.name, "/F");
@@ -509,31 +569,31 @@ export function createWindowsBackgroundRunner(options: Options) {
     await tool("/Change", "/TN", task.name, "/Disable");
     return "draining";
   }
+  async function taskStatus(name: string, allowMissing = false) {
+    const code = windowsRunnerTaskStatusScript(name);
+    const { stdout } = await call(
+      utility("WindowsPowerShell\\v1.0\\powershell.exe"),
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code],
+    );
+    if (allowMissing && stdout.trim() === "missing") return undefined;
+    const match = /^([01]):([0-4])$/.exec(stdout.trim());
+    if (!match) throw new Error("unexpected_windows_task_status");
+    return { enabled: match[1] === "1", state: Number(match[2]) };
+  }
   async function inspect() {
     const previous = await stateFile();
     if (!previous) return { enabled: false, state: "stopped" } as const;
     const sid = await identity();
     if (previous.sid !== sid) throw new Error("unexpected_windows_task");
     const task = windowsRunnerTask(sid, previous.node, storage);
-    const code =
-      "$ErrorActionPreference='Stop';" +
-      "$s=New-Object -ComObject 'Schedule.Service';$s.Connect();" +
-      "$t=$s.GetFolder('\\').GetTask('" +
-      task.name +
-      "');" +
-      "[Console]::Write([int]$t.Enabled);" +
-      "[Console]::Write(':');[Console]::Write([int]$t.State)";
-    const { stdout } = await call(
-      utility("WindowsPowerShell\\v1.0\\powershell.exe"),
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", code],
-    );
-    const match = /^([01]):([0-4])$/.exec(stdout.trim());
-    if (!match) throw new Error("unexpected_windows_task_status");
-    const enabled = match[1] === "1";
-    const active = match[2] === "4";
+    const status = await taskStatus(task.name);
+    if (!status) throw new Error("unexpected_windows_task_status");
     return {
-      enabled,
-      state: active ? ((await heartbeatState(0)) ?? "unconfirmed") : "stopped",
+      enabled: status.enabled,
+      state:
+        status.state === 4
+          ? ((await heartbeatState(0)) ?? "unconfirmed")
+          : "stopped",
     } as const;
   }
   async function installedNode() {

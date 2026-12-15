@@ -62,5 +62,6 @@ export type DeviceJobStore = {
     device?: string,
   ): Promise<boolean>;
   prune(): Promise<void>;
+  purgeAccount(account: string): Promise<void>;
   close(): Promise<void>;
 };

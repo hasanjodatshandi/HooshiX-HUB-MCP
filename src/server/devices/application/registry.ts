@@ -195,6 +195,14 @@ export function createDeviceRegistry(
     },
     getByKeyHash,
     isCurrent,
+    purgeAccount(account: string) {
+      deviceStore?.purgeAccount(account);
+      const owned = savedDevices(account);
+      for (const device of owned) remove(device);
+      const status = statusTokens.get(account);
+      if (status) members.delete(status);
+      statusTokens.delete(account);
+    },
     disconnect(device: Device) {
       deviceStore?.set(device.account, null, undefined, [device.keyHash]);
       remove(device);

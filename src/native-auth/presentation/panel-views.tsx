@@ -195,12 +195,35 @@ export function AccountView({
     </>
   );
 }
-export function UsersView({ base, users }: { base: string; users: Account[] }) {
+export function UsersView({
+  base,
+  users,
+  deletionAvailable,
+  deletionRequested,
+  pendingDeletions,
+}: {
+  base: string;
+  users: Account[];
+  deletionAvailable: boolean;
+  deletionRequested: boolean;
+  pendingDeletions: number;
+}) {
   return (
     <>
       <p>
         <a href={base}>بازگشت به حساب</a>
       </p>
+      {deletionRequested && (
+        <p role="status" className="notice">
+          حساب حذف و دسترسی آن قطع شد.
+        </p>
+      )}
+      {pendingDeletions > 0 && (
+        <p role="status">
+          پاک‌سازی داده‌های هاب برای {pendingDeletions} حساب در انتظار تکمیل
+          است.
+        </p>
+      )}
       <section className="narrow">
         <h2>کاربر جدید</h2>
         <CreateAccountForm action={base + "/users"} />
@@ -214,43 +237,104 @@ export function UsersView({ base, users }: { base: string; users: Account[] }) {
           {u.admin ? (
             <p>مدیر سامانه</p>
           ) : (
-            <form
-              method="post"
-              action={base + "/users/" + encodeURIComponent(u.id)}
-            >
-              <div className="grid">
-                <label>
-                  <input
-                    type="checkbox"
-                    name="active"
-                    value="1"
-                    defaultChecked={u.active}
-                  />{" "}
-                  حساب فعال
-                </label>
-                {ACCOUNT_SCOPES.map((s) => (
-                  <label key={s}>
+            <>
+              <form
+                method="post"
+                action={base + "/users/" + encodeURIComponent(u.id)}
+              >
+                <div className="grid">
+                  <label>
                     <input
                       type="checkbox"
-                      name="scope"
-                      value={s}
-                      defaultChecked={u.permissions.includes(s)}
+                      name="active"
+                      value="1"
+                      defaultChecked={u.active}
                     />{" "}
-                    {scopeLabel(s)}
+                    حساب فعال
                   </label>
-                ))}
-              </div>
-              <p>
-                <small>
-                  با ذخیرهٔ این تغییر، نشست‌های قبلی این حساب لغو می‌شوند.
-                </small>
-              </p>
-              <button>ذخیرهٔ مجوزها</button>
-            </form>
+                  {ACCOUNT_SCOPES.map((s) => (
+                    <label key={s}>
+                      <input
+                        type="checkbox"
+                        name="scope"
+                        value={s}
+                        defaultChecked={u.permissions.includes(s)}
+                      />{" "}
+                      {scopeLabel(s)}
+                    </label>
+                  ))}
+                </div>
+                <p>
+                  <small>
+                    با ذخیرهٔ این تغییر، نشست‌های قبلی این حساب لغو می‌شوند.
+                  </small>
+                </p>
+                <button>ذخیرهٔ مجوزها</button>
+              </form>
+              {deletionAvailable && (
+                <p>
+                  <a
+                    href={
+                      base + "/users/" + encodeURIComponent(u.id) + "/delete"
+                    }
+                  >
+                    حذف کاربر
+                  </a>
+                </p>
+              )}
+            </>
           )}
         </article>
       ))}
     </>
+  );
+}
+export function AccountDeletionView({
+  base,
+  account,
+  retry,
+}: {
+  base: string;
+  account: Account;
+  retry: boolean;
+}) {
+  return (
+    <section className="narrow">
+      <p>
+        با حذف حساب <bdi>{account.email}</bdi>، دسترسی کاربر قطع می‌شود و
+        داده‌های وابسته در هوشیکس، از جمله نشست‌ها، دستگاه‌های ثبت‌شده،
+        پروژه‌ها، حافظه‌ها و کارهای پس‌زمینه و Runner پاک می‌شوند.
+      </p>
+      <p>
+        این عملیات قابل بازگشت نیست. فایل‌های روی دستگاه‌ها و نسخه‌های پشتیبان
+        قبلی باقی می‌مانند.
+      </p>
+      {retry && (
+        <p role="alert" className="notice">
+          ایمیل واردشده با ایمیل این حساب مطابقت ندارد.
+        </p>
+      )}
+      <form
+        method="post"
+        action={base + "/users/" + encodeURIComponent(account.id) + "/delete"}
+      >
+        <label>
+          برای تأیید، ایمیل حساب را وارد کن
+          <input
+            type="email"
+            name="confirmation"
+            dir="ltr"
+            required
+            maxLength={254}
+            autoComplete="off"
+          />
+        </label>
+        <button className="danger">حذف دائمی کاربر</button>
+      </form>
+      <p>
+        <a href={base + "/users"}>بازگشت به فهرست کاربران</a>
+      </p>
+    </section>
   );
 }
 export function ConsentView({

@@ -165,6 +165,61 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
     }
   };
 
+  async function requireMissingUnit() {
+    const { stdout } = await run(
+      "show",
+      "--property=LoadState,ActiveState,MainPID,FragmentPath",
+      name,
+    );
+    const fields = new Set(stdout.trimEnd().split("\n"));
+    if (
+      ![
+        "LoadState=not-found",
+        "ActiveState=inactive",
+        "MainPID=0",
+        "FragmentPath=",
+      ].every((field) => fields.has(field))
+    )
+      throw new Error("unexpected_service");
+  }
+
+  async function workerChanges() {
+    const changed: [string, string][] = [];
+    for (const [source, dest] of workerFiles) {
+      const row = await lstat(dest).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (
+        row &&
+        (!row.isFile() || row.uid !== process.getuid?.() || row.nlink !== 1)
+      )
+        throw new Error("unsafe_runner_worker");
+      if (!row || !(await readFile(dest)).equals(await readFile(source)))
+        changed.push([source, dest]);
+    }
+    return changed;
+  }
+
+  async function installWorkerChanges(changed: readonly [string, string][]) {
+    await installRunnerDependencies(options.bundledWorker, options.storage);
+    const staged: [string, string][] = [];
+    try {
+      for (const [source, dest] of changed) {
+        const temporary = join(
+          options.storage,
+          "runner-upgrade-" + randomUUID(),
+        );
+        await copyFile(source, temporary, fsConstants.COPYFILE_EXCL);
+        staged.push([temporary, dest]);
+      }
+      // workerFiles orders dependencies before the entry point.
+      for (const [temporary, dest] of staged) await rename(temporary, dest);
+    } finally {
+      for (const [temporary] of staged) await rm(temporary, { force: true });
+    }
+  }
+
   async function enable(executable: string) {
     if (process.platform !== "linux") throw new Error("unsupported_platform");
     const node = validPath(await realpath(executable));
@@ -197,32 +252,13 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
     if (previous === undefined || options.withHubSync)
       await prepareRunnerModuleDirectory(options.storage);
     if (previous === undefined) {
-      await installRunnerDependencies(options.bundledWorker, options.storage);
-      const copiedModules: string[] = [];
-      try {
-        for (const [source, destination] of workerFiles) {
-          await copyFile(source, destination, fsConstants.COPYFILE_EXCL);
-          copiedModules.push(destination);
-        }
-        await writeFile(unit, unitText, { flag: "wx", mode: 0o600 });
-      } catch (error) {
-        for (const file of copiedModules) await rm(file, { force: true });
-        throw error;
-      }
-    }
-    if (previous !== undefined && options.withHubSync) {
-      // Only replace an older packaged worker while disabled and fully stopped.
-      const changed: [string, string][] = [];
-      for (const [source, dest] of workerFiles) {
-        const expected = await readFile(source);
-        const installed = await readFile(dest).catch(
-          (e: NodeJS.ErrnoException) => {
-            if (e.code === "ENOENT") return undefined;
-            throw e;
-          },
-        );
-        if (!installed?.equals(expected)) changed.push([source, dest]);
-      }
+      // An interrupted install can leave files without a service. Never adopt another unit.
+      await requireMissingUnit();
+      await installWorkerChanges(await workerChanges());
+      await requireMissingUnit();
+      await writeFile(unit, unitText, { flag: "wx", mode: 0o600 });
+    } else if (options.withHubSync) {
+      const changed = await workerChanges();
       if (
         changed.length ||
         (await runnerDependenciesChanged(
@@ -230,26 +266,9 @@ export function createLocalBackgroundRunner(options: LocalRunnerOptions) {
           options.storage,
         ))
       ) {
-        const state = await status();
-        if (state !== "stopped")
+        if ((await status()) !== "stopped")
           throw new Error("disable_runner_and_wait_before_upgrade");
-        await installRunnerDependencies(options.bundledWorker, options.storage);
-        const staged: [string, string][] = [];
-        try {
-          for (const [source, dest] of changed) {
-            const temporary = join(
-              options.storage,
-              "runner-upgrade-" + randomUUID(),
-            );
-            await copyFile(source, temporary, fsConstants.COPYFILE_EXCL);
-            staged.push([temporary, dest]);
-          }
-          // workerFiles orders dependencies before the entry point.
-          for (const [temporary, dest] of staged) await rename(temporary, dest);
-        } finally {
-          for (const [temporary] of staged)
-            await rm(temporary, { force: true });
-        }
+        await installWorkerChanges(changed);
       }
     }
     await run("daemon-reload");

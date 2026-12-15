@@ -61,6 +61,7 @@ export type RunnerRepository = {
     id: string,
     device?: string,
   ): Promise<boolean>;
+  purgeAccount(account: string): Promise<void>;
   cancelQueued(account: string, id: string): Promise<void>;
   requestCancellation(id: string): Promise<void>;
   isCancellationRequested(id: string): Promise<boolean>;
@@ -113,10 +114,14 @@ export function createRunnerLedger(
   }
   return {
     // Call only after a separately authenticated device has granted Runner access.
-    async issue(account: string, device: string) {
+    async issue(account: string, device: string, authorize = () => true) {
       if (!account || !device) return;
       const token = randomBytes(32).toString("base64url");
-      return (await store.saveCredential(account, device, digest(token)))
+      return (await store.write((tx) =>
+        authorize()
+          ? tx.saveCredential(account, device, digest(token))
+          : Promise.resolve(false),
+      ))
         ? token
         : undefined;
     },
@@ -214,6 +219,8 @@ export function createRunnerLedger(
     },
     removeFinished: (account: string, id: string, device?: string) =>
       store.write((tx) => tx.removeFinished(account, id, device)),
+    purgeAccount: (account: string) =>
+      store.write((tx) => tx.purgeAccount(account)),
     async cancel(account: string, id: string) {
       return store.write(async (transaction) => {
         const job = await transaction.getJob(account, id);

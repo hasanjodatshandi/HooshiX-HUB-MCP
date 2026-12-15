@@ -189,6 +189,14 @@ export function openDeviceStore(
   }
   return {
     entries: () => [...state.devices.values()],
+    purgeAccount(account) {
+      const devices = new Map(
+        [...state.devices].filter(([, record]) => record[0] !== account),
+      );
+      if (devices.size === state.devices.size) return;
+      write(devices, state.claims);
+      state.devices = devices;
+    },
     // Persist the change before acknowledging it to the device.
     set(
       account: string,

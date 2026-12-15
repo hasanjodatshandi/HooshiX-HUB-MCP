@@ -7,6 +7,10 @@ import type {
   McpServer,
   RegisteredTool,
 } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+export type ExecuteTool = (
+  action: () => CallToolResult | Promise<CallToolResult>,
+) => Promise<CallToolResult>;
 
 const projectId = "11111111-1111-4111-8111-111111111111";
 const taskId = "33333333-3333-4333-8333-333333333333";
@@ -429,11 +433,20 @@ function inputFor(schema: z.ZodType | undefined) {
   }
 }
 
-export function createDocumentedTools(server: McpServer) {
+export function createDocumentedTools(
+  server: McpServer,
+  execute?: ExecuteTool,
+) {
   const available = new Map<string, RegisteredTool>();
   const registrar: Pick<McpServer, "registerTool"> = {
     registerTool(name, config, handler) {
-      const tool = server.registerTool(name, config, handler);
+      const callback = execute
+        ? (((...args: Parameters<typeof handler>) =>
+            execute(() =>
+              Reflect.apply(handler, undefined, args),
+            )) as typeof handler)
+        : handler;
+      const tool = server.registerTool(name, config, callback);
       available.set(name, tool);
       return tool;
     },

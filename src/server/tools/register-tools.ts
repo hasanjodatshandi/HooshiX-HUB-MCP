@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { createHub } from "../hub.js";
-import { createDocumentedTools } from "./help.js";
+import { createDocumentedTools, type ExecuteTool } from "./help.js";
 import {
   isProjectPlanningMode,
   toolPolicy,
@@ -183,9 +183,13 @@ const planningTools = new Set<McpTool>([
   projectMemoryDeleteTool,
 ]);
 
-export function registerMcpTools(server: McpServer, context: ToolContext) {
+export function registerMcpTools(
+  server: McpServer,
+  context: ToolContext,
+  execute?: ExecuteTool,
+) {
   const mode = context.projectWorkflowMode;
-  const guide = createDocumentedTools(server);
+  const guide = createDocumentedTools(server, execute);
   for (const tool of tools) {
     // When project bindings are enabled, generic device file tools cannot bypass them.
     if (

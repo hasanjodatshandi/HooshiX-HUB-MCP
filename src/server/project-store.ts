@@ -35,12 +35,32 @@ import { ProjectSqliteDialect } from "./projects/infrastructure/orm/sqlite-diale
 import { migrateProjects } from "./projects/infrastructure/sqlite/migrations.js";
 
 export type { Project } from "./projects/domain.js";
+const ownerTables = [
+  "project_task_archive",
+  "project_tasks",
+  "project_checkpoints",
+  "project_memories",
+  "project_workspaces",
+  "project_archive",
+  "project_mutations",
+  "project_delete_receipts",
+  "project_retired_create_requests",
+  "projects",
+] as const;
+type ProjectOwnerTables = Record<
+  (typeof ownerTables)[number],
+  { owner: string }
+>;
 
 export async function openProjectStore(
   path: string,
   now = Date.now,
 ): Promise<
-  ProjectServices & { workspaces: ProjectWorkspaces; close(): Promise<void> }
+  ProjectServices & {
+    workspaces: ProjectWorkspaces;
+    purgeAccount(owner: string): Promise<void>;
+    close(): Promise<void>;
+  }
 > {
   const orm = new MikroORM<SqliteDriver>({
     driver: SqliteDriver,
@@ -87,6 +107,12 @@ export async function openProjectStore(
       upsertTask: records.upsert,
       saveCheckpoint: records.checkpoint,
       rename: records.rename,
+      purgeAccount: (owner) =>
+        transaction(async () => {
+          const db = manager().getKysely<ProjectOwnerTables>();
+          for (const table of ownerTables)
+            await db.deleteFrom(table).where("owner", "=", owner).execute();
+        }),
       close: () => orm.close(),
     };
   } catch (error) {

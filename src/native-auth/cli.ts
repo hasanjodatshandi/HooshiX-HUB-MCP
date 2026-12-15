@@ -8,6 +8,8 @@ import {
   readIdentityKeys,
 } from "./infrastructure/keys.js";
 import { createNativeIdentity } from "./server.js";
+import { finishPurgedAccounts } from "./application/account-deletions.js";
+import { pollAccountDeletions } from "../server/account-deletions.js";
 const cfg = readIdentityConfig();
 const store = await NativeAuthStore.open(cfg.dataDir);
 if (process.argv[2] === "bootstrap") {
@@ -59,6 +61,12 @@ if (process.argv[2] === "bootstrap") {
   );
   server.headersTimeout = 10_000;
   server.requestTimeout = 15_000;
+  const stopDeletionPoll = deviceStatePath
+    ? pollAccountDeletions(
+        () => finishPurgedAccounts(store, deviceStatePath),
+        "Identity",
+      )
+    : undefined;
   let gc = setInterval(() => {
     void store.gc().catch(() => console.error("Identity cleanup failed"));
   }, 300_000);
@@ -67,6 +75,7 @@ if (process.argv[2] === "bootstrap") {
     process.once(event, () =>
       server.close(async () => {
         clearInterval(gc);
+        await stopDeletionPoll?.();
         await store.close();
       }),
     );
