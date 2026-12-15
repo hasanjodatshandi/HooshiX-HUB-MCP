@@ -65,6 +65,7 @@ export function createConnectionSession({
   let browserLogin: AbortController | undefined;
   let deviceToken: string | undefined;
   let polling: ReturnType<typeof setTimeout> | undefined;
+  let retryHeartbeat: (() => void) | undefined;
   let heartbeatGrace: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   let pairing = false;
@@ -105,6 +106,7 @@ export function createConnectionSession({
     if (!isCurrent()) return;
     let delay = healthyHeartbeatDelay();
     let nextFailures = 0;
+    let canRetryManually = false;
     try {
       await device.poll(token);
       if (!isCurrent()) return;
@@ -137,10 +139,10 @@ export function createConnectionSession({
         }
         return;
       }
-      const rateLimit =
-        error instanceof DeviceRequestError && error.status === 429
-          ? error.retryAfterMs
-          : 0;
+      const rateLimited =
+        error instanceof DeviceRequestError && error.status === 429;
+      const rateLimit = rateLimited ? error.retryAfterMs : 0;
+      canRetryManually = !rateLimited;
       const failure = heartbeatFailure(
         failures,
         lastConfirmed,
@@ -149,12 +151,20 @@ export function createConnectionSession({
       );
       delay = failure.delay;
       nextFailures = failure.streak;
+      const reason =
+        error instanceof DeviceRequestError
+          ? "HTTP " + error.status
+          : error instanceof Error && error.name === "TimeoutError"
+            ? "request timed out"
+            : error instanceof TypeError
+              ? "network request failed"
+              : "unexpected response";
       const showRetrying = () => {
         heartbeatGrace = undefined;
         if (isCurrent() && state !== "retrying")
           updateState(
             "retrying",
-            "HooshiX: heartbeat did not reach the hub; retrying.",
+            "HooshiX: heartbeat failed (" + reason + "); retrying.",
           );
       };
       if (heartbeatGrace) clearTimeout(heartbeatGrace);
@@ -162,11 +172,21 @@ export function createConnectionSession({
         heartbeatGrace = setTimeout(showRetrying, failure.graceRemaining);
       else showRetrying();
     }
-    if (isCurrent())
-      polling = setTimeout(
-        () => void pollDevice(token, step, nextFailures, lastConfirmed),
-        delay,
-      );
+    if (!isCurrent()) return;
+    const next = () => {
+      if (polling !== scheduled) return;
+      polling = undefined;
+      retryHeartbeat = undefined;
+      void pollDevice(token, step, nextFailures, lastConfirmed);
+    };
+    const scheduled = setTimeout(next, delay);
+    polling = scheduled;
+    retryHeartbeat = canRetryManually
+      ? () => {
+          clearTimeout(scheduled);
+          next();
+        }
+      : undefined;
   }
 
   /**
@@ -177,6 +197,11 @@ export function createConnectionSession({
   async function connectDevice() {
     if (!localWorkspaceAllowed() || pairing || disconnecting) return;
     if (deviceToken) {
+      if (state === "retrying" && retryHeartbeat) {
+        info("Retrying the HooshiX connection now.");
+        retryHeartbeat();
+        return;
+      }
       info(
         state === "connected"
           ? "HooshiX is connected."
@@ -270,6 +295,7 @@ export function createConnectionSession({
     browserLogin?.abort();
     if (polling) clearTimeout(polling);
     polling = undefined;
+    retryHeartbeat = undefined;
     if (heartbeatGrace) clearTimeout(heartbeatGrace);
     heartbeatGrace = undefined;
     const token = deviceToken;

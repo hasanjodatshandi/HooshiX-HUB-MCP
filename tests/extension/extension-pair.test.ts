@@ -65,6 +65,7 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
   let refreshes = 0,
     pollAttempts = 0;
   const pollDelays: number[] = [];
+  let releaseThrottledRetry: (() => void) | undefined;
   const notices: string[] = [];
   const secretKey = "hooshix.hub.device.v2:" + new URL(origin).host;
   const sidebar = () => {
@@ -216,6 +217,16 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
             clearTimeout,
             setTimeout(callback: () => void, ms: number) {
               pollDelays.push(ms);
+              if (pollAttempts === 1 || (ms >= 110_000 && ms <= 115_000)) {
+                const timer = setTimeout(callback, 10_000);
+                timer.unref();
+                if (pollAttempts === 2)
+                  releaseThrottledRetry = () => {
+                    clearTimeout(timer);
+                    callback();
+                  };
+                return timer;
+              }
               return setTimeout(callback, 80);
             },
           };
@@ -252,6 +263,16 @@ test("فرمان‌های افزونهٔ کامپایل‌شده با ورود �
     assert.match(savedKey, /^[A-Za-z0-9_-]{43}$/);
     assert.notEqual(saved.get(secretKey), loginToken);
     await waitForLabel("Status: Connection interrupted. Retrying…");
+    assert.equal(pollAttempts, 1);
+    await runCommand("hooshixHub.connect");
+    assert.equal(pollAttempts, 2);
+    assert.ok(notices.includes("Retrying the HooshiX connection now."));
+    for (let i = 0; i < 50 && !releaseThrottledRetry; i++) await sleep(20);
+    assert.ok(releaseThrottledRetry);
+    await runCommand("hooshixHub.connect");
+    assert.equal(pollAttempts, 2);
+    assert.equal(verifiedLogins, 1);
+    releaseThrottledRetry();
     await waitForLabel("Status: Connected");
     assert.ok(refreshes >= 4);
     for (let i = 0; i < 50 && pollDelays.length < 5; i++) await sleep(20);
